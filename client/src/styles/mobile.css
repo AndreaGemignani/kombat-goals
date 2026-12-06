@@ -103,6 +103,99 @@
   flex-shrink: 0;
 }
 
+/* Floating Smart Mobile Install Coach (iPhone Safari Bouncing Arrow + Android 1-Tap WebAPK Sheet) */
+.m-install-coach-wrap {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  z-index: 2600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  animation: coachSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.m-install-coach-card {
+  width: 100%;
+  max-width: 390px;
+  padding: 11px 12px 9px;
+  background: rgba(11, 6, 26, 0.98);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.94),
+    0 0 24px rgba(0, 240, 255, 0.32);
+  pointer-events: auto;
+}
+
+.m-coach-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.m-coach-step-pill {
+  font-family: var(--font-pixel);
+  font-size: 0.62rem;
+  padding: 3px 7px;
+  background: #080412;
+  border: 1.5px solid #36235e;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.m-coach-step-pill.cyan {
+  border-color: var(--neon-cyan);
+  color: #aef9ff;
+}
+
+.m-coach-step-pill.gold {
+  border-color: var(--neon-gold);
+  color: #fde68a;
+}
+
+.m-coach-skip-btn {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-family: var(--font-pixel);
+  font-size: 0.62rem;
+  padding: 3px 6px;
+  cursor: pointer;
+  text-decoration: underline;
+  align-self: center;
+}
+
+.m-coach-arrow-down {
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--neon-cyan);
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.95), 0 0 22px rgba(255, 42, 133, 0.6);
+  margin-top: 2px;
+  animation: coachArrowBounce 0.78s ease-in-out infinite alternate;
+}
+
+@keyframes coachSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes coachArrowBounce {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(6px);
+  }
+}
+
 /* Responsive Hero Canvas Stage Wrapper (zero clipping in Safari/Chrome browser bars!) */
 .m-hero-canvas-wrap {
   flex: 1 1 0;

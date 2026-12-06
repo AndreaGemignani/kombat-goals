@@ -23,13 +23,36 @@ export function isRunningStandalone() {
 
 export function detectMobilePlatform() {
   if (typeof navigator === 'undefined') {
-    return { isIOS: false, isAndroid: false, isInAppBrowser: false };
+    return {
+      isIOS: false,
+      isIOSSafari: false,
+      isIOSAltBrowser: false,
+      isAndroid: false,
+      isInAppBrowser: false,
+    };
   }
   const ua = navigator.userAgent || '';
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isAndroid = /Android/i.test(ua);
-  const isInAppBrowser = /FBAN|FBAV|Instagram|WhatsApp|Line|TikTok|Snapchat|MicroMessenger/i.test(ua);
-  return { isIOS, isAndroid, isInAppBrowser };
+  const isInAppBrowser =
+    /FBAN|FBAV|Instagram|WhatsApp|Line|TikTok|Snapchat|MicroMessenger/i.test(ua) ||
+    (isAndroid && /; wv\)/i.test(ua));
+  const isIOSAltBrowser = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  const isIOSSafari = isIOS && !isInAppBrowser && !isIOSAltBrowser;
+  return { isIOS, isIOSSafari, isIOSAltBrowser, isAndroid, isInAppBrowser };
+}
+
+export function getAndroidChromeIntentUrl() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const loc = window.location;
+    const scheme = (loc.protocol || 'https:').replace(':', '');
+    const hostAndPath = `${loc.host}${loc.pathname}${loc.search}${loc.hash}`;
+    const fallback = encodeURIComponent(loc.href);
+    return `intent://${hostAndPath}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end;`;
+  } catch {
+    return '';
+  }
 }
 
 export function initPwaInstallCapture() {
@@ -67,6 +90,16 @@ export async function triggerNativeInstallPrompt() {
   }
 }
 
+function getLocalPreviewMode() {
+  if (typeof window === 'undefined') return null;
+  if (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') return null;
+  try {
+    return new URLSearchParams(window.location.search).get('preview_install');
+  } catch {
+    return null;
+  }
+}
+
 export function usePwaInstall() {
   const [, setVersion] = useState(0);
 
@@ -81,15 +114,28 @@ export function usePwaInstall() {
     };
   }, []);
 
-  const standalone = isRunningStandalone();
-  const { isIOS, isAndroid, isInAppBrowser } = detectMobilePlatform();
+  const preview = getLocalPreviewMode();
+  const standalone = preview ? false : isRunningStandalone();
+  const detected = detectMobilePlatform();
+
+  const isIOS = preview === 'ios' || preview === 'ios_inapp' ? true : preview ? false : detected.isIOS;
+  const isIOSSafari = preview === 'ios' ? true : preview ? false : detected.isIOSSafari;
+  const isIOSAltBrowser = preview ? false : detected.isIOSAltBrowser;
+  const isAndroid = preview === 'android' || preview === 'android_inapp' ? true : preview ? false : detected.isAndroid;
+  const isInAppBrowser =
+    preview === 'android_inapp' || preview === 'ios_inapp' ? true : preview ? false : detected.isInAppBrowser;
+  const canPromptNative = preview === 'android' ? true : Boolean(deferredPrompt) && !standalone;
 
   return {
     isStandalone: standalone,
-    canPromptNative: Boolean(deferredPrompt) && !standalone,
+    canPromptNative,
     isIOS,
+    isIOSSafari,
+    isIOSAltBrowser,
     isAndroid,
     isInAppBrowser,
+    isLocalPreview: Boolean(preview),
+    androidChromeIntentUrl: isAndroid ? getAndroidChromeIntentUrl() : '',
     promptNativeInstall: triggerNativeInstallPrompt,
   };
 }

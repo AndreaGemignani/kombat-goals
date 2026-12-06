@@ -8,7 +8,16 @@ const DISMISS_KEY = 'kg_install_banner_dismissed_v1';
 
 export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
   const { t } = useI18n();
-  const { isStandalone, canPromptNative, isIOS, isInAppBrowser, promptNativeInstall } = usePwaInstall();
+  const {
+    isStandalone,
+    canPromptNative,
+    isIOS,
+    isIOSAltBrowser,
+    isAndroid,
+    isInAppBrowser,
+    androidChromeIntentUrl,
+    promptNativeInstall,
+  } = usePwaInstall();
 
   const [dismissed, setDismissed] = useState(() => {
     try {
@@ -73,6 +82,15 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
             style={{ padding: '8px 10px', marginBottom: 10, fontSize: '0.68rem', color: '#fecdd3', lineHeight: 1.4 }}
           >
             {t.mInstallInAppWarn}
+            {isAndroid && androidChromeIntentUrl && (
+              <a
+                href={androidChromeIntentUrl}
+                className="btn-arcade btn-green btn-sm"
+                style={{ width: '100%', marginTop: 8, textDecoration: 'none' }}
+              >
+                {t.mInstallOpenChromeBtn}
+              </a>
+            )}
           </div>
         )}
 
@@ -114,7 +132,11 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
                   {isIOS ? t.mInstallIosStep1Title : t.mInstallAndroidStep1Title}
                 </div>
                 <div style={{ fontSize: '0.68rem', color: '#e2e8f0', lineHeight: 1.38 }}>
-                  {isIOS ? t.mInstallIosStep1Desc : t.mInstallAndroidStep1Desc}
+                  {isIOS
+                    ? isIOSAltBrowser
+                      ? t.mCoachIosAltStep1
+                      : t.mInstallIosStep1Desc
+                    : t.mInstallAndroidStep1Desc}
                 </div>
               </div>
             </div>

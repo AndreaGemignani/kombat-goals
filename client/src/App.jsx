@@ -12,6 +12,7 @@ import ArenaPvP from './components/ArenaPvP.jsx';
 import RulesModal from './components/RulesModal.jsx';
 import GoalActionOverlay from './components/GoalActionOverlay.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
+import InstallAppCoach from './components/InstallAppCoach.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
 
 function readInitialRoomParam() {
@@ -522,6 +523,7 @@ export default function App() {
         )}
 
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+        <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings} />
       </div>
     );
   }
