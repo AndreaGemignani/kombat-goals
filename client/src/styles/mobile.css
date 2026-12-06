@@ -59,7 +59,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px));
   background:
     radial-gradient(circle at 50% 0%, rgba(255, 42, 133, 0.2), transparent 46%),
     radial-gradient(circle at 50% 100%, rgba(0, 240, 255, 0.14), transparent 48%),
@@ -496,7 +496,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: calc(env(safe-area-inset-top, 0px) + 6px) 10px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px)) + 6px) 10px calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)) + 8px);
   gap: 6px;
 }
 
@@ -621,8 +621,8 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px));
 }
 
 .m-fight-topbar {
@@ -807,7 +807,7 @@
 .m-bottom-dock.m-dock-5 {
   grid-template-columns: repeat(5, 1fr);
   gap: 4px;
-  padding: 6px 6px calc(7px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 6px calc(7px + max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)));
 }
 
 .m-dock-5 .m-dock-btn {

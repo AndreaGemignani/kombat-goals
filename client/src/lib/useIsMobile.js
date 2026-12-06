@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { triggerTelegramHaptic } from './telegramMiniApp.js';
 
 const MOBILE_QUERY = '(max-width: 860px), (max-height: 520px) and (max-width: 960px)';
 
@@ -77,6 +78,10 @@ export function useSyncMobileViewport() {
 }
 
 export function triggerHaptic(ms = 14) {
+  // Real iPhone Taptic Engine & Android haptics when running inside Telegram Mini App!
+  if (triggerTelegramHaptic(ms >= 24 ? 'heavy' : ms >= 15 ? 'medium' : 'light')) {
+    return;
+  }
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(ms);

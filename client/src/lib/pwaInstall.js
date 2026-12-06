@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import {
+  canAddTelegramHomeScreen,
+  isTelegramMiniApp,
+  requestTelegramAddToHomeScreen,
+  subscribeTelegramMiniApp,
+} from './telegramMiniApp.js';
 
 let deferredPrompt = null;
 const listeners = new Set();
@@ -106,15 +112,19 @@ export function usePwaInstall() {
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
     listeners.add(bump);
+    const unsubTg = subscribeTelegramMiniApp(bump);
     const mq = typeof window !== 'undefined' ? window.matchMedia('(display-mode: standalone)') : null;
     if (mq?.addEventListener) mq.addEventListener('change', bump);
     return () => {
       listeners.delete(bump);
+      unsubTg();
       if (mq?.removeEventListener) mq.removeEventListener('change', bump);
     };
   }, []);
 
   const preview = getLocalPreviewMode();
+  const isTelegram = preview === 'telegram' ? true : isTelegramMiniApp();
+  const canTelegramAddHome = preview === 'telegram' ? true : canAddTelegramHomeScreen();
   const standalone = preview ? false : isRunningStandalone();
   const detected = detectMobilePlatform();
 
@@ -124,10 +134,13 @@ export function usePwaInstall() {
   const isAndroid = preview === 'android' || preview === 'android_inapp' ? true : preview ? false : detected.isAndroid;
   const isInAppBrowser =
     preview === 'android_inapp' || preview === 'ios_inapp' ? true : preview ? false : detected.isInAppBrowser;
-  const canPromptNative = preview === 'android' ? true : Boolean(deferredPrompt) && !standalone;
+  const canPromptNative = preview === 'android' ? true : Boolean(deferredPrompt) && !standalone && !isTelegram;
 
   return {
     isStandalone: standalone,
+    isTelegram,
+    canTelegramAddHome,
+    addTelegramHomeScreen: requestTelegramAddToHomeScreen,
     canPromptNative,
     isIOS,
     isIOSSafari,

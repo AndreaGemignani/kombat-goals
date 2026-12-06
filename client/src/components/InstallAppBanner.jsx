@@ -10,6 +10,9 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
   const { t } = useI18n();
   const {
     isStandalone,
+    isTelegram,
+    canTelegramAddHome,
+    addTelegramHomeScreen,
     canPromptNative,
     isIOS,
     isIOSAltBrowser,
@@ -28,13 +31,19 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
   });
   const [showGuide, setShowGuide] = useState(false);
 
-  // Never show when already launched as an installed standalone App!
+  // Never show when already launched as an installed standalone App (or inside Telegram without Home Screen add)!
   if (isStandalone) return null;
+  if (isTelegram && !canTelegramAddHome) return null;
   if (variant === 'bar' && dismissed) return null;
 
   const handleInstallClick = async () => {
     sfx.coin();
     triggerHaptic(18);
+    if (isTelegram && canTelegramAddHome) {
+      addTelegramHomeScreen();
+      onAfterAction?.();
+      return;
+    }
     if (canPromptNative) {
       const res = await promptNativeInstall();
       if (res.outcome === 'accepted') {
@@ -217,7 +226,7 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
             style={{ padding: '4px 8px', fontSize: '0.46rem' }}
             onClick={handleInstallClick}
           >
-            {canPromptNative ? '⚡ 1-TAP' : t.mInstallBannerBtn}
+            {canPromptNative || isTelegram ? '⚡ 1-TAP' : t.mInstallBannerBtn}
           </button>
           <button
             type="button"

@@ -55,11 +55,14 @@ try {
     assert.ok(indexHtml.includes('<title>KOMBAT GOALS</title>'), 'Browser tab title must be exactly KOMBAT GOALS');
     assert.ok(indexHtml.includes('href="/favicon.svg"'), 'Favicon SVG must be linked');
     assert.ok(indexHtml.includes('name="twitter:card" content="summary_large_image"'), 'X large image card tag required');
+    assert.ok(indexHtml.includes('telegram.org/js/telegram-web-app.js'), 'Telegram Mini App 2.0 SDK must be included');
     assert.ok(
-      indexHtml.includes('content="https://kombat-goals.example.com/og-image.png"'),
+      indexHtml.includes('content="https://kombat-goals.example.com/og-image.jpg?v=2"'),
       'OG/Twitter image URL must dynamically resolve to request origin'
     );
 
+    const ogJpgRes = await fetch(`${baseUrl}/og-image.jpg`);
+    assert.equal(ogJpgRes.status, 200, 'og-image.jpg must be served');
     const ogImgRes = await fetch(`${baseUrl}/og-image.png`);
     assert.equal(ogImgRes.status, 200, 'og-image.png must be served');
     const favRes = await fetch(`${baseUrl}/favicon.svg`);

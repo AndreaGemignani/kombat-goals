@@ -26,6 +26,9 @@ export default function InstallAppCoach({ hidden = false }) {
   const { t } = useI18n();
   const {
     isStandalone,
+    isTelegram,
+    canTelegramAddHome,
+    addTelegramHomeScreen,
     canPromptNative,
     isIOS,
     isIOSSafari,
@@ -47,11 +50,12 @@ export default function InstallAppCoach({ hidden = false }) {
 
   if (hidden || isStandalone || dismissed || !readyDelay) return null;
 
-  const showAndroidNative = canPromptNative;
-  const showAndroidInApp = !showAndroidNative && isAndroid && isInAppBrowser;
-  const showIOS = !showAndroidNative && isIOS;
+  const showTelegramHome = isTelegram && canTelegramAddHome;
+  const showAndroidNative = !isTelegram && canPromptNative;
+  const showAndroidInApp = !isTelegram && !showAndroidNative && isAndroid && isInAppBrowser;
+  const showIOS = !isTelegram && !showAndroidNative && isIOS;
 
-  if (!showAndroidNative && !showAndroidInApp && !showIOS) return null;
+  if (!showTelegramHome && !showAndroidNative && !showAndroidInApp && !showIOS) return null;
 
   const dismissCoach = () => {
     sfx.click();
@@ -72,7 +76,7 @@ export default function InstallAppCoach({ hidden = false }) {
 
   return (
     <div className="m-install-coach-wrap" role="dialog" aria-label={t.mInstallModalTitle}>
-      <div className={`m-install-coach-card arcade-panel ${showAndroidNative ? 'arcade-panel-gold' : 'arcade-panel-cyan'}`}>
+      <div className={`m-install-coach-card arcade-panel ${showAndroidNative || showTelegramHome ? 'arcade-panel-gold' : 'arcade-panel-cyan'}`}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <img
             src="/icon-192.png"
@@ -89,7 +93,7 @@ export default function InstallAppCoach({ hidden = false }) {
 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="font-arcade glow-gold" style={{ fontSize: '0.56rem', lineHeight: 1.35 }}>
-              {showAndroidNative
+              {showTelegramHome || showAndroidNative
                 ? t.mCoachAndroidTitle
                 : showAndroidInApp
                   ? t.mCoachAndroidInAppTitle
@@ -98,7 +102,7 @@ export default function InstallAppCoach({ hidden = false }) {
                     : t.mCoachIosTitle}
             </div>
 
-            {showAndroidNative && (
+            {(showTelegramHome || showAndroidNative) && (
               <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: 3, lineHeight: 1.35 }}>
                 {t.mCoachAndroidSub}
               </div>
@@ -139,6 +143,22 @@ export default function InstallAppCoach({ hidden = false }) {
 
         {/* Action Footer */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 9 }}>
+          {showTelegramHome && (
+            <button
+              type="button"
+              className="btn-arcade btn-green"
+              style={{ width: '100%', padding: '11px 10px', fontSize: '0.64rem' }}
+              onClick={() => {
+                sfx.coin();
+                triggerHaptic(20);
+                addTelegramHomeScreen();
+                dismissCoach();
+              }}
+            >
+              {t.mInstallNativeNowBtn}
+            </button>
+          )}
+
           {showAndroidNative && (
             <button
               type="button"
