@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/arcade.css';
+import './styles/mobile.css';
 import { I18nProvider } from './lib/i18n.jsx';
 import App from './App.jsx';
 

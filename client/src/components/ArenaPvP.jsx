@@ -4,6 +4,7 @@ import { ARENA_H, ARENA_W, computeAiInput, createMatchState, stepMatch } from '@
 import { apiRequest, getStoredToken } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
+import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import { ArenaFxState, renderArenaFrame } from '../game/arenaRenderer.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
@@ -13,21 +14,24 @@ export default function ArenaPvP({
   onClearInitialRival,
   onMatchRecorded,
   onNotify,
+  onMatchActiveChange,
 }) {
   const { lang, t, localizeStage, translateError } = useI18n();
+  const isMobile = useIsMobile();
+
   const langRef = useRef(lang);
   const tRef = useRef(t);
   langRef.current = lang;
   tRef.current = t;
 
-  const [arenaMode, setArenaMode] = useState(initialRival ? 'vs_ai' : 'vs_ai'); // vs_ai | local_2p | pvp_online
+  const [arenaMode, setArenaMode] = useState('vs_ai'); // vs_ai | local_2p | pvp_online
   const [stage, setStage] = useState('neon_pit');
   const [aiDifficulty, setAiDifficulty] = useState('warrior');
   const [rivals, setRivals] = useState([]);
   const [selectedRivalId, setSelectedRivalId] = useState(initialRival?.id || null);
   const [showTouchPad, setShowTouchPad] = useState(false);
+  const [pressedPad, setPressedPad] = useState({});
 
-  // Active match UI status
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
 
@@ -49,6 +53,14 @@ export default function ArenaPvP({
   const edgeP2Ref = useRef({});
   const matchSavedRef = useRef(false);
   const onlineStateRef = useRef(null);
+
+  // Notify parent App shell when full-screen battle mode is active
+  useEffect(() => {
+    if (onMatchActiveChange) onMatchActiveChange(inMatch);
+    return () => {
+      if (onMatchActiveChange) onMatchActiveChange(false);
+    };
+  }, [inMatch, onMatchActiveChange]);
 
   // Load rivals from leaderboard
   useEffect(() => {
@@ -128,6 +140,7 @@ export default function ArenaPvP({
         });
       } else if (msg.type === 'match_start') {
         sfx.fightGong();
+        triggerHaptic(30);
         fxRef.current = new ArenaFxState();
         onlineStateRef.current = msg.state;
         setActiveRoom(msg.room);
@@ -201,14 +214,12 @@ export default function ArenaPvP({
       }
       if (!keysRef.current[code]) {
         keysRef.current[code] = true;
-        // Player 1 edges (and online single-player controls)
         if (code === 'KeyW' || (arenaMode !== 'local_2p' && code === 'ArrowUp')) edgeP1Ref.current.jump = true;
         if (code === 'KeyF' || (arenaMode !== 'local_2p' && code === 'KeyJ')) edgeP1Ref.current.punch = true;
         if (code === 'KeyG' || (arenaMode !== 'local_2p' && code === 'KeyK')) edgeP1Ref.current.kick = true;
         if (code === 'KeyH' || (arenaMode !== 'local_2p' && (code === 'KeyL' || code === 'Space'))) {
           edgeP1Ref.current.special = true;
         }
-        // Player 2 edges in Local 2P
         if (arenaMode === 'local_2p') {
           if (code === 'ArrowUp') edgeP2Ref.current.jump = true;
           if (code === 'KeyJ') edgeP2Ref.current.punch = true;
@@ -230,10 +241,11 @@ export default function ArenaPvP({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       keysRef.current = {};
+      setPressedPad({});
     };
   }, [inMatch, arenaMode]);
 
-  // Main 60fps Canvas Loop (offline local simulation OR online server snapshot renderer)
+  // Main 60fps Canvas Loop
   useEffect(() => {
     if (!inMatch) return;
     let rafId;
@@ -256,7 +268,6 @@ export default function ArenaPvP({
           renderArenaFrame(canvas.getContext('2d'), onlineStateRef.current, fxRef.current, langRef.current);
         }
       } else {
-        // Offline authoritative local simulation
         while (accumulator >= STEP && matchRef.current) {
           const k = keysRef.current;
           const e1 = edgeP1Ref.current;
@@ -351,6 +362,7 @@ export default function ArenaPvP({
   const startOfflineMatch = () => {
     if (!selectedRival) return;
     sfx.fightGong();
+    triggerHaptic(28);
     fxRef.current = new ArenaFxState();
     matchSavedRef.current = false;
     matchRef.current = createMatchState(currentUser, selectedRival, stage);
@@ -358,9 +370,13 @@ export default function ArenaPvP({
     setInMatch(true);
   };
 
-  // On-screen arcade pad helpers
+  // True multi-touch Pointer Events for mobile virtual Fightstick & desktop touch pad
   const triggerTouchAction = (action) => {
+    triggerHaptic(action === 'special' ? 24 : 14);
     edgeP1Ref.current[action] = true;
+    setPressedPad((prev) => ({ ...prev, [action]: true }));
+    setTimeout(() => setPressedPad((prev) => ({ ...prev, [action]: false })), 120);
+
     if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
       const k = keysRef.current;
       wsRef.current.send(
@@ -379,7 +395,10 @@ export default function ArenaPvP({
   };
 
   const holdTouchMove = (keyCode, pressed) => {
+    if (pressed) triggerHaptic(8);
     keysRef.current[keyCode] = pressed;
+    setPressedPad((prev) => ({ ...prev, [keyCode]: pressed }));
+
     if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
       const k = keysRef.current;
       wsRef.current.send(
@@ -395,12 +414,610 @@ export default function ArenaPvP({
     }
   };
 
+  const exitCurrentMatch = () => {
+    sfx.click();
+    setInMatch(false);
+    setMatchResult(null);
+    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
+    }
+  };
+
   const mySlot = activeRoom && mySide ? activeRoom.players[mySide - 1] : null;
   const bothPresent = activeRoom && activeRoom.players[0] && activeRoom.players[1];
 
+  // =========================================================================
+  // MOBILE FULL-SCREEN IMMERSIVE FIGHT SCREEN (WITH MULTI-TOUCH FIGHTSTICK!)
+  // =========================================================================
+  if (isMobile && inMatch) {
+    return (
+      <div className="m-fight-screen">
+        <div className="m-fight-topbar">
+          <div className="font-arcade glow-cyan" style={{ fontSize: '0.5rem' }}>
+            {arenaMode === 'pvp_online'
+              ? `🌐 ${activeRoom?.code} • P${mySide}`
+              : arenaMode === 'local_2p'
+                ? '🎮 2P'
+                : `🤖 IA ${aiDifficulty.toUpperCase()}`}
+          </div>
+          <button
+            type="button"
+            className="btn-arcade btn-red btn-sm"
+            style={{ padding: '4px 8px', fontSize: '0.48rem' }}
+            onClick={exitCurrentMatch}
+          >
+            ✕ {t.leaveBtn}
+          </button>
+        </div>
+
+        <div className="m-fight-canvas-stage">
+          <div className="m-fight-bezel-strip">
+            <span className="glow-gold">★ KOMBAT GOALS HANDHELD ★</span>
+            <span className="glow-cyan">{localizeStage(ARENA_STAGES.find((s) => s.id === stage) || ARENA_STAGES[0]).name}</span>
+          </div>
+
+          <div className="m-fight-canvas-frame">
+            <canvas ref={canvasRef} width={ARENA_W} height={ARENA_H} className="arena-canvas" />
+          </div>
+
+          <div className="m-fight-bezel-strip" style={{ justifyContent: 'center', gap: 10 }}>
+            <span className="glow-pink">⚡ {ARCHETYPES[currentUser.archetype]?.specialName}</span>
+            <span>•</span>
+            <span>↻ LANDSCAPE READY</span>
+          </div>
+
+          {matchResult && (
+            <div className="m-fight-overlay">
+              <div className="neon-title" style={{ fontSize: '1.05rem', lineHeight: 1.4 }}>
+                {t.winsMatch(matchResult.winnerName, matchResult.fatality)}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: '#cbd5e1', maxWidth: 320 }}>
+                {t.matchRecordedNote}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', maxWidth: 270 }}>
+                {arenaMode !== 'pvp_online' ? (
+                  <button type="button" className="btn-arcade btn-gold" onClick={startOfflineMatch}>
+                    {t.instantRematchBtn}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-arcade btn-green"
+                    onClick={() => {
+                      setInMatch(false);
+                      setMatchResult(null);
+                    }}
+                  >
+                    {t.backToRoomBtn}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-arcade"
+                  onClick={() => {
+                    setInMatch(false);
+                    setMatchResult(null);
+                  }}
+                >
+                  {t.changeOpponentBtn}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Dedicated Virtual Multi-Touch Arcade Fightstick */}
+        <div className="m-fightstick-deck">
+          {/* Left Thumb: D-Pad (Jump / Left / Right / Block) */}
+          <div className="m-dpad-cluster">
+            <button
+              type="button"
+              className={`m-pad-key m-dpad-up ${pressedPad.jump ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                triggerTouchAction('jump');
+              }}
+            >
+              <span>▲</span>
+              <span style={{ fontSize: '0.44rem' }}>{t.mJumpShort}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`m-pad-key ${pressedPad.KeyA ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                holdTouchMove('KeyA', true);
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                holdTouchMove('KeyA', false);
+              }}
+              onPointerCancel={() => holdTouchMove('KeyA', false)}
+            >
+              <span style={{ fontSize: '1.1rem' }}>◀</span>
+            </button>
+
+            <button
+              type="button"
+              className={`m-pad-key ${pressedPad.KeyD ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                holdTouchMove('KeyD', true);
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                holdTouchMove('KeyD', false);
+              }}
+              onPointerCancel={() => holdTouchMove('KeyD', false)}
+            >
+              <span style={{ fontSize: '1.1rem' }}>▶</span>
+            </button>
+
+            <button
+              type="button"
+              className={`m-pad-key m-pad-block m-dpad-down ${pressedPad.KeyS ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                holdTouchMove('KeyS', true);
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                holdTouchMove('KeyS', false);
+              }}
+              onPointerCancel={() => holdTouchMove('KeyS', false)}
+            >
+              <span style={{ fontSize: '0.52rem' }}>🛡 {t.mBlockShort}</span>
+            </button>
+          </div>
+
+          {/* Right Thumb: MK Action Buttons (Punch / Kick / Special-Fatality) */}
+          <div className="m-action-cluster">
+            <button
+              type="button"
+              className={`m-pad-key m-pad-punch ${pressedPad.punch ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                triggerTouchAction('punch');
+              }}
+            >
+              <span style={{ fontSize: '1.25rem' }}>👊</span>
+              <span style={{ fontSize: '0.48rem' }}>{t.mPunchShort}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`m-pad-key m-pad-kick ${pressedPad.kick ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                triggerTouchAction('kick');
+              }}
+            >
+              <span style={{ fontSize: '1.25rem' }}>🦵</span>
+              <span style={{ fontSize: '0.48rem' }}>{t.mKickShort}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`m-pad-key m-pad-special ${pressedPad.special ? 'pressed' : ''}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                triggerTouchAction('special');
+              }}
+            >
+              <span style={{ fontSize: '0.66rem', lineHeight: 1.1 }}>{t.mSpecialShort}</span>
+              <span style={{ fontSize: '0.44rem', opacity: 0.85, letterSpacing: 1 }}>FATALITY</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // MOBILE COMPACT ARENA LOBBY (ZERO OUTER PAGE SCROLL!)
+  // =========================================================================
+  if (isMobile) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        {/* 3-Mode Top Switcher */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <button
+            type="button"
+            className={`m-seg-btn ${arenaMode === 'vs_ai' ? 'active-pink' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setArenaMode('vs_ai');
+            }}
+          >
+            {t.mModeAiShort}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${arenaMode === 'pvp_online' ? 'active-green' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setArenaMode('pvp_online');
+            }}
+          >
+            {t.mModeLiveShort}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${arenaMode === 'local_2p' ? 'active-gold' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setArenaMode('local_2p');
+            }}
+          >
+            {t.mMode2pShort}
+          </button>
+        </div>
+
+        <div className="m-scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {arenaMode === 'pvp_online' ? (
+            /* MOBILE LIVE ONLINE PVP ROOM LOBBY */
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '6px 10px',
+                  background: '#080412',
+                  border: '1px solid #36235e',
+                }}
+              >
+                <span className="font-arcade glow-green" style={{ fontSize: '0.52rem' }}>
+                  {t.mModeLiveShort}
+                </span>
+                <span className="pixel-badge" style={{ color: wsConnected ? '#39ff14' : '#ff1e3c', fontSize: '0.46rem' }}>
+                  {wsConnected ? t.wsOnline : t.wsConnecting}
+                </span>
+              </div>
+
+              {wsError && (
+                <div className="arcade-panel-red" style={{ padding: 8, fontSize: '0.68rem', color: '#fecdd3' }}>
+                  ⚠ {translateError(wsError)}
+                </div>
+              )}
+
+              {!activeRoom ? (
+                <>
+                  <div className="arcade-panel arcade-panel-pink" style={{ padding: 12 }}>
+                    <div className="font-arcade glow-gold" style={{ fontSize: '0.6rem', marginBottom: 8 }}>
+                      {t.createRoomTitle}
+                    </div>
+                    <select
+                      className="arcade-select"
+                      style={{ marginBottom: 9, fontSize: '0.74rem', padding: 8 }}
+                      value={stage}
+                      onChange={(e) => setStage(e.target.value)}
+                    >
+                      {ARENA_STAGES.map((rawS) => {
+                        const s = localizeStage(rawS);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.name} — {s.subtitle}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-arcade btn-pink"
+                      style={{ width: '100%' }}
+                      disabled={!wsConnected}
+                      onClick={() => wsRef.current?.send(JSON.stringify({ type: 'create_room', stage }))}
+                    >
+                      {t.createRoomBtn}
+                    </button>
+                  </div>
+
+                  <div className="arcade-panel arcade-panel-cyan" style={{ padding: 12 }}>
+                    <div className="font-arcade glow-cyan" style={{ fontSize: '0.6rem', marginBottom: 8 }}>
+                      {t.joinCodeTitle}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                      <input
+                        className="arcade-input"
+                        style={{ padding: '8px 10px', fontSize: '0.8rem' }}
+                        value={joinCode}
+                        onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                        placeholder={t.joinCodePlaceholder}
+                      />
+                      <button
+                        type="button"
+                        className="btn-arcade btn-gold btn-sm"
+                        disabled={!wsConnected || !joinCode.trim()}
+                        onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: joinCode }))}
+                      >
+                        {t.joinBtn}
+                      </button>
+                    </div>
+
+                    <div style={{ fontSize: '0.64rem', color: '#94a3b8', marginBottom: 6 }}>
+                      {t.openRoomsLabel(lobbyRooms.length)}
+                    </div>
+                    {lobbyRooms.length === 0 ? (
+                      <div style={{ fontSize: '0.68rem', color: '#64748b' }}>{t.noOpenRooms}</div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {lobbyRooms.map((r) => (
+                          <div
+                            key={r.code}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              padding: '7px 9px',
+                              background: '#090514',
+                              border: '1px solid #4c357d',
+                            }}
+                          >
+                            <div style={{ fontSize: '0.68rem' }}>
+                              <span className="glow-gold">{r.code}</span> • <strong>{r.players[0]?.displayName}</strong>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-arcade btn-green btn-sm"
+                              onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: r.code }))}
+                            >
+                              {t.challengeRoomBtn}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* Inside Live Room waiting for Friend + Ready */
+                <div className="arcade-panel arcade-panel-gold" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <div>
+                      <div style={{ fontSize: '0.58rem', color: '#94a3b8' }}>ROOM CODE</div>
+                      <div className="font-arcade glow-gold" style={{ fontSize: '1.05rem' }}>
+                        {activeRoom.code}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-sm"
+                        style={{ padding: '6px 8px', fontSize: '0.5rem' }}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(activeRoom.code).catch(() => {});
+                          sfx.click();
+                          onNotify({ tone: 'cyan', title: t.codeCopiedTitle, body: t.codeCopiedBody(activeRoom.code) });
+                        }}
+                      >
+                        📋 COPY
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-red btn-sm"
+                        style={{ padding: '6px 8px', fontSize: '0.5rem' }}
+                        onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
+                      >
+                        {t.leaveBtn}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'center' }}>
+                    {[0, 1].map((idx) => {
+                      const slot = activeRoom.players[idx];
+                      const isPlayer1 = idx === 0;
+                      return (
+                        <React.Fragment key={idx}>
+                          {idx === 1 && <div className="neon-title" style={{ fontSize: '1.2rem' }}>VS</div>}
+                          <div
+                            style={{
+                              background: '#090514',
+                              border: `2px solid ${slot ? (isPlayer1 ? '#00f0ff' : '#ff2a85') : '#36235e'}`,
+                              padding: 8,
+                              textAlign: 'center',
+                              minWidth: 0,
+                            }}
+                          >
+                            {slot ? (
+                              <>
+                                <FighterPreview
+                                  archetype={slot.archetype}
+                                  upgrades={slot.upgrades}
+                                  stats={slot.stats}
+                                  width={94}
+                                  height={94}
+                                  scale={1.85}
+                                  facing={isPlayer1 ? 1 : -1}
+                                />
+                                <div className="font-arcade" style={{ fontSize: '0.54rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {slot.displayName}
+                                </div>
+                                <div style={{ fontSize: '0.58rem', color: '#94a3b8' }}>PWR {slot.stats.powerLevel}</div>
+                                <span
+                                  className="pixel-badge"
+                                  style={{ color: slot.ready ? '#39ff14' : '#ffd000', fontSize: '0.44rem', marginTop: 4 }}
+                                >
+                                  {slot.ready ? '✓ READY' : '...'}
+                                </span>
+                              </>
+                            ) : (
+                              <div style={{ padding: '26px 4px', color: '#94a3b8' }}>
+                                <div className="font-arcade blink" style={{ fontSize: '0.52rem', marginBottom: 6 }}>
+                                  P2...
+                                </div>
+                                <div style={{ fontSize: '0.6rem' }}>{activeRoom.code}</div>
+                              </div>
+                            )}
+                          </div>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn-arcade ${mySlot?.ready ? 'btn-red' : 'btn-green'}`}
+                    disabled={!bothPresent}
+                    onClick={() => wsRef.current?.send(JSON.stringify({ type: 'ready', ready: !mySlot?.ready }))}
+                    style={{ width: '100%', padding: '13px 10px' }}
+                  >
+                    {!bothPresent ? t.waitOpponentBtn : mySlot?.ready ? t.cancelReadyBtn : t.readyFightBtn}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            /* MOBILE VS AI / LOCAL 2P PRE-MATCH STAGE */
+            <div className="arcade-panel arcade-panel-cyan" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {arenaMode === 'local_2p' && (
+                <div style={{ fontSize: '0.64rem', color: '#fde68a', background: '#17102a', padding: '6px 8px', border: '1px solid var(--neon-gold)' }}>
+                  ℹ {t.mLocal2pPhoneHint}
+                </div>
+              )}
+
+              {/* Compact Side-by-Side VS Clash Stage */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'center' }}>
+                <div style={{ background: '#090514', border: '2px solid var(--neon-cyan)', padding: 8, textAlign: 'center', minWidth: 0 }}>
+                  <FighterPreview
+                    archetype={currentUser.archetype}
+                    upgrades={currentUser.upgrades}
+                    stats={currentUser.stats}
+                    width={102}
+                    height={98}
+                    scale={1.95}
+                    facing={1}
+                  />
+                  <div className="font-arcade glow-cyan" style={{ fontSize: '0.56rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {currentUser.displayName}
+                  </div>
+                  <div style={{ fontSize: '0.6rem', color: '#94a3b8' }}>PWR {currentUser.stats.powerLevel}</div>
+                </div>
+
+                <div className="neon-title" style={{ fontSize: '1.35rem' }}>
+                  VS
+                </div>
+
+                <div style={{ background: '#090514', border: '2px solid var(--neon-pink)', padding: 8, textAlign: 'center', minWidth: 0 }}>
+                  {selectedRival ? (
+                    <>
+                      <FighterPreview
+                        archetype={selectedRival.archetype}
+                        upgrades={selectedRival.upgrades}
+                        stats={selectedRival.stats}
+                        width={102}
+                        height={98}
+                        scale={1.95}
+                        facing={-1}
+                      />
+                      <div className="font-arcade glow-pink" style={{ fontSize: '0.56rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {selectedRival.displayName}
+                      </div>
+                      <div style={{ fontSize: '0.6rem', color: '#94a3b8' }}>PWR {selectedRival.stats.powerLevel}</div>
+                    </>
+                  ) : (
+                    <div style={{ padding: 26, fontSize: '0.66rem', color: '#94a3b8' }}>...</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Selectors */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.6rem', color: '#cbd5e1', marginBottom: 3 }}>
+                    {t.chooseOpponentLabel}
+                  </label>
+                  <select
+                    className="arcade-select"
+                    style={{ padding: 8, fontSize: '0.74rem' }}
+                    value={selectedRival?.id || ''}
+                    onChange={(e) => {
+                      sfx.click();
+                      setSelectedRivalId(Number(e.target.value));
+                    }}
+                  >
+                    {rivals.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.displayName} — PWR {r.stats.powerLevel} ({ARCHETYPES[r.archetype]?.name})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: arenaMode === 'vs_ai' ? '1fr 1fr' : '1fr', gap: 8 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.6rem', color: '#cbd5e1', marginBottom: 3 }}>
+                      {t.arenaStageLabel}
+                    </label>
+                    <select
+                      className="arcade-select"
+                      style={{ padding: 8, fontSize: '0.72rem' }}
+                      value={stage}
+                      onChange={(e) => {
+                        sfx.click();
+                        setStage(e.target.value);
+                      }}
+                    >
+                      {ARENA_STAGES.map((rawS) => {
+                        const s = localizeStage(rawS);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  {arenaMode === 'vs_ai' && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.6rem', color: '#cbd5e1', marginBottom: 3 }}>
+                        {t.cpuDiffLabel}
+                      </label>
+                      <select
+                        className="arcade-select"
+                        style={{ padding: 8, fontSize: '0.72rem' }}
+                        value={aiDifficulty}
+                        onChange={(e) => {
+                          sfx.click();
+                          setAiDifficulty(e.target.value);
+                        }}
+                      >
+                        <option value="rookie">ROOKIE</option>
+                        <option value="warrior">WARRIOR</option>
+                        <option value="master">MASTER</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn-arcade btn-gold"
+                disabled={!selectedRival}
+                onClick={startOfflineMatch}
+                style={{ width: '100%', padding: '14px 12px', fontSize: '0.82rem' }}
+              >
+                {t.mFightBtnShort}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP ARENA (> 860px) — 100% Preserved
+  // =========================================================================
   return (
     <div>
-      {/* Mode selector bar (hidden only while actively fighting offline, shown in lobby) */}
       {!inMatch && (
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 16, marginBottom: 18 }}>
           <div className="font-arcade glow-gold" style={{ fontSize: '0.84rem', marginBottom: 6, textAlign: 'center' }}>
@@ -444,7 +1061,6 @@ export default function ArenaPvP({
         </div>
       )}
 
-      {/* ACTIVE FIGHT SCREEN */}
       {inMatch ? (
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 14 }}>
           <div
@@ -472,18 +1088,7 @@ export default function ArenaPvP({
               >
                 🕹 {showTouchPad ? t.hidePad : t.showPad}
               </button>
-              <button
-                type="button"
-                className="btn-arcade btn-red btn-sm"
-                onClick={() => {
-                  sfx.click();
-                  setInMatch(false);
-                  setMatchResult(null);
-                  if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
-                    wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
-                  }
-                }}
-              >
+              <button type="button" className="btn-arcade btn-red btn-sm" onClick={exitCurrentMatch}>
                 {t.exitArena}
               </button>
             </div>
@@ -498,22 +1103,18 @@ export default function ArenaPvP({
                   <button
                     type="button"
                     className="btn-arcade btn-sm"
-                    onMouseDown={() => holdTouchMove('KeyA', true)}
-                    onMouseUp={() => holdTouchMove('KeyA', false)}
-                    onMouseLeave={() => holdTouchMove('KeyA', false)}
-                    onTouchStart={() => holdTouchMove('KeyA', true)}
-                    onTouchEnd={() => holdTouchMove('KeyA', false)}
+                    onPointerDown={() => holdTouchMove('KeyA', true)}
+                    onPointerUp={() => holdTouchMove('KeyA', false)}
+                    onPointerLeave={() => holdTouchMove('KeyA', false)}
                   >
                     {t.padLeft}
                   </button>
                   <button
                     type="button"
                     className="btn-arcade btn-sm"
-                    onMouseDown={() => holdTouchMove('KeyD', true)}
-                    onMouseUp={() => holdTouchMove('KeyD', false)}
-                    onMouseLeave={() => holdTouchMove('KeyD', false)}
-                    onTouchStart={() => holdTouchMove('KeyD', true)}
-                    onTouchEnd={() => holdTouchMove('KeyD', false)}
+                    onPointerDown={() => holdTouchMove('KeyD', true)}
+                    onPointerUp={() => holdTouchMove('KeyD', false)}
+                    onPointerLeave={() => holdTouchMove('KeyD', false)}
                   >
                     {t.padRight}
                   </button>
@@ -523,9 +1124,9 @@ export default function ArenaPvP({
                   <button
                     type="button"
                     className="btn-arcade btn-sm"
-                    onMouseDown={() => holdTouchMove('KeyS', true)}
-                    onMouseUp={() => holdTouchMove('KeyS', false)}
-                    onMouseLeave={() => holdTouchMove('KeyS', false)}
+                    onPointerDown={() => holdTouchMove('KeyS', true)}
+                    onPointerUp={() => holdTouchMove('KeyS', false)}
+                    onPointerLeave={() => holdTouchMove('KeyS', false)}
                   >
                     {t.padBlock}
                   </button>
@@ -549,7 +1150,6 @@ export default function ArenaPvP({
             )}
           </div>
 
-          {/* Controls Legend */}
           <div
             style={{
               marginTop: 10,
@@ -577,7 +1177,6 @@ export default function ArenaPvP({
             )}
           </div>
 
-          {/* Match Over Action Bar */}
           {matchResult && (
             <div
               className="arcade-panel arcade-panel-gold"
@@ -594,9 +1193,7 @@ export default function ArenaPvP({
               <div className="neon-title" style={{ fontSize: '1.2rem' }}>
                 {t.winsMatch(matchResult.winnerName, matchResult.fatality)}
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>
-                {t.matchRecordedNote}
-              </div>
+              <div style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>{t.matchRecordedNote}</div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {arenaMode !== 'pvp_online' ? (
                   <button type="button" className="btn-arcade btn-gold" onClick={startOfflineMatch}>
@@ -629,16 +1226,13 @@ export default function ArenaPvP({
           )}
         </div>
       ) : arenaMode === 'pvp_online' ? (
-        /* ONLINE PVP WEBSOCKET LOBBY */
         <div className="arcade-panel arcade-panel-cyan" style={{ padding: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
             <div>
               <div className="font-arcade glow-green" style={{ fontSize: '0.84rem' }}>
                 {t.onlineLobbyTitle}
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 4 }}>
-                {t.onlineLobbyDesc}
-              </div>
+              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 4 }}>{t.onlineLobbyDesc}</div>
             </div>
             <span className="pixel-badge" style={{ color: wsConnected ? '#39ff14' : '#ff1e3c' }}>
               {wsConnected ? t.wsOnline : t.wsConnecting}
@@ -708,9 +1302,7 @@ export default function ArenaPvP({
                   {t.openRoomsLabel(lobbyRooms.length)}
                 </div>
                 {lobbyRooms.length === 0 ? (
-                  <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    {t.noOpenRooms}
-                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{t.noOpenRooms}</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {lobbyRooms.map((r) => (
@@ -743,7 +1335,6 @@ export default function ArenaPvP({
               </div>
             </div>
           ) : (
-            /* Inside a live room waiting for Ready */
             <div>
               <div
                 style={{
@@ -851,21 +1442,15 @@ export default function ArenaPvP({
                   onClick={() => wsRef.current?.send(JSON.stringify({ type: 'ready', ready: !mySlot?.ready }))}
                   style={{ minWidth: 260, padding: '14px 20px' }}
                 >
-                  {!bothPresent
-                    ? t.waitOpponentBtn
-                    : mySlot?.ready
-                      ? t.cancelReadyBtn
-                      : t.readyFightBtn}
+                  {!bothPresent ? t.waitOpponentBtn : mySlot?.ready ? t.cancelReadyBtn : t.readyFightBtn}
                 </button>
               </div>
             </div>
           )}
         </div>
       ) : (
-        /* OFFLINE PRE-MATCH SETUP (VS RIVAL AI or LOCAL 2P) */
         <div className="arcade-panel arcade-panel-cyan" style={{ padding: 20 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 16, alignItems: 'center', marginBottom: 20 }}>
-            {/* P1 Card */}
             <div style={{ background: '#090514', border: '2px solid var(--neon-cyan)', padding: 16, textAlign: 'center' }}>
               <div className="pixel-badge" style={{ color: '#00f0ff', marginBottom: 6 }}>
                 {t.p1YouBadge}
@@ -899,7 +1484,6 @@ export default function ArenaPvP({
               </div>
             </div>
 
-            {/* P2 / Rival Card */}
             <div style={{ background: '#090514', border: '2px solid var(--neon-pink)', padding: 16, textAlign: 'center' }}>
               <div className="pixel-badge" style={{ color: '#ff2a85', marginBottom: 6 }}>
                 {arenaMode === 'local_2p' ? t.p2Badge : t.rivalAiBadge}
@@ -931,7 +1515,6 @@ export default function ArenaPvP({
             </div>
           </div>
 
-          {/* Match Configuration Controls */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 18 }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>

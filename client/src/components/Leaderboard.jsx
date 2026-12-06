@@ -3,10 +3,13 @@ import { ARCHETYPES } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
+import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function Leaderboard({ currentUser, onChallengeRival }) {
   const { t } = useI18n();
+  const isMobile = useIsMobile();
+
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +33,287 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
 
   const rankMedals = { 1: '🥇', 2: '🥈', 3: '🥉' };
 
+  const compareModal = comparing && (
+    <div className="modal-backdrop" onClick={() => setComparing(null)}>
+      <div className="modal-box arcade-panel arcade-panel-pink" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <div className="font-arcade glow-gold" style={{ fontSize: isMobile ? '0.66rem' : '0.88rem' }}>
+            {t.scoutingTitle}
+          </div>
+          <button type="button" className="btn-arcade btn-sm btn-red" onClick={() => setComparing(null)}>
+            {t.close}
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr auto 1fr',
+            alignItems: 'center',
+            gap: isMobile ? 8 : 14,
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ textAlign: 'center', background: '#090514', padding: isMobile ? 8 : 12, border: '2px solid var(--neon-cyan)', minWidth: 0 }}>
+            <FighterPreview
+              archetype={currentUser.archetype}
+              upgrades={currentUser.upgrades}
+              stats={currentUser.stats}
+              width={isMobile ? 96 : 150}
+              height={isMobile ? 96 : 145}
+              scale={isMobile ? 1.9 : 2.8}
+              facing={1}
+            />
+            <div className="font-arcade glow-cyan" style={{ fontSize: isMobile ? '0.56rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {currentUser.displayName}
+            </div>
+            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>
+              {currentUser.stats.powerLevel} PWR
+            </div>
+          </div>
+
+          <div className="neon-title" style={{ fontSize: isMobile ? '1.2rem' : '1.8rem' }}>
+            VS
+          </div>
+
+          <div style={{ textAlign: 'center', background: '#090514', padding: isMobile ? 8 : 12, border: '2px solid var(--neon-pink)', minWidth: 0 }}>
+            <FighterPreview
+              archetype={comparing.archetype}
+              upgrades={comparing.upgrades}
+              stats={comparing.stats}
+              width={isMobile ? 96 : 150}
+              height={isMobile ? 96 : 145}
+              scale={isMobile ? 1.9 : 2.8}
+              facing={-1}
+            />
+            <div className="font-arcade glow-pink" style={{ fontSize: isMobile ? '0.56rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {comparing.displayName}
+            </div>
+            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>
+              {comparing.stats.powerLevel} PWR
+            </div>
+          </div>
+        </div>
+
+        {[
+          ['POWER LEVEL', currentUser.stats.powerLevel, comparing.stats.powerLevel, 1300],
+          ['HP MAX', currentUser.stats.hp, comparing.stats.hp, 460],
+          [t.statAttack, currentUser.stats.atk, comparing.stats.atk, 72],
+          [t.statDefense, currentUser.stats.def, comparing.stats.def, 52],
+          [t.statSpeed, currentUser.stats.spd, comparing.stats.spd, 48],
+          [t.statSpecialSpirit, currentUser.stats.spc, comparing.stats.spc, 66],
+          [t.statGoalsCompleted, currentUser.goalsCompleted, comparing.goalsCompleted, 35],
+        ].map(([label, v1, v2, max]) => (
+          <div key={label} style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.66rem', marginBottom: 3 }}>
+              <span className={v1 >= v2 ? 'glow-cyan' : ''}>{v1}</span>
+              <span style={{ color: '#cbd5e1' }}>{label}</span>
+              <span className={v2 >= v1 ? 'glow-pink' : ''}>{v2}</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div className="stat-bar-track" style={{ direction: 'rtl' }}>
+                <div
+                  className="stat-bar-fill"
+                  style={{ width: `${Math.min(100, (v1 / max) * 100)}%`, background: '#00f0ff' }}
+                />
+              </div>
+              <div className="stat-bar-track">
+                <div
+                  className="stat-bar-fill"
+                  style={{ width: `${Math.min(100, (v2 / max) * 100)}%`, background: '#ff2a85' }}
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+          <button
+            type="button"
+            className="btn-arcade btn-pink"
+            style={{ width: isMobile ? '100%' : 'auto' }}
+            onClick={() => {
+              sfx.fightGong();
+              triggerHaptic(20);
+              const rival = comparing;
+              setComparing(null);
+              onChallengeRival(rival);
+            }}
+          >
+            {t.challengeInArenaBtn(comparing.displayName)}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // =========================================================================
+  // MOBILE NATIVE FIGHTER RANK CARDS (NO HORIZONTAL TABLE SCROLL!)
+  // =========================================================================
+  if (isMobile) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          {[
+            ['kombatScore', t.sortScore],
+            ['powerLevel', t.sortPower],
+            ['pvpWins', t.sortPvpWins],
+            ['goalsCompleted', t.sortGoals],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`m-seg-btn ${sortBy === key ? 'active-gold' : ''}`}
+              style={{ padding: '7px 3px', fontSize: '0.46rem' }}
+              onClick={() => {
+                sfx.click();
+                setSortBy(key);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="m-scroll-area">
+          {loading ? (
+            <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.68rem' }}>
+              {t.loadingHighScores}
+            </div>
+          ) : (
+            players.map((p) => {
+              const isMe = p.id === currentUser.id;
+              const arch = ARCHETYPES[p.archetype] || ARCHETYPES.scorch_wraith;
+              return (
+                <div key={p.id} className={`m-rank-card ${isMe ? 'is-me' : ''}`}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div
+                      className="font-arcade"
+                      style={{
+                        width: 28,
+                        textAlign: 'center',
+                        fontSize: p.position <= 3 ? '0.95rem' : '0.64rem',
+                        color: p.position <= 3 ? '#ffd000' : '#94a3b8',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {rankMedals[p.position] || `#${p.position}`}
+                    </div>
+
+                    <div
+                      style={{
+                        width: 44,
+                        height: 46,
+                        background: '#070311',
+                        border: `1.5px solid ${arch.primaryColor}`,
+                        flexShrink: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <FighterPreview
+                        archetype={p.archetype}
+                        upgrades={p.upgrades}
+                        stats={p.stats}
+                        width={44}
+                        height={46}
+                        scale={1.0}
+                        showPedestal={false}
+                      />
+                    </div>
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.82rem', color: isMe ? '#ff2a85' : '#fff' }}>
+                          {p.displayName}
+                        </span>
+                        {isMe && (
+                          <span className="pixel-badge" style={{ color: '#ff2a85', fontSize: '0.44rem', padding: '1px 5px' }}>
+                            {t.youBadge}
+                          </span>
+                        )}
+                        {p.isBot && (
+                          <span className="pixel-badge" style={{ color: '#94a3b8', fontSize: '0.44rem', padding: '1px 5px' }}>
+                            CPU
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.62rem', color: arch.primaryColor }}>{arch.name}</span>
+                        <span className="pixel-badge" style={{ color: p.stats.rank.color, fontSize: '0.42rem', padding: '1px 5px' }}>
+                          {p.stats.rank.badge} {p.stats.rank.name}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div className="font-arcade glow-gold" style={{ fontSize: '0.66rem' }}>
+                        {p.kombatScore}
+                      </div>
+                      <div style={{ fontSize: '0.56rem', color: '#94a3b8' }}>SCORE</div>
+                    </div>
+                  </div>
+
+                  {/* Compact Stat Row + Action Buttons */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      borderTop: '1px solid rgba(54, 35, 94, 0.7)',
+                      paddingTop: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 9, fontSize: '0.64rem', flexWrap: 'wrap' }}>
+                      <span className="glow-cyan">⚡{p.stats.powerLevel}</span>
+                      <span className="glow-green">{p.goalsCompleted}✓</span>
+                      <span style={{ color: '#cbd5e1' }}>
+                        {p.pvpWins}W-{p.pvpLosses}L
+                      </span>
+                    </div>
+
+                    {!isMe && (
+                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn-arcade btn-sm"
+                          style={{ padding: '5px 8px', fontSize: '0.5rem' }}
+                          onClick={() => {
+                            sfx.click();
+                            setComparing(p);
+                          }}
+                        >
+                          VS
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-arcade btn-pink btn-sm"
+                          style={{ padding: '5px 9px', fontSize: '0.5rem' }}
+                          onClick={() => {
+                            sfx.fightGong();
+                            triggerHaptic(18);
+                            onChallengeRival(p);
+                          }}
+                        >
+                          {t.challengeBtn}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {compareModal}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP LEADERBOARD TABLE (> 860px) — 100% Preserved
+  // =========================================================================
   return (
     <div>
       <div className="arcade-panel arcade-panel-gold" style={{ padding: 18 }}>
@@ -181,121 +465,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
         )}
       </div>
 
-      {/* VS Comparison Modal */}
-      {comparing && (
-        <div className="modal-backdrop" onClick={() => setComparing(null)}>
-          <div className="modal-box arcade-panel arcade-panel-pink" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div className="font-arcade glow-gold" style={{ fontSize: '0.88rem' }}>
-                {t.scoutingTitle}
-              </div>
-              <button type="button" className="btn-arcade btn-sm btn-red" onClick={() => setComparing(null)}>
-                {t.close}
-              </button>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr auto 1fr',
-                alignItems: 'center',
-                gap: 14,
-                marginBottom: 18,
-              }}
-            >
-              {/* Me */}
-              <div style={{ textAlign: 'center', background: '#090514', padding: 12, border: '2px solid var(--neon-cyan)' }}>
-                <FighterPreview
-                  archetype={currentUser.archetype}
-                  upgrades={currentUser.upgrades}
-                  stats={currentUser.stats}
-                  width={150}
-                  height={145}
-                  scale={2.8}
-                  facing={1}
-                />
-                <div className="font-arcade glow-cyan" style={{ fontSize: '0.72rem', marginTop: 6 }}>
-                  {currentUser.displayName}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                  {currentUser.stats.rank.name} • {currentUser.stats.powerLevel} PWR
-                </div>
-              </div>
-
-              <div className="neon-title" style={{ fontSize: '1.8rem' }}>
-                VS
-              </div>
-
-              {/* Rival */}
-              <div style={{ textAlign: 'center', background: '#090514', padding: 12, border: '2px solid var(--neon-pink)' }}>
-                <FighterPreview
-                  archetype={comparing.archetype}
-                  upgrades={comparing.upgrades}
-                  stats={comparing.stats}
-                  width={150}
-                  height={145}
-                  scale={2.8}
-                  facing={-1}
-                />
-                <div className="font-arcade glow-pink" style={{ fontSize: '0.72rem', marginTop: 6 }}>
-                  {comparing.displayName}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                  {comparing.stats.rank.name} • {comparing.stats.powerLevel} PWR
-                </div>
-              </div>
-            </div>
-
-            {/* Head-to-head stat bars */}
-            {[
-              ['POWER LEVEL', currentUser.stats.powerLevel, comparing.stats.powerLevel, 1300],
-              ['HP MAX', currentUser.stats.hp, comparing.stats.hp, 460],
-              [t.statAttack, currentUser.stats.atk, comparing.stats.atk, 72],
-              [t.statDefense, currentUser.stats.def, comparing.stats.def, 52],
-              [t.statSpeed, currentUser.stats.spd, comparing.stats.spd, 48],
-              [t.statSpecialSpirit, currentUser.stats.spc, comparing.stats.spc, 66],
-              [t.statGoalsCompleted, currentUser.goalsCompleted, comparing.goalsCompleted, 35],
-            ].map(([label, v1, v2, max]) => (
-              <div key={label} style={{ marginBottom: 10 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', marginBottom: 3 }}>
-                  <span className={v1 >= v2 ? 'glow-cyan' : ''}>{v1}</span>
-                  <span style={{ color: '#cbd5e1' }}>{label}</span>
-                  <span className={v2 >= v1 ? 'glow-pink' : ''}>{v2}</span>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                  <div className="stat-bar-track" style={{ direction: 'rtl' }}>
-                    <div
-                      className="stat-bar-fill"
-                      style={{ width: `${Math.min(100, (v1 / max) * 100)}%`, background: '#00f0ff' }}
-                    />
-                  </div>
-                  <div className="stat-bar-track">
-                    <div
-                      className="stat-bar-fill"
-                      style={{ width: `${Math.min(100, (v2 / max) * 100)}%`, background: '#ff2a85' }}
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 18 }}>
-              <button
-                type="button"
-                className="btn-arcade btn-pink"
-                onClick={() => {
-                  sfx.fightGong();
-                  const rival = comparing;
-                  setComparing(null);
-                  onChallengeRival(rival);
-                }}
-              >
-                {t.challengeInArenaBtn(comparing.displayName)}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {compareModal}
     </div>
   );
 }

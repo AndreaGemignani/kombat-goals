@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ARCHETYPES,
   GEAR_UPGRADES,
@@ -8,6 +8,7 @@ import {
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
+import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefreshAll, onNotify }) {
@@ -20,12 +21,29 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
     localizeUpgradeName,
     localizeEvent,
   } = useI18n();
+  const isMobile = useIsMobile();
 
   const [buyingId, setBuyingId] = useState(null);
   const [previewPose, setPreviewPose] = useState('idle');
+  const [mobileSubTab, setMobileSubTab] = useState('stats'); // stats | gear | log
+  const scrollAreaRef = useRef(null);
+
+  useEffect(() => {
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTop = 0;
+    }
+  }, [mobileSubTab]);
 
   const arch = localizeArchetype(ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith);
   const stats = user.stats;
+
+  const cyclePose = () => {
+    const order = ['punch', 'kick', 'special', 'victory', 'idle'];
+    const next = order[(order.indexOf(previewPose) + 1) % order.length];
+    sfx.click();
+    triggerHaptic(10);
+    setPreviewPose(next);
+  };
 
   const handleBuy = async (upgradeId) => {
     setBuyingId(upgradeId);
@@ -35,6 +53,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         body: { upgradeId },
       });
       sfx.upgradeBuy();
+      triggerHaptic(22);
       onUserUpdated(res.user);
       setPreviewPose('victory');
       setTimeout(() => setPreviewPose('idle'), 950);
@@ -56,9 +75,272 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
     }
   };
 
+  // =========================================================================
+  // MOBILE STICKY LIVE-EVOLVING FIGHTER STAGE + SUB-TABBED ARMORY
+  // =========================================================================
+  if (isMobile) {
+    const miniStats = [
+      { code: 'HP', val: stats.hp, max: 460, color: '#39ff14', text: `${stats.hp}` },
+      { code: 'ATK', val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk}` },
+      { code: 'DEF', val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def}` },
+      { code: 'SPD', val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd}` },
+      { code: 'SPC', val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc}` },
+    ];
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        {/* STICKY TOP LIVE FIGHTER STAGE (Always visible while buying upgrades!) */}
+        <div className="m-dojo-stage">
+          <div
+            className="m-dojo-canvas-box"
+            style={{ borderColor: arch.primaryColor }}
+            onClick={cyclePose}
+          >
+            <FighterPreview
+              archetype={user.archetype}
+              upgrades={user.upgrades}
+              stats={stats}
+              width={116}
+              height={112}
+              scale={2.2}
+              pose={previewPose}
+            />
+            <div style={{ fontSize: '0.46rem', color: '#94a3b8', marginTop: 2 }} className="font-arcade">
+              {t.mTapFighterHint}
+            </div>
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+              <span className="font-arcade" style={{ fontSize: '0.6rem', color: arch.primaryColor, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {arch.name}
+              </span>
+              <span className="font-arcade glow-gold" style={{ fontSize: '0.58rem', flexShrink: 0 }}>
+                💰{user.points}
+              </span>
+            </div>
+
+            {miniStats.map((row) => (
+              <div key={row.code} className="m-mini-stat-row">
+                <span style={{ color: '#cbd5e1', fontWeight: 700 }}>{row.code}</span>
+                <div className="m-mini-track">
+                  <div
+                    className="stat-bar-fill"
+                    style={{
+                      width: `${Math.min(100, Math.round((row.val / row.max) * 100))}%`,
+                      background: row.color,
+                    }}
+                  />
+                </div>
+                <span style={{ color: row.color, textAlign: 'right', fontWeight: 700 }}>{row.text}</span>
+              </div>
+            ))}
+
+            {user.downgradeCount > 0 && (
+              <div style={{ fontSize: '0.58rem', color: '#fda4af', marginTop: 3 }}>
+                ⚠ Downgrades: <strong>{user.downgradeCount}</strong>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 3-Tab Sub-Switcher */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <button
+            type="button"
+            className={`m-seg-btn ${mobileSubTab === 'stats' ? 'active-cyan' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setMobileSubTab('stats');
+            }}
+          >
+            {t.mDojoTabStats}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${mobileSubTab === 'gear' ? 'active-pink' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setMobileSubTab('gear');
+            }}
+          >
+            {t.mDojoTabGear}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${mobileSubTab === 'log' ? 'active-gold' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setMobileSubTab('log');
+            }}
+          >
+            {t.mDojoTabLog}
+          </button>
+        </div>
+
+        {/* Internal Scrollable Upgrade Tray */}
+        <div ref={scrollAreaRef} className="m-scroll-area">
+          {mobileSubTab === 'stats' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+              {STAT_UPGRADES.map((rawU) => {
+                const u = localizeStatUpgrade(rawU);
+                const lvl = user.upgrades[u.id] || 0;
+                const cost = getStatUpgradeCost(u.id, lvl);
+                const isMax = cost === null;
+                const canAfford = !isMax && user.points >= cost;
+
+                return (
+                  <div
+                    key={u.id}
+                    style={{
+                      background: '#090514',
+                      border: `2px solid ${canAfford ? u.color : '#2f1f54'}`,
+                      padding: '10px 11px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="font-arcade" style={{ fontSize: '0.6rem', color: u.color }}>
+                          {u.icon} {u.name}
+                        </div>
+                        <div style={{ fontSize: '0.66rem', color: '#cbd5e1', marginTop: 2 }}>
+                          {u.bonusPerLevel}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn-arcade btn-sm ${canAfford ? 'btn-gold' : ''}`}
+                        style={{ flexShrink: 0, padding: '8px 10px', fontSize: '0.54rem' }}
+                        disabled={isMax || !canAfford || buyingId === u.id}
+                        onClick={() => handleBuy(u.id)}
+                      >
+                        {isMax ? 'MAX' : buyingId === u.id ? '...' : `${cost} KP`}
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 3, flex: 1 }}>
+                        {Array.from({ length: u.maxLevel }).map((_, i) => (
+                          <div
+                            key={i}
+                            style={{
+                              flex: 1,
+                              height: 6,
+                              background: i < lvl ? u.color : '#1f133b',
+                              boxShadow: i < lvl ? `0 0 5px ${u.color}` : 'none',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-arcade" style={{ fontSize: '0.5rem', color: '#94a3b8' }}>
+                        {lvl}/{u.maxLevel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {mobileSubTab === 'gear' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+              {GEAR_UPGRADES.map((rawG) => {
+                const g = localizeGearUpgrade(rawG);
+                const owned = (user.upgrades[g.id] || 0) > 0;
+                const canAfford = !owned && user.points >= g.cost;
+
+                return (
+                  <div
+                    key={g.id}
+                    style={{
+                      background: owned ? `${g.color}18` : '#090514',
+                      border: `2px solid ${owned ? g.color : canAfford ? '#ffd000' : '#2f1f54'}`,
+                      padding: 11,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span className="font-arcade" style={{ fontSize: '0.6rem', color: g.color }}>
+                        {g.icon} {g.name}
+                      </span>
+                      <span className="pixel-badge" style={{ color: owned ? '#39ff14' : '#ffd000', fontSize: '0.48rem' }}>
+                        {owned ? t.gearActiveBadge : `TIER ${g.tier}`}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#e2e8f0', lineHeight: 1.4 }}>{g.desc}</div>
+                    <button
+                      type="button"
+                      className={`btn-arcade btn-sm ${owned ? 'btn-green' : canAfford ? 'btn-pink' : ''}`}
+                      disabled={owned || !canAfford || buyingId === g.id}
+                      onClick={() => handleBuy(g.id)}
+                      style={{ width: '100%' }}
+                    >
+                      {owned ? t.gearEquippedBtn : buyingId === g.id ? t.gearUnlockingBtn : t.gearUnlockBtn(g.cost)}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {mobileSubTab === 'log' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {events.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: 28, fontSize: '0.74rem', color: '#94a3b8' }}>
+                  {t.chronicleEmpty}
+                </div>
+              ) : (
+                events.map((rawEv) => {
+                  const ev = localizeEvent(rawEv);
+                  const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
+                  const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
+                  return (
+                    <div
+                      key={ev.id}
+                      style={{
+                        background: '#080412',
+                        borderLeft: `3px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
+                        padding: '8px 10px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: '0.68rem',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
+                        <div style={{ color: isBad ? '#fda4af' : '#f8fafc', fontWeight: 700 }}>{ev.title}</div>
+                        <div style={{ color: '#94a3b8', fontSize: '0.62rem' }}>{ev.details}</div>
+                      </div>
+                      <div
+                        style={{
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          color: ev.points_delta > 0 ? '#39ff14' : ev.points_delta < 0 ? '#ff1e3c' : '#94a3b8',
+                        }}
+                      >
+                        {ev.points_delta > 0 ? `+${ev.points_delta}` : ev.points_delta < 0 ? `${ev.points_delta}` : 'ARENA'}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP DOJO (> 860px) — 100% Preserved
+  // =========================================================================
   return (
     <div className="grid-dojo">
-      {/* Left: Live Evolving Character Sheet */}
       <div className="arcade-panel arcade-panel-gold" style={{ padding: 18 }}>
         <div style={{ textAlign: 'center', marginBottom: 12 }}>
           <div className="pixel-badge" style={{ color: stats.rank.color, marginBottom: 6 }}>
@@ -107,7 +389,6 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </div>
         </div>
 
-        {/* Combat Stats Breakdown */}
         <div className="font-arcade glow-cyan" style={{ fontSize: '0.68rem', marginBottom: 10 }}>
           {t.combatStatsTitle}
         </div>
@@ -138,7 +419,6 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </div>
         ))}
 
-        {/* Active visual unlocks summary */}
         <div
           style={{
             marginTop: 14,
@@ -179,9 +459,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         )}
       </div>
 
-      {/* Right: Upgrade Shop & Event Log */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {/* Stat Upgrades */}
         <div className="arcade-panel arcade-panel-cyan" style={{ padding: 18 }}>
           <div
             style={{
@@ -261,7 +539,6 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                     <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginBottom: 6 }}>{u.desc}</div>
                     <div style={{ fontSize: '0.7rem', color: u.color }}>{u.bonusPerLevel}</div>
 
-                    {/* Level pips */}
                     <div style={{ display: 'flex', gap: 3, marginTop: 8 }}>
                       {Array.from({ length: u.maxLevel }).map((_, i) => (
                         <div
@@ -296,7 +573,6 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </div>
         </div>
 
-        {/* Legendary Visual Gear Upgrades */}
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 18 }}>
           <div className="font-arcade glow-pink" style={{ fontSize: '0.82rem', marginBottom: 6 }}>
             {t.armoryTitle}
@@ -370,7 +646,6 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </div>
         </div>
 
-        {/* Chronicle / Upgrade & Downgrade Log */}
         <div className="arcade-panel" style={{ padding: 16 }}>
           <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
             {t.chronicleTitle}

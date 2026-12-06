@@ -70,7 +70,7 @@ export default function RulesModal({ onClose }) {
         </div>
 
         {/* 4 Golden Rules */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 14 }}>
           {rules.map((r) => (
             <div
               key={r.num}

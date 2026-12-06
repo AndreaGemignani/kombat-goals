@@ -8,6 +8,7 @@ import {
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
+import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 
 function formatCountdown(isoDate, t) {
   const diffMs = new Date(isoDate).getTime() - Date.now();
@@ -30,6 +31,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
     localizeDifficulty,
     localizeTimeframe,
   } = useI18n();
+  const isMobile = useIsMobile();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -37,10 +39,11 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
   const [difficulty, setDifficulty] = useState('medium');
   const [timeframe, setTimeframe] = useState('today');
   const [customDueAt, setCustomDueAt] = useState('');
-  const [filterStatus, setFilterStatus] = useState('active'); // active | completed | failed | all
+  const [filterStatus, setFilterStatus] = useState('active');
   const [filterTimeframe, setFilterTimeframe] = useState('all');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [showCreateSheet, setShowCreateSheet] = useState(false);
 
   const previewReward = useMemo(
     () => calculateGoalRewards(difficulty, timeframe),
@@ -76,8 +79,10 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         },
       });
       sfx.coin();
+      triggerHaptic(18);
       setTitle('');
       setDescription('');
+      setShowCreateSheet(false);
       onGoalsChanged([res.goal, ...goals]);
       onNotify({
         tone: 'cyan',
@@ -97,6 +102,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
     try {
       const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST' });
       sfx.goalComplete();
+      triggerHaptic(24);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
       onNotify({
@@ -119,6 +125,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         body: { reason },
       });
       sfx.downgrade();
+      triggerHaptic(35);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
 
@@ -179,9 +186,391 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
     }
   };
 
+  const renderCreateForm = (compact = false) => (
+    <form onSubmit={handleCreateGoal}>
+      <div style={{ marginBottom: compact ? 7 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 3 }}>
+          {t.goalTitleLabel}
+        </label>
+        <input
+          className="arcade-input"
+          style={compact ? { padding: '7px 9px', fontSize: '0.78rem' } : undefined}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={t.goalTitlePlaceholder}
+          required
+          maxLength={120}
+        />
+      </div>
+
+      <div style={{ marginBottom: compact ? 7 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 3 }}>
+          {t.goalDescLabel}
+        </label>
+        {compact ? (
+          <input
+            className="arcade-input"
+            style={{ padding: '7px 9px', fontSize: '0.76rem' }}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder={t.goalDescPlaceholder}
+            maxLength={400}
+          />
+        ) : (
+          <textarea
+            className="arcade-textarea"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder={t.goalDescPlaceholder}
+            maxLength={400}
+          />
+        )}
+      </div>
+
+      <div style={{ marginBottom: compact ? 9 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+          {t.categoryLabel}
+        </label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+          {Object.values(GOAL_CATEGORIES).map((rawCat) => {
+            const c = localizeCategory(rawCat);
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  sfx.click();
+                  setCategory(c.id);
+                }}
+                style={{
+                  fontFamily: 'var(--font-pixel)',
+                  fontSize: '0.66rem',
+                  padding: '5px 8px',
+                  cursor: 'pointer',
+                  background: category === c.id ? `${c.color}28` : '#090514',
+                  border: `2px solid ${category === c.id ? c.color : '#2f1f54'}`,
+                  color: category === c.id ? c.color : '#94a3b8',
+                }}
+              >
+                {c.icon} {c.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ marginBottom: compact ? 9 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+          {t.timeframeLabel}
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(3, 1fr)' : '1fr 1fr', gap: 5 }}>
+          {Object.values(GOAL_TIMEFRAMES).map((rawTf) => {
+            const tf = localizeTimeframe(rawTf);
+            return (
+              <button
+                key={tf.id}
+                type="button"
+                onClick={() => {
+                  sfx.click();
+                  setTimeframe(tf.id);
+                }}
+                style={{
+                  fontFamily: 'var(--font-pixel)',
+                  fontSize: '0.64rem',
+                  padding: '6px 7px',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  background: timeframe === tf.id ? 'rgba(0, 240, 255, 0.16)' : '#090514',
+                  border: `2px solid ${timeframe === tf.id ? '#00f0ff' : '#2f1f54'}`,
+                  color: timeframe === tf.id ? '#00f0ff' : '#94a3b8',
+                }}
+              >
+                <div>{tf.label}</div>
+                <div style={{ fontSize: '0.56rem', opacity: 0.8 }}>
+                  {tf.multiplier > 1 ? `x${tf.multiplier} KP` : tf.short}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        {timeframe === 'custom' && (
+          <input
+            type="datetime-local"
+            className="arcade-input"
+            style={{ marginTop: 7 }}
+            value={customDueAt}
+            onChange={(e) => setCustomDueAt(e.target.value)}
+            required
+          />
+        )}
+      </div>
+
+      <div style={{ marginBottom: compact ? 10 : 14 }}>
+        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+          {t.difficultyLabel}
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          {Object.values(GOAL_DIFFICULTIES).map((rawDiff) => {
+            const d = localizeDifficulty(rawDiff);
+            return (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => {
+                  sfx.click();
+                  setDifficulty(d.id);
+                }}
+                style={{
+                  fontFamily: 'var(--font-arcade)',
+                  fontSize: '0.56rem',
+                  padding: '8px 6px',
+                  cursor: 'pointer',
+                  background: difficulty === d.id ? `${d.color}2a` : '#090514',
+                  border: `2px solid ${difficulty === d.id ? d.color : '#2f1f54'}`,
+                  color: difficulty === d.id ? d.color : '#94a3b8',
+                }}
+              >
+                {d.label}
+                <div style={{ fontSize: '0.52rem', marginTop: 3, opacity: 0.85 }}>+{d.basePoints} KP</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div
+        style={{
+          background: '#080412',
+          border: '2px solid #36235e',
+          padding: compact ? '7px 9px' : '8px 10px',
+          marginBottom: compact ? 9 : 12,
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          alignItems: 'center',
+          gap: 6,
+          fontSize: '0.66rem',
+        }}
+      >
+        <div>
+          <div className="glow-green">{t.rewardLabel(previewReward.points)}</div>
+          <div style={{ color: '#94a3b8', fontSize: '0.6rem' }}>{t.xpStreakHint(previewReward.xp)}</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div className="glow-red">{t.ifFailLabel(previewReward.penalty)}</div>
+          <div style={{ color: '#fca5a5', fontSize: '0.58rem' }}>
+            {user.points < previewReward.penalty ? t.downgradeRiskWarn : t.coveredByReserve}
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" className="btn-arcade btn-gold" disabled={submitting} style={{ width: '100%' }}>
+        {submitting ? t.savingBtn : t.addGoalBtn}
+      </button>
+    </form>
+  );
+
+  // =========================================================================
+  // MOBILE NATIVE QUEST DECK + FLOATING "+" BOTTOM SHEET
+  // =========================================================================
+  if (isMobile) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
+        {/* Fixed Compact Filter & Deadline Bar */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ fontSize: '0.66rem', color: '#cbd5e1' }}>
+              <span className="font-arcade glow-gold" style={{ fontSize: '0.58rem' }}>
+                QUESTS ({activeCount})
+              </span>{' '}
+              • <span className="glow-red">DOWNGRADE &lt; {user.points} KP</span>
+            </div>
+            <button
+              type="button"
+              className="btn-arcade btn-sm"
+              style={{ padding: '4px 8px', fontSize: '0.5rem' }}
+              onClick={handleCheckExpired}
+            >
+              ⏱ CHECK
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+            {[
+              ['active', t.filterActive],
+              ['completed', t.filterCompleted],
+              ['failed', t.badgeFailed],
+              ['all', t.filterAll],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`m-seg-btn ${filterStatus === key ? 'active-pink' : ''}`}
+                style={{ padding: '6px 3px', fontSize: '0.48rem' }}
+                onClick={() => {
+                  sfx.click();
+                  setFilterStatus(key);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Internal Smooth Scroll Quest Deck */}
+        <div className="m-scroll-area" style={{ paddingBottom: 74 }}>
+          {filteredGoals.length === 0 ? (
+            <div
+              className="arcade-panel"
+              style={{
+                textAlign: 'center',
+                padding: '34px 16px',
+                borderStyle: 'dashed',
+                marginTop: 14,
+              }}
+            >
+              <div className="font-arcade glow-cyan" style={{ fontSize: '0.66rem', marginBottom: 8 }}>
+                {t.noMissionsTitle}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginBottom: 14 }}>
+                {t.freeModeNote}
+              </div>
+              <button
+                type="button"
+                className="btn-arcade btn-gold btn-sm"
+                onClick={() => {
+                  sfx.click();
+                  setShowCreateSheet(true);
+                }}
+              >
+                {t.newGoalTitle}
+              </button>
+            </div>
+          ) : (
+            filteredGoals.map((goal) => {
+              const cat = localizeCategory(GOAL_CATEGORIES[goal.category] || GOAL_CATEGORIES.personale);
+              const diff = localizeDifficulty(GOAL_DIFFICULTIES[goal.difficulty] || GOAL_DIFFICULTIES.medium);
+              const tf = localizeTimeframe(GOAL_TIMEFRAMES[goal.timeframe] || GOAL_TIMEFRAMES.today);
+              const isBusy = busyId === goal.id;
+              const risksDowngrade = goal.status === 'active' && user.points < goal.penalty_points;
+
+              return (
+                <div key={goal.id} className={`goal-card ${goal.status}`} style={{ padding: 11, marginBottom: 9 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginBottom: 6 }}>
+                    <span className="pixel-badge" style={{ color: cat.color, fontSize: '0.48rem', padding: '2px 6px' }}>
+                      {cat.icon} {cat.label}
+                    </span>
+                    <span className="pixel-badge" style={{ color: diff.color, fontSize: '0.48rem', padding: '2px 6px' }}>
+                      {diff.label}
+                    </span>
+                    <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.48rem', padding: '2px 6px' }}>
+                      {tf.label}
+                    </span>
+                    {goal.status === 'active' && (
+                      <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: '#ffd000' }}>
+                        ⏱ {formatCountdown(goal.due_at, t)}
+                      </span>
+                    )}
+                    {goal.status === 'completed' && (
+                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#39ff14', fontSize: '0.48rem' }}>
+                        {t.badgeCompleted}
+                      </span>
+                    )}
+                    {(goal.status === 'failed' || goal.status === 'expired') && (
+                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#ff1e3c', fontSize: '0.48rem' }}>
+                        ✕ {goal.status === 'expired' ? t.badgeExpired : t.badgeFailed}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#fff', marginBottom: 3 }}>
+                    {goal.title}
+                  </div>
+                  {goal.description && (
+                    <div style={{ fontSize: '0.72rem', color: '#c4b5fd', marginBottom: 6 }}>{goal.description}</div>
+                  )}
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: '0.68rem', marginBottom: goal.status === 'active' ? 9 : 0 }}>
+                    <span className="glow-green">+{goal.reward_points} KP</span>
+                    <span className="glow-red">-{goal.penalty_points} KP</span>
+                    {risksDowngrade && (
+                      <span className="glow-red blink" style={{ fontWeight: 700 }}>
+                        {t.failEqualsDowngrade}
+                      </span>
+                    )}
+                  </div>
+
+                  {goal.status === 'active' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 7 }}>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-green btn-sm"
+                        style={{ padding: '9px 6px', fontSize: '0.56rem' }}
+                        disabled={isBusy}
+                        onClick={() => handleComplete(goal)}
+                      >
+                        {t.completeBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-red btn-sm"
+                        style={{ padding: '9px 6px', fontSize: '0.54rem' }}
+                        disabled={isBusy}
+                        onClick={() => handleFail(goal, 'failed')}
+                      >
+                        {t.failBtn(goal.penalty_points)}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Floating Arcade "+" Button */}
+        <button
+          type="button"
+          className="m-fab"
+          onClick={() => {
+            sfx.click();
+            triggerHaptic(14);
+            setShowCreateSheet(true);
+          }}
+        >
+          {t.mNewGoalFab}
+        </button>
+
+        {/* Bottom Sheet Modal to Create a Goal */}
+        {showCreateSheet && (
+          <div className="modal-backdrop" onClick={() => setShowCreateSheet(false)}>
+            <div className="modal-box arcade-panel arcade-panel-cyan" onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <div className="font-arcade glow-cyan" style={{ fontSize: '0.7rem' }}>
+                  {t.newGoalTitle}
+                </div>
+                <button
+                  type="button"
+                  className="btn-arcade btn-red btn-sm"
+                  onClick={() => setShowCreateSheet(false)}
+                >
+                  {t.close}
+                </button>
+              </div>
+              {renderCreateForm(true)}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP GOALS DASHBOARD (> 860px) — 100% Preserved
+  // =========================================================================
   return (
     <div className="grid-sidebar">
-      {/* Left: Create Goal Form */}
       <div className="arcade-panel arcade-panel-cyan" style={{ padding: 18 }}>
         <div className="font-arcade glow-cyan" style={{ fontSize: '0.76rem', marginBottom: 6 }}>
           {t.newGoalTitle}
@@ -189,184 +578,9 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginBottom: 14 }}>
           {t.freeModeNote}
         </div>
-
-        <form onSubmit={handleCreateGoal}>
-          <div style={{ marginBottom: 11 }}>
-            <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 4 }}>
-              {t.goalTitleLabel}
-            </label>
-            <input
-              className="arcade-input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t.goalTitlePlaceholder}
-              required
-              maxLength={120}
-            />
-          </div>
-
-          <div style={{ marginBottom: 11 }}>
-            <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 4 }}>
-              {t.goalDescLabel}
-            </label>
-            <textarea
-              className="arcade-textarea"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t.goalDescPlaceholder}
-              maxLength={400}
-            />
-          </div>
-
-          {/* Category selector */}
-          <div style={{ marginBottom: 11 }}>
-            <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-              {t.categoryLabel}
-            </label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {Object.values(GOAL_CATEGORIES).map((rawCat) => {
-                const c = localizeCategory(rawCat);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      sfx.click();
-                      setCategory(c.id);
-                    }}
-                    style={{
-                      fontFamily: 'var(--font-pixel)',
-                      fontSize: '0.68rem',
-                      padding: '6px 9px',
-                      cursor: 'pointer',
-                      background: category === c.id ? `${c.color}28` : '#090514',
-                      border: `2px solid ${category === c.id ? c.color : '#2f1f54'}`,
-                      color: category === c.id ? c.color : '#94a3b8',
-                    }}
-                  >
-                    {c.icon} {c.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Timeframe selector */}
-          <div style={{ marginBottom: 11 }}>
-            <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-              {t.timeframeLabel}
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              {Object.values(GOAL_TIMEFRAMES).map((rawTf) => {
-                const tf = localizeTimeframe(rawTf);
-                return (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    onClick={() => {
-                      sfx.click();
-                      setTimeframe(tf.id);
-                    }}
-                    style={{
-                      fontFamily: 'var(--font-pixel)',
-                      fontSize: '0.68rem',
-                      padding: '7px 8px',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      background: timeframe === tf.id ? 'rgba(0, 240, 255, 0.16)' : '#090514',
-                      border: `2px solid ${timeframe === tf.id ? '#00f0ff' : '#2f1f54'}`,
-                      color: timeframe === tf.id ? '#00f0ff' : '#94a3b8',
-                    }}
-                  >
-                    <div>{tf.label}</div>
-                    <div style={{ fontSize: '0.6rem', opacity: 0.8 }}>
-                      {tf.multiplier > 1 ? `x${tf.multiplier} KP` : tf.short}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {timeframe === 'custom' && (
-              <input
-                type="datetime-local"
-                className="arcade-input"
-                style={{ marginTop: 8 }}
-                value={customDueAt}
-                onChange={(e) => setCustomDueAt(e.target.value)}
-                required
-              />
-            )}
-          </div>
-
-          {/* Difficulty selector */}
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-              {t.difficultyLabel}
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              {Object.values(GOAL_DIFFICULTIES).map((rawDiff) => {
-                const d = localizeDifficulty(rawDiff);
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      sfx.click();
-                      setDifficulty(d.id);
-                    }}
-                    style={{
-                      fontFamily: 'var(--font-arcade)',
-                      fontSize: '0.58rem',
-                      padding: '9px 6px',
-                      cursor: 'pointer',
-                      background: difficulty === d.id ? `${d.color}2a` : '#090514',
-                      border: `2px solid ${difficulty === d.id ? d.color : '#2f1f54'}`,
-                      color: difficulty === d.id ? d.color : '#94a3b8',
-                    }}
-                  >
-                    {d.label}
-                    <div style={{ fontSize: '0.54rem', marginTop: 4, opacity: 0.85 }}>+{d.basePoints} KP</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Reward & Penalty Preview Box */}
-          <div
-            style={{
-              background: '#080412',
-              border: '2px solid #36235e',
-              padding: 10,
-              marginBottom: 14,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 8,
-              fontSize: '0.72rem',
-            }}
-          >
-            <div>
-              <div className="glow-green">{t.rewardLabel(previewReward.points)}</div>
-              <div style={{ color: '#94a3b8', fontSize: '0.66rem' }}>{t.xpStreakHint(previewReward.xp)}</div>
-            </div>
-            <div style={{ textAlign: 'right' }}>
-              <div className="glow-red">{t.ifFailLabel(previewReward.penalty)}</div>
-              <div style={{ color: '#fca5a5', fontSize: '0.62rem' }}>
-                {user.points < previewReward.penalty ? t.downgradeRiskWarn : t.coveredByReserve}
-              </div>
-            </div>
-          </div>
-
-          <button type="submit" className="btn-arcade btn-gold" disabled={submitting} style={{ width: '100%' }}>
-            {submitting ? t.savingBtn : t.addGoalBtn}
-          </button>
-        </form>
+        {renderCreateForm(false)}
       </div>
 
-      {/* Right: Goals List */}
       <div className="arcade-panel" style={{ padding: 18 }}>
         <div
           style={{
@@ -392,7 +606,6 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
           </button>
         </div>
 
-        {/* Filters */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
           {[
             ['active', t.filterActive],

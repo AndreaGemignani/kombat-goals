@@ -3,12 +3,16 @@ import { ARCHETYPES, ARCHETYPE_LIST } from '@shared/constants.js';
 import { apiRequest, setStoredToken } from '../lib/api.js';
 import { LangToggleButton, useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
+import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 import RulesModal from './RulesModal.jsx';
 
 export default function AuthScreen({ onAuthenticated }) {
   const { t, localizeArchetype, translateError } = useI18n();
+  const isMobile = useIsMobile();
+
   const [mode, setMode] = useState('register'); // register | login
+  const [mobileStep, setMobileStep] = useState(1); // 1 = fighter select, 2 = account form
   const [showRules, setShowRules] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -20,11 +24,19 @@ export default function AuthScreen({ onAuthenticated }) {
 
   const selectedArch = localizeArchetype(ARCHETYPES[archetype]);
 
+  const triggerPose = (pose) => {
+    sfx.click();
+    triggerHaptic(12);
+    setDemoPose(pose);
+    setTimeout(() => setDemoPose('idle'), 620);
+  };
+
   const handleSelectArchetype = (id) => {
     sfx.click();
+    triggerHaptic(12);
     setArchetype(id);
     setDemoPose('special');
-    setTimeout(() => setDemoPose('idle'), 650);
+    setTimeout(() => setDemoPose('idle'), 620);
   };
 
   const handleSubmit = async (e) => {
@@ -44,6 +56,7 @@ export default function AuthScreen({ onAuthenticated }) {
           },
         });
         sfx.coin();
+        triggerHaptic(22);
         setStoredToken(res.token);
         onAuthenticated(res.user, []);
       } else {
@@ -53,6 +66,7 @@ export default function AuthScreen({ onAuthenticated }) {
           body: { username, password },
         });
         sfx.coin();
+        triggerHaptic(22);
         setStoredToken(res.token);
         onAuthenticated(res.user, res.expiredReports || []);
       }
@@ -64,14 +78,365 @@ export default function AuthScreen({ onAuthenticated }) {
     }
   };
 
+  // =========================================================================
+  // MOBILE ZERO-SCROLL 100dvh ARCADE CHARACTER SELECT & LOGIN
+  // =========================================================================
+  if (isMobile) {
+    return (
+      <div className="m-auth-shell">
+        {/* Top Compact Marquee Row */}
+        <div className="m-auth-header">
+          <button
+            type="button"
+            className="m-icon-btn"
+            onClick={() => {
+              sfx.click();
+              setShowRules(true);
+            }}
+            title={t.authRulesTab}
+          >
+            📖
+          </button>
+          <div style={{ textAlign: 'center', minWidth: 0 }}>
+            <div className="neon-title" style={{ fontSize: '1.15rem', lineHeight: 1.15 }}>
+              KOMBAT GOALS
+            </div>
+            <div className="font-arcade glow-cyan" style={{ fontSize: '0.42rem', marginTop: 2 }}>
+              {t.authMarquee}
+            </div>
+          </div>
+          <LangToggleButton onSwitch={() => sfx.click()} />
+        </div>
+
+        {/* Mode Segmented Bar */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            className={`m-seg-btn ${mode === 'register' ? 'active-pink' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setMode('register');
+              setError('');
+            }}
+          >
+            {t.mAuthNewShort}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${mode === 'login' ? 'active-gold' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setMode('login');
+              setError('');
+            }}
+          >
+            {t.mAuthLoginShort}
+          </button>
+        </div>
+
+        {mode === 'register' ? (
+          mobileStep === 1 ? (
+            /* STEP 1: INTERACTIVE CENTER-STAGE FIGHTER SELECT (ZERO SCROLL) */
+            <div className="m-auth-stage arcade-panel arcade-panel-pink">
+              <div style={{ textAlign: 'center' }}>
+                <div className="font-arcade glow-gold" style={{ fontSize: '0.62rem' }}>
+                  CHOOSE YOUR FIGHTER
+                </div>
+                <div style={{ fontSize: '0.66rem', color: '#cbd5e1', marginTop: 3 }}>
+                  {selectedArch.clan} • {selectedArch.inspiredBy}
+                </div>
+              </div>
+
+              {/* Center Interactive Fighter Pedestal */}
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <div
+                  onClick={() => triggerPose(demoPose === 'punch' ? 'kick' : demoPose === 'kick' ? 'special' : 'punch')}
+                  style={{ cursor: 'pointer', textAlign: 'center' }}
+                >
+                  <FighterPreview
+                    archetype={selectedArch.id}
+                    width={165}
+                    height={158}
+                    scale={3.15}
+                    pose={demoPose}
+                  />
+                </div>
+
+                <div
+                  className="font-arcade"
+                  style={{ fontSize: '0.88rem', color: selectedArch.primaryColor, textAlign: 'center' }}
+                >
+                  {selectedArch.name}
+                </div>
+
+                {/* Compact Pose Demo Buttons */}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {[
+                    ['punch', t.posePunch],
+                    ['kick', t.poseKick],
+                    ['special', t.poseSpecial],
+                  ].map(([p, label]) => (
+                    <button
+                      key={p}
+                      type="button"
+                      className="btn-arcade btn-sm"
+                      style={{ padding: '4px 8px', fontSize: '0.48rem' }}
+                      onClick={() => triggerPose(p)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Compact Special Move & Innate Bonus Card */}
+                <div
+                  style={{
+                    width: '100%',
+                    background: '#080412',
+                    border: `1.5px solid ${selectedArch.primaryColor}`,
+                    padding: '7px 10px',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div className="font-arcade" style={{ fontSize: '0.52rem', color: selectedArch.primaryColor }}>
+                    ⚡ {selectedArch.specialName}
+                  </div>
+                  <div style={{ fontSize: '0.66rem', color: '#e2e8f0', marginTop: 3 }}>{selectedArch.specialDesc}</div>
+                  <div className="glow-green" style={{ fontSize: '0.62rem', marginTop: 3 }}>
+                    ★ {selectedArch.innateBonus}
+                  </div>
+                </div>
+              </div>
+
+              {/* 5-Portrait MK Strip */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
+                <div className="m-char-strip">
+                  {ARCHETYPE_LIST.map((rawArch) => {
+                    const arch = localizeArchetype(rawArch);
+                    const isSel = archetype === arch.id;
+                    return (
+                      <div
+                        key={arch.id}
+                        className={`m-char-tile ${isSel ? 'selected' : ''}`}
+                        onClick={() => handleSelectArchetype(arch.id)}
+                      >
+                        <FighterPreview
+                          archetype={arch.id}
+                          width={54}
+                          height={54}
+                          scale={1.2}
+                          showPedestal={false}
+                        />
+                        <div className="m-char-tile-name" style={{ color: arch.primaryColor }}>
+                          {arch.name.split('-')[0]}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-arcade btn-gold"
+                  style={{ width: '100%', padding: '12px 10px', fontSize: '0.66rem' }}
+                  onClick={() => {
+                    sfx.coin();
+                    triggerHaptic(16);
+                    setMobileStep(2);
+                  }}
+                >
+                  {t.mChooseAndNext(selectedArch.name)}
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* STEP 2: ACCOUNT FORM (ZERO SCROLL) */
+            <form onSubmit={handleSubmit} className="m-auth-stage arcade-panel arcade-panel-cyan">
+              {/* Selected Fighter Mini Header */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  background: '#080412',
+                  border: `2px solid ${selectedArch.primaryColor}`,
+                  padding: '6px 10px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <FighterPreview
+                    archetype={selectedArch.id}
+                    width={46}
+                    height={46}
+                    scale={1.08}
+                    showPedestal={false}
+                  />
+                  <div>
+                    <div className="font-arcade" style={{ fontSize: '0.62rem', color: selectedArch.primaryColor }}>
+                      {selectedArch.name}
+                    </div>
+                    <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>{selectedArch.title}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-arcade btn-sm"
+                  style={{ padding: '6px 8px', fontSize: '0.52rem' }}
+                  onClick={() => {
+                    sfx.click();
+                    setMobileStep(1);
+                  }}
+                >
+                  {t.mChangeFighter}
+                </button>
+              </div>
+
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
+                <div className="font-arcade glow-cyan" style={{ fontSize: '0.66rem', textAlign: 'center' }}>
+                  {t.createAccountTitle}
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.64rem', marginBottom: 4, color: '#cbd5e1' }}>
+                    {t.usernameLoginLabel}
+                  </label>
+                  <input
+                    className="arcade-input"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={t.usernamePlaceholder}
+                    required
+                    minLength={3}
+                    maxLength={20}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.64rem', marginBottom: 4, color: '#cbd5e1' }}>
+                    {t.fighterNameLabel}
+                  </label>
+                  <input
+                    className="arcade-input"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={t.fighterNamePlaceholder}
+                    maxLength={24}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.64rem', marginBottom: 4, color: '#cbd5e1' }}>
+                    {t.passwordPinLabel}
+                  </label>
+                  <input
+                    type="password"
+                    className="arcade-input"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t.passwordMinPlaceholder}
+                    required
+                    minLength={4}
+                  />
+                </div>
+
+                {error && (
+                  <div className="arcade-panel-red shake-alert" style={{ padding: 8, fontSize: '0.68rem', color: '#fecdd3' }}>
+                    ⚠ {translateError(error)}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="btn-arcade btn-gold"
+                disabled={loading}
+                style={{ width: '100%', padding: '13px 12px', fontSize: '0.66rem' }}
+              >
+                {loading ? t.loadingText : t.enterArenaBtn}
+              </button>
+            </form>
+          )
+        ) : (
+          /* MOBILE LOGIN SCREEN (ZERO SCROLL) */
+          <form onSubmit={handleSubmit} className="m-auth-stage arcade-panel arcade-panel-gold">
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 14 }}>
+              <div style={{ textAlign: 'center' }}>
+                <FighterPreview archetype="scorch_wraith" width={110} height={105} scale={2.1} pose="idle" />
+                <div className="font-arcade glow-gold" style={{ fontSize: '0.7rem', marginTop: 8 }}>
+                  {t.loginTitle}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.66rem', marginBottom: 5, color: '#cbd5e1' }}>
+                  {t.usernameLabel}
+                </label>
+                <input
+                  className="arcade-input"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={t.yourUsernamePlaceholder}
+                  required
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.66rem', marginBottom: 5, color: '#cbd5e1' }}>
+                  {t.passwordLabel}
+                </label>
+                <input
+                  type="password"
+                  className="arcade-input"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t.yourPasswordPlaceholder}
+                  required
+                />
+              </div>
+
+              {error && (
+                <div className="arcade-panel-red shake-alert" style={{ padding: 8, fontSize: '0.68rem', color: '#fecdd3' }}>
+                  ⚠ {translateError(error)}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="btn-arcade btn-pink"
+              disabled={loading}
+              style={{ width: '100%', padding: '13px 12px', fontSize: '0.68rem' }}
+            >
+              {loading ? t.verifyingText : t.continueTournamentBtn}
+            </button>
+          </form>
+        )}
+
+        {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP AUTH SCREEN (> 860px) — 100% Preserved
+  // =========================================================================
   return (
     <div className="app-container" style={{ maxWidth: 1080, paddingTop: 22 }}>
-      {/* Top Language Switch Bar */}
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
         <LangToggleButton onSwitch={() => sfx.click()} />
       </div>
 
-      {/* Arcade Marquee Title */}
       <div style={{ textAlign: 'center', marginBottom: 24 }}>
         <div
           className="font-arcade glow-cyan blink"
@@ -98,7 +463,6 @@ export default function AuthScreen({ onAuthenticated }) {
         </div>
       </div>
 
-      {/* Mode Switch + Rules */}
       <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
         <button
           type="button"
@@ -145,7 +509,6 @@ export default function AuthScreen({ onAuthenticated }) {
             {t.chooseFighterTitle}
           </div>
 
-          {/* Iconic MK-style 5-character selection grid */}
           <div className="char-select-grid" style={{ marginBottom: 20 }}>
             {ARCHETYPE_LIST.map((rawArch) => {
               const arch = localizeArchetype(rawArch);
@@ -185,7 +548,6 @@ export default function AuthScreen({ onAuthenticated }) {
           </div>
 
           <div className="grid-2" style={{ alignItems: 'center' }}>
-            {/* Fighter spotlight */}
             <div className="arcade-panel arcade-panel-cyan" style={{ padding: 16 }}>
               <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ flex: '0 0 150px' }}>
@@ -202,11 +564,7 @@ export default function AuthScreen({ onAuthenticated }) {
                         key={p}
                         type="button"
                         className="btn-arcade btn-sm"
-                        onClick={() => {
-                          sfx.click();
-                          setDemoPose(p);
-                          setTimeout(() => setDemoPose('idle'), 650);
-                        }}
+                        onClick={() => triggerPose(p)}
                       >
                         {p === 'punch' ? t.posePunch : p === 'kick' ? t.poseKick : t.poseSpecial}
                       </button>
@@ -250,7 +608,6 @@ export default function AuthScreen({ onAuthenticated }) {
               </div>
             </div>
 
-            {/* Registration Form */}
             <form onSubmit={handleSubmit} className="arcade-panel" style={{ padding: 18 }}>
               <div className="font-arcade glow-cyan" style={{ fontSize: '0.74rem', marginBottom: 14 }}>
                 {t.createAccountTitle}

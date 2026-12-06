@@ -61,10 +61,10 @@ export class ArenaFxState {
           else sfx.punch();
         }
       } else if (ev.type === 'status') {
-        this.addFloatingText(ev.x, ev.y, ev.status, ev.color, 1.15);
+        this.addFloatingText(ev.x, ev.y - 26, ev.status, ev.color, 1.05);
       } else if (ev.type === 'special') {
         this.spawnHitParticles(ev.x, ev.y, ev.color, 16, 4.5);
-        this.addFloatingText(ev.x, ev.y - 36, ev.name, ev.color, 1.05);
+        this.addFloatingText(ev.x, ev.y - 52, ev.name, ev.color, 0.95);
         if (sfx) sfx.special();
       } else if (ev.type === 'fight') {
         this.shake = 7;
