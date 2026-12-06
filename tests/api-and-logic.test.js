@@ -10,8 +10,8 @@ process.env.DATA_DIR = tempDir;
 process.env.DB_PATH = path.join(tempDir, 'test.db');
 
 const { createAppServer } = await import('../server/index.js');
-const { db } = await import('../server/db.js');
-const { server } = createAppServer();
+const { db, toPgSql } = await import('../server/db.js');
+const { server } = await createAppServer();
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
@@ -31,10 +31,19 @@ async function api(route, opts = {}) {
 }
 
 try {
-  console.log('1. Health check & seeded leaderboard...');
+  console.log('1. Health check, PG SQL translation & seeded leaderboard...');
+  assert.equal(
+    toPgSql("SELECT * FROM goals WHERE user_id = ? AND status = 'active' AND due_at < ?"),
+    "SELECT * FROM goals WHERE user_id = $1 AND status = 'active' AND due_at < $2"
+  );
+  assert.equal(
+    toPgSql('INSERT INTO users (username) VALUES (?)', true),
+    'INSERT INTO users (username) VALUES ($1) RETURNING id'
+  );
   const health = await api('/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.data.ok, true);
+  assert.equal(health.data.dbMode, 'local_sqlite');
 
   const lbInit = await api('/api/leaderboard');
   assert.equal(lbInit.status, 200);
@@ -258,7 +267,7 @@ try {
 } finally {
   server.close();
   try {
-    db.close();
+    await db.close();
   } catch {}
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });

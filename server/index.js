@@ -3,13 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { initDb } from './db.js';
 import { router as apiRouter } from './routes.js';
 import { attachPvpServer } from './pvpServer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export function createAppServer() {
+export async function createAppServer() {
+  await initDb();
+
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -35,7 +38,7 @@ export function createAppServer() {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
 if (isMain) {
   const PORT = Number(process.env.PORT || 3000);
-  const { server } = createAppServer();
+  const { server } = await createAppServer();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[KOMBAT GOALS] Arcade Server LIVE on http://localhost:${PORT}`);
   });

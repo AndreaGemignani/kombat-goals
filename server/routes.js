@@ -18,27 +18,36 @@ import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
 
 export const router = express.Router();
 
-function requireAuth(req, res, next) {
-  const token = extractToken(req);
-  const payload = verifyToken(token);
-  if (!payload || !payload.uid) {
-    return res.status(401).json({ error: 'Sessione non valida. Effettua il login.' });
+async function requireAuth(req, res, next) {
+  try {
+    const token = extractToken(req);
+    const payload = verifyToken(token);
+    if (!payload || !payload.uid) {
+      return res.status(401).json({ error: 'Sessione non valida. Effettua il login.' });
+    }
+    const userRow = await db.get('SELECT * FROM users WHERE id = ?', [payload.uid]);
+    if (!userRow) {
+      return res.status(401).json({ error: 'Account non trovato.' });
+    }
+    req.userId = Number(userRow.id);
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Errore autenticazione.' });
   }
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.uid);
-  if (!userRow) {
-    return res.status(401).json({ error: 'Account non trovato.' });
-  }
-  req.userId = userRow.id;
-  next();
 }
 
 // Health check
 router.get('/health', (_req, res) => {
-  res.json({ ok: true, game: 'KOMBAT GOALS', timestamp: new Date().toISOString() });
+  res.json({
+    ok: true,
+    game: 'KOMBAT GOALS',
+    dbMode: db.mode,
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // Register new fighter
-router.post('/auth/register', (req, res) => {
+router.post('/auth/register', async (req, res) => {
   try {
     const { username, password, displayName, archetype } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
@@ -52,23 +61,22 @@ router.post('/auth/register', (req, res) => {
       return res.status(400).json({ error: 'Scegli un filone di personaggio valido.' });
     }
 
-    const exists = db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUser);
+    const exists = await db.get('SELECT id FROM users WHERE username = ?', [cleanUser]);
     if (exists) {
-      return res.status(409).json({ error: 'Questo username è già occupato nell\'Arena!' });
+      return res.status(409).json({ error: "Questo username è già occupato nell'Arena!" });
     }
 
     const cleanDisplay = String(displayName || cleanUser).trim().slice(0, 24) || cleanUser.toUpperCase();
     const passwordHash = hashPassword(password);
 
-    const info = db
-      .prepare(
-        `INSERT INTO users (username, display_name, password_hash, archetype, points, total_points_earned, upgrades_json)
-         VALUES (?, ?, ?, ?, 100, 100, ?)`
-      )
-      .run(cleanUser, cleanDisplay.toUpperCase(), passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES));
+    const info = await db.run(
+      `INSERT INTO users (username, display_name, password_hash, archetype, points, total_points_earned, upgrades_json)
+       VALUES (?, ?, ?, ?, 100, 100, ?)`,
+      [cleanUser, cleanDisplay.toUpperCase(), passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES)]
+    );
 
     const userId = Number(info.lastInsertRowid);
-    logEvent(
+    await logEvent(
       userId,
       'welcome',
       `NUOVO GUERRIERO: ${ARCHETYPES[archetype].name}`,
@@ -77,7 +85,7 @@ router.post('/auth/register', (req, res) => {
     );
 
     const token = createToken(userId, cleanUser);
-    const user = getUserById(userId);
+    const user = await getUserById(userId);
     res.status(201).json({ token, user });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Errore durante la registrazione.' });
@@ -85,18 +93,19 @@ router.post('/auth/register', (req, res) => {
 });
 
 // Login
-router.post('/auth/login', (req, res) => {
+router.post('/auth/login', async (req, res) => {
   try {
     const { username, password } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase();
-    const row = db.prepare('SELECT * FROM users WHERE username = ? AND is_bot = 0').get(cleanUser);
+    const row = await db.get('SELECT * FROM users WHERE username = ? AND is_bot = 0', [cleanUser]);
     if (!row || !verifyPassword(password || '', row.password_hash)) {
       return res.status(401).json({ error: 'Credenziali errate! Controlla username e password.' });
     }
 
-    const expiredReports = processExpiredGoals(row.id);
-    const token = createToken(row.id, row.username);
-    const user = getUserById(row.id);
+    const uid = Number(row.id);
+    const expiredReports = await processExpiredGoals(uid);
+    const token = createToken(uid, row.username);
+    const user = await getUserById(uid);
     res.json({ token, user, expiredReports });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Errore durante il login.' });
@@ -104,36 +113,45 @@ router.post('/auth/login', (req, res) => {
 });
 
 // Current authenticated profile + automatic expiration check
-router.get('/me', requireAuth, (req, res) => {
-  const expiredReports = processExpiredGoals(req.userId);
-  const user = getUserById(req.userId);
-  const events = db
-    .prepare('SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25')
-    .all(req.userId);
-  const recentMatches = db
-    .prepare('SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 12')
-    .all(req.userId, req.userId);
+router.get('/me', requireAuth, async (req, res) => {
+  try {
+    const expiredReports = await processExpiredGoals(req.userId);
+    const user = await getUserById(req.userId);
+    const events = await db.all(
+      'SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25',
+      [req.userId]
+    );
+    const recentMatches = await db.all(
+      'SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 12',
+      [req.userId, req.userId]
+    );
 
-  res.json({ user, expiredReports, events, recentMatches });
+    res.json({ user, expiredReports, events, recentMatches });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // List user's goals (auto-expires overdue ones first)
-router.get('/goals', requireAuth, (req, res) => {
-  const expiredReports = processExpiredGoals(req.userId);
-  const goals = db
-    .prepare(
+router.get('/goals', requireAuth, async (req, res) => {
+  try {
+    const expiredReports = await processExpiredGoals(req.userId);
+    const goals = await db.all(
       `SELECT * FROM goals WHERE user_id = ?
-       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`
-    )
-    .all(req.userId);
-  const user = getUserById(req.userId);
-  res.json({ goals, expiredReports, user });
+       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`,
+      [req.userId]
+    );
+    const user = await getUserById(req.userId);
+    res.json({ goals, expiredReports, user });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Create goal
-router.post('/goals', requireAuth, (req, res) => {
+router.post('/goals', requireAuth, async (req, res) => {
   try {
-    const goal = createGoal(req.userId, req.body || {});
+    const goal = await createGoal(req.userId, req.body || {});
     res.status(201).json({ goal });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -141,9 +159,9 @@ router.post('/goals', requireAuth, (req, res) => {
 });
 
 // Complete goal
-router.post('/goals/:id/complete', requireAuth, (req, res) => {
+router.post('/goals/:id/complete', requireAuth, async (req, res) => {
   try {
-    const result = completeGoal(req.userId, Number(req.params.id));
+    const result = await completeGoal(req.userId, Number(req.params.id));
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -151,54 +169,63 @@ router.post('/goals/:id/complete', requireAuth, (req, res) => {
 });
 
 // Fail / forfeit goal (triggers penalty & possible downgrade!)
-router.post('/goals/:id/fail', requireAuth, (req, res) => {
+router.post('/goals/:id/fail', requireAuth, async (req, res) => {
   try {
     const reason = req.body?.reason === 'expired' ? 'expired' : 'failed';
-    const result = failGoal(req.userId, Number(req.params.id), reason);
+    const result = await failGoal(req.userId, Number(req.params.id), reason);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-// Delete a goal (only removes it without reward; active goals warn in UI that failing is for missed goals)
-router.delete('/goals/:id', requireAuth, (req, res) => {
-  const goal = db
-    .prepare('SELECT * FROM goals WHERE id = ? AND user_id = ?')
-    .get(Number(req.params.id), req.userId);
-  if (!goal) return res.status(404).json({ error: 'Obiettivo non trovato.' });
-  db.prepare('DELETE FROM goals WHERE id = ?').run(goal.id);
-  res.json({ ok: true });
+// Delete a goal
+router.delete('/goals/:id', requireAuth, async (req, res) => {
+  try {
+    const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [
+      Number(req.params.id),
+      req.userId,
+    ]);
+    if (!goal) return res.status(404).json({ error: 'Obiettivo non trovato.' });
+    await db.run('DELETE FROM goals WHERE id = ?', [goal.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-// Trigger explicit expiration check (or simulate expiry of an active goal for demo/testing)
-router.post('/goals/check-expired', requireAuth, (req, res) => {
-  const { simulateGoalId } = req.body || {};
-  let reports = processExpiredGoals(req.userId);
+// Trigger explicit expiration check
+router.post('/goals/check-expired', requireAuth, async (req, res) => {
+  try {
+    const { simulateGoalId } = req.body || {};
+    let reports = await processExpiredGoals(req.userId);
 
-  if (simulateGoalId) {
-    const g = db
-      .prepare(`SELECT * FROM goals WHERE id = ? AND user_id = ? AND status = 'active'`)
-      .get(Number(simulateGoalId), req.userId);
-    if (g) {
-      reports = [...reports, applyGoalFailure(req.userId, g, 'expired')];
+    if (simulateGoalId) {
+      const g = await db.get(`SELECT * FROM goals WHERE id = ? AND user_id = ? AND status = 'active'`, [
+        Number(simulateGoalId),
+        req.userId,
+      ]);
+      if (g) {
+        reports = [...reports, await applyGoalFailure(req.userId, g, 'expired')];
+      }
     }
-  }
 
-  const goals = db
-    .prepare(
+    const goals = await db.all(
       `SELECT * FROM goals WHERE user_id = ?
-       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`
-    )
-    .all(req.userId);
-  res.json({ expiredReports: reports, goals, user: getUserById(req.userId) });
+       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`,
+      [req.userId]
+    );
+    res.json({ expiredReports: reports, goals, user: await getUserById(req.userId) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Buy upgrade
-router.post('/upgrades/buy', requireAuth, (req, res) => {
+router.post('/upgrades/buy', requireAuth, async (req, res) => {
   try {
     const { upgradeId } = req.body || {};
-    const result = purchaseUpgrade(req.userId, upgradeId);
+    const result = await purchaseUpgrade(req.userId, upgradeId);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -206,28 +233,37 @@ router.post('/upgrades/buy', requireAuth, (req, res) => {
 });
 
 // Leaderboard
-router.get('/leaderboard', (req, res) => {
-  const sortBy = String(req.query.sort || 'kombatScore');
-  const players = getLeaderboard(sortBy);
-  res.json({ players });
+router.get('/leaderboard', async (req, res) => {
+  try {
+    const sortBy = String(req.query.sort || 'kombatScore');
+    const players = await getLeaderboard(sortBy);
+    res.json({ players });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Public player profile for comparison / local 2P selection
-router.get('/players/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.params.id));
-  if (!row) return res.status(404).json({ error: 'Combattente non trovato.' });
-  const player = serializeUser(row);
-  const recentMatches = db
-    .prepare('SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 8')
-    .all(row.id, row.id);
-  res.json({ player, recentMatches });
+router.get('/players/:id', async (req, res) => {
+  try {
+    const row = await db.get('SELECT * FROM users WHERE id = ?', [Number(req.params.id)]);
+    if (!row) return res.status(404).json({ error: 'Combattente non trovato.' });
+    const player = serializeUser(row);
+    const recentMatches = await db.all(
+      'SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 8',
+      [row.id, row.id]
+    );
+    res.json({ player, recentMatches });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Record offline (vs CPU / Local 2P) match result
-router.post('/matches', requireAuth, (req, res) => {
+router.post('/matches', requireAuth, async (req, res) => {
   try {
     const body = req.body || {};
-    recordMatchResult({
+    await recordMatchResult({
       mode: body.mode || 'vs_ai',
       stage: body.stage || 'neon_pit',
       p1Id: req.userId,
@@ -241,7 +277,7 @@ router.post('/matches', requireAuth, (req, res) => {
       p2Rounds: Number(body.p2Rounds || 0),
       fatality: Boolean(body.fatality),
     });
-    res.json({ ok: true, user: getUserById(req.userId) });
+    res.json({ ok: true, user: await getUserById(req.userId) });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

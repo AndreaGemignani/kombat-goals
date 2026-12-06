@@ -17,6 +17,8 @@ Un arcade game retro al neon ispirato ai picchiaduro anni '90 (*Mortal Kombat*, 
   - 🤖 **Arcade vs Rival** contro il Ghost IA di qualsiasi giocatore in classifica
 
 ## Avvio Locale
+In locale utilizza automaticamente SQLite (`data/kombat-goals.db`). In produzione su Render (o con qualsiasi PostgreSQL esterno tipo Neon/Supabase) imposta `DATABASE_URL` per la persistenza cloud automatica.
+
 ```bash
 npm install
 npm run build

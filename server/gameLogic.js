@@ -28,26 +28,26 @@ export function serializeUser(row) {
   const archetypeInfo = ARCHETYPES[row.archetype] || ARCHETYPES.scorch_wraith;
   const kombatScore = Math.max(
     0,
-    row.total_points_earned - row.total_points_lost + stats.powerLevel
+    Number(row.total_points_earned) - Number(row.total_points_lost) + stats.powerLevel
   );
 
   return {
-    id: row.id,
+    id: Number(row.id),
     username: row.username,
     displayName: row.display_name,
     archetype: row.archetype,
     archetypeInfo,
-    points: row.points,
-    totalPointsEarned: row.total_points_earned,
-    totalPointsLost: row.total_points_lost,
-    xp: row.xp,
-    streak: row.streak,
-    bestStreak: row.best_streak,
-    goalsCompleted: row.goals_completed,
-    goalsFailed: row.goals_failed,
-    downgradeCount: row.downgrade_count,
-    pvpWins: row.pvp_wins,
-    pvpLosses: row.pvp_losses,
+    points: Number(row.points),
+    totalPointsEarned: Number(row.total_points_earned),
+    totalPointsLost: Number(row.total_points_lost),
+    xp: Number(row.xp),
+    streak: Number(row.streak),
+    bestStreak: Number(row.best_streak),
+    goalsCompleted: Number(row.goals_completed),
+    goalsFailed: Number(row.goals_failed),
+    downgradeCount: Number(row.downgrade_count),
+    pvpWins: Number(row.pvp_wins),
+    pvpLosses: Number(row.pvp_losses),
     isBot: Boolean(row.is_bot),
     createdAt: row.created_at,
     upgrades,
@@ -56,15 +56,16 @@ export function serializeUser(row) {
   };
 }
 
-export function getUserById(userId) {
-  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+export async function getUserById(userId) {
+  const row = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   return row ? serializeUser(row) : null;
 }
 
-export function logEvent(userId, type, title, details, pointsDelta = 0) {
-  db.prepare(
-    'INSERT INTO events_log (user_id, type, title, details, points_delta) VALUES (?, ?, ?, ?, ?)'
-  ).run(userId, type, title, details, pointsDelta);
+export async function logEvent(userId, type, title, details, pointsDelta = 0) {
+  await db.run(
+    'INSERT INTO events_log (user_id, type, title, details, points_delta) VALUES (?, ?, ?, ?, ?)',
+    [userId, type, title, details, pointsDelta]
+  );
 }
 
 export function computeDueDate(timeframe, customDueAt) {
@@ -94,10 +95,13 @@ export function computeDueDate(timeframe, customDueAt) {
   return due.toISOString();
 }
 
-export function createGoal(userId, { title, description = '', category = 'personale', difficulty = 'medium', timeframe = 'today', customDueAt = null }) {
+export async function createGoal(
+  userId,
+  { title, description = '', category = 'personale', difficulty = 'medium', timeframe = 'today', customDueAt = null }
+) {
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle || cleanTitle.length < 2) {
-    throw new Error('Inserisci un titolo valido per l\'obiettivo (almeno 2 caratteri).');
+    throw new Error("Inserisci un titolo valido per l'obiettivo (almeno 2 caratteri).");
   }
   if (!GOAL_CATEGORIES[category]) category = 'personale';
   if (!GOAL_DIFFICULTIES[difficulty]) difficulty = 'medium';
@@ -106,14 +110,12 @@ export function createGoal(userId, { title, description = '', category = 'person
   const rewards = calculateGoalRewards(difficulty, timeframe);
   const dueAt = computeDueDate(timeframe, customDueAt);
 
-  const info = db
-    .prepare(
-      `INSERT INTO goals (
-        user_id, title, description, category, difficulty, timeframe,
-        reward_points, reward_xp, penalty_points, due_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-    )
-    .run(
+  const info = await db.run(
+    `INSERT INTO goals (
+      user_id, title, description, category, difficulty, timeframe,
+      reward_points, reward_xp, penalty_points, due_at, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+    [
       userId,
       cleanTitle.slice(0, 120),
       String(description || '').trim().slice(0, 400),
@@ -123,30 +125,31 @@ export function createGoal(userId, { title, description = '', category = 'person
       rewards.points,
       rewards.xp,
       rewards.penalty,
-      dueAt
-    );
+      dueAt,
+    ]
+  );
 
-  return db.prepare('SELECT * FROM goals WHERE id = ?').get(info.lastInsertRowid);
+  return db.get('SELECT * FROM goals WHERE id = ?', [info.lastInsertRowid]);
 }
 
-export function completeGoal(userId, goalId) {
-  const goal = db.prepare('SELECT * FROM goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+export async function completeGoal(userId, goalId) {
+  const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [goalId, userId]);
   if (!goal) throw new Error('Obiettivo non trovato.');
   if (goal.status !== 'active') throw new Error('Questo obiettivo è già stato chiuso.');
 
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   if (!userRow) throw new Error('Utente non trovato.');
 
-  const newStreak = userRow.streak + 1;
-  const bestStreak = Math.max(userRow.best_streak, newStreak);
+  const newStreak = Number(userRow.streak) + 1;
+  const bestStreak = Math.max(Number(userRow.best_streak), newStreak);
   const streakMultiplier = 1 + Math.min(0.3, (newStreak - 1) * 0.05);
-  const earnedPoints = Math.round(goal.reward_points * streakMultiplier);
-  const earnedXp = goal.reward_xp;
+  const earnedPoints = Math.round(Number(goal.reward_points) * streakMultiplier);
+  const earnedXp = Number(goal.reward_xp);
 
   const nowIso = new Date().toISOString();
-  db.prepare(`UPDATE goals SET status = 'completed', completed_at = ? WHERE id = ?`).run(nowIso, goalId);
+  await db.run(`UPDATE goals SET status = 'completed', completed_at = ? WHERE id = ?`, [nowIso, goalId]);
 
-  db.prepare(
+  await db.run(
     `UPDATE users SET
       points = points + ?,
       total_points_earned = total_points_earned + ?,
@@ -154,11 +157,12 @@ export function completeGoal(userId, goalId) {
       streak = ?,
       best_streak = ?,
       goals_completed = goals_completed + 1
-    WHERE id = ?`
-  ).run(earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, userId);
+    WHERE id = ?`,
+    [earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, userId]
+  );
 
   const bonusNote = streakMultiplier > 1 ? ` (incl. +${Math.round((streakMultiplier - 1) * 100)}% Streak Bonus)` : '';
-  logEvent(
+  await logEvent(
     userId,
     'goal_completed',
     `OBIETTIVO COMPLETATO: ${goal.title}`,
@@ -167,16 +171,15 @@ export function completeGoal(userId, goalId) {
   );
 
   return {
-    goal: db.prepare('SELECT * FROM goals WHERE id = ?').get(goalId),
+    goal: await db.get('SELECT * FROM goals WHERE id = ?', [goalId]),
     earnedPoints,
     earnedXp,
     streakMultiplier,
-    user: getUserById(userId),
+    user: await getUserById(userId),
   };
 }
 
 function pickUpgradeToDowngrade(upgrades) {
-  // First find highest-level stat upgrade (> 0)
   let bestStat = null;
   let bestStatLevel = 0;
   for (const stat of STAT_UPGRADES) {
@@ -190,7 +193,6 @@ function pickUpgradeToDowngrade(upgrades) {
     return { kind: 'stat', cfg: bestStat, currentLevel: bestStatLevel };
   }
 
-  // Otherwise check gear upgrades from highest tier down
   const sortedGear = [...GEAR_UPGRADES].sort((a, b) => b.tier - a.tier);
   for (const gear of sortedGear) {
     if ((upgrades[gear.id] || 0) > 0) {
@@ -200,19 +202,19 @@ function pickUpgradeToDowngrade(upgrades) {
   return null;
 }
 
-export function applyGoalFailure(userId, goal, reason = 'failed') {
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+export async function applyGoalFailure(userId, goal, reason = 'failed') {
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   if (!userRow) throw new Error('Utente non trovato.');
 
   const prevStats = computeFighterStats(userRow.archetype, parseUpgrades(userRow.upgrades_json));
   const upgrades = parseUpgrades(userRow.upgrades_json);
 
-  let points = userRow.points - goal.penalty_points;
-  const xpLost = Math.min(userRow.xp, Math.round(goal.penalty_points * 0.4));
-  const newXp = Math.max(0, userRow.xp - xpLost);
+  const penaltyPts = Number(goal.penalty_points);
+  let points = Number(userRow.points) - penaltyPts;
+  const xpLost = Math.min(Number(userRow.xp), Math.round(penaltyPts * 0.4));
+  const newXp = Math.max(0, Number(userRow.xp) - xpLost);
   const downgrades = [];
 
-  // If points drop below 0, automatically downgrade character upgrades to cover discipline debt!
   while (points < 0) {
     const target = pickUpgradeToDowngrade(upgrades);
     if (!target) {
@@ -244,13 +246,13 @@ export function applyGoalFailure(userId, goal, reason = 'failed') {
   if (points < 0) points = 0;
 
   const nowIso = new Date().toISOString();
-  db.prepare(`UPDATE goals SET status = ?, failed_at = ? WHERE id = ?`).run(
+  await db.run(`UPDATE goals SET status = ?, failed_at = ? WHERE id = ?`, [
     reason === 'expired' ? 'expired' : 'failed',
     nowIso,
-    goal.id
-  );
+    goal.id,
+  ]);
 
-  db.prepare(
+  await db.run(
     `UPDATE users SET
       points = ?,
       total_points_lost = total_points_lost + ?,
@@ -259,35 +261,29 @@ export function applyGoalFailure(userId, goal, reason = 'failed') {
       goals_failed = goals_failed + 1,
       downgrade_count = downgrade_count + ?,
       upgrades_json = ?
-    WHERE id = ?`
-  ).run(
-    Math.round(points),
-    goal.penalty_points,
-    newXp,
-    downgrades.length,
-    JSON.stringify(upgrades),
-    userId
+    WHERE id = ?`,
+    [Math.round(points), penaltyPts, newXp, downgrades.length, JSON.stringify(upgrades), userId]
   );
 
   const newStats = computeFighterStats(userRow.archetype, upgrades);
   const rankDropped = newStats.rank.minPower < prevStats.rank.minPower;
 
   const reasonLabel = reason === 'expired' ? 'SCADUTO' : 'FALLITO';
-  logEvent(
+  await logEvent(
     userId,
     downgrades.length > 0 ? 'downgrade' : 'goal_failed',
     `OBIETTIVO ${reasonLabel}: ${goal.title}`,
     downgrades.length > 0
-      ? `-${goal.penalty_points} KP • DOWNGRADE: ${downgrades.map((d) => d.label).join(', ')}`
-      : `-${goal.penalty_points} KP • Streak azzerata`,
-    -goal.penalty_points
+      ? `-${penaltyPts} KP • DOWNGRADE: ${downgrades.map((d) => d.label).join(', ')}`
+      : `-${penaltyPts} KP • Streak azzerata`,
+    -penaltyPts
   );
 
   return {
-    goalId: goal.id,
+    goalId: Number(goal.id),
     goalTitle: goal.title,
     reason,
-    penaltyPoints: goal.penalty_points,
+    penaltyPoints: penaltyPts,
     xpLost,
     downgrades,
     rankDropped,
@@ -297,39 +293,39 @@ export function applyGoalFailure(userId, goal, reason = 'failed') {
   };
 }
 
-export function failGoal(userId, goalId, reason = 'failed') {
-  const goal = db.prepare('SELECT * FROM goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+export async function failGoal(userId, goalId, reason = 'failed') {
+  const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [goalId, userId]);
   if (!goal) throw new Error('Obiettivo non trovato.');
   if (goal.status !== 'active') throw new Error('Questo obiettivo è già stato chiuso.');
 
-  const penaltyReport = applyGoalFailure(userId, goal, reason);
+  const penaltyReport = await applyGoalFailure(userId, goal, reason);
   return {
     penaltyReport,
-    goal: db.prepare('SELECT * FROM goals WHERE id = ?').get(goalId),
-    user: getUserById(userId),
+    goal: await db.get('SELECT * FROM goals WHERE id = ?', [goalId]),
+    user: await getUserById(userId),
   };
 }
 
-export function processExpiredGoals(userId) {
+export async function processExpiredGoals(userId) {
   const nowIso = new Date().toISOString();
-  const expired = db
-    .prepare(`SELECT * FROM goals WHERE user_id = ? AND status = 'active' AND due_at < ? ORDER BY due_at ASC`)
-    .all(userId, nowIso);
+  const expired = await db.all(
+    `SELECT * FROM goals WHERE user_id = ? AND status = 'active' AND due_at < ? ORDER BY due_at ASC`,
+    [userId, nowIso]
+  );
 
   const reports = [];
   for (const goal of expired) {
-    reports.push(applyGoalFailure(userId, goal, 'expired'));
+    reports.push(await applyGoalFailure(userId, goal, 'expired'));
   }
   return reports;
 }
 
-export function purchaseUpgrade(userId, upgradeId) {
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+export async function purchaseUpgrade(userId, upgradeId) {
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   if (!userRow) throw new Error('Utente non trovato.');
 
   const upgrades = parseUpgrades(userRow.upgrades_json);
 
-  // Check stat upgrades
   const statCfg = STAT_UPGRADES.find((s) => s.id === upgradeId);
   if (statCfg) {
     const currentLevel = upgrades[upgradeId] || 0;
@@ -337,18 +333,18 @@ export function purchaseUpgrade(userId, upgradeId) {
       throw new Error(`${statCfg.name} è già al livello massimo (LV.${statCfg.maxLevel})!`);
     }
     const cost = getStatUpgradeCost(upgradeId, currentLevel);
-    if (userRow.points < cost) {
+    if (Number(userRow.points) < cost) {
       throw new Error(`Servono ${cost} KP (hai solo ${userRow.points} KP). Completa altri obiettivi!`);
     }
 
     upgrades[upgradeId] = currentLevel + 1;
-    db.prepare(`UPDATE users SET points = points - ?, upgrades_json = ? WHERE id = ?`).run(
+    await db.run(`UPDATE users SET points = points - ?, upgrades_json = ? WHERE id = ?`, [
       cost,
       JSON.stringify(upgrades),
-      userId
-    );
+      userId,
+    ]);
 
-    logEvent(
+    await logEvent(
       userId,
       'upgrade_bought',
       `UPGRADE: ${statCfg.name} LV.${currentLevel + 1}`,
@@ -361,28 +357,27 @@ export function purchaseUpgrade(userId, upgradeId) {
       name: statCfg.name,
       newLevel: currentLevel + 1,
       cost,
-      user: getUserById(userId),
+      user: await getUserById(userId),
     };
   }
 
-  // Check gear upgrades
   const gearCfg = GEAR_UPGRADES.find((g) => g.id === upgradeId);
   if (gearCfg) {
     if ((upgrades[upgradeId] || 0) > 0) {
       throw new Error(`Hai già sbloccato ${gearCfg.name}!`);
     }
-    if (userRow.points < gearCfg.cost) {
+    if (Number(userRow.points) < gearCfg.cost) {
       throw new Error(`Servono ${gearCfg.cost} KP (hai solo ${userRow.points} KP).`);
     }
 
     upgrades[upgradeId] = 1;
-    db.prepare(`UPDATE users SET points = points - ?, upgrades_json = ? WHERE id = ?`).run(
+    await db.run(`UPDATE users SET points = points - ?, upgrades_json = ? WHERE id = ?`, [
       gearCfg.cost,
       JSON.stringify(upgrades),
-      userId
-    );
+      userId,
+    ]);
 
-    logEvent(
+    await logEvent(
       userId,
       'upgrade_bought',
       `GEAR SBLOCCATO: ${gearCfg.name}`,
@@ -395,14 +390,14 @@ export function purchaseUpgrade(userId, upgradeId) {
       name: gearCfg.name,
       newLevel: 1,
       cost: gearCfg.cost,
-      user: getUserById(userId),
+      user: await getUserById(userId),
     };
   }
 
   throw new Error('Upgrade non riconosciuto.');
 }
 
-export function recordMatchResult({
+export async function recordMatchResult({
   mode,
   stage,
   p1Id,
@@ -418,38 +413,39 @@ export function recordMatchResult({
 }) {
   const winnerName = winnerSide === 1 ? p1Name : p2Name;
 
-  db.prepare(
+  await db.run(
     `INSERT INTO matches (
       mode, stage, p1_id, p1_name, p1_archetype,
       p2_id, p2_name, p2_archetype, winner_side, winner_name,
       p1_rounds, p2_rounds, fatality
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    mode,
-    stage || 'neon_pit',
-    p1Id || null,
-    p1Name,
-    p1Archetype,
-    p2Id || null,
-    p2Name,
-    p2Archetype,
-    winnerSide,
-    winnerName,
-    p1Rounds || 0,
-    p2Rounds || 0,
-    fatality ? 1 : 0
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      mode,
+      stage || 'neon_pit',
+      p1Id || null,
+      p1Name,
+      p1Archetype,
+      p2Id || null,
+      p2Name,
+      p2Archetype,
+      winnerSide,
+      winnerName,
+      p1Rounds || 0,
+      p2Rounds || 0,
+      fatality ? 1 : 0,
+    ]
   );
 
   // Battles are purely for fun & bragging rights: ZERO KP and ZERO XP awarded.
   // Character progression comes strictly from completing real-life goals!
-  const updatePlayer = (uid, won, opponentName) => {
+  const updatePlayer = async (uid, won, opponentName) => {
     if (!uid) return;
-    const row = db.prepare('SELECT id, is_bot FROM users WHERE id = ?').get(uid);
+    const row = await db.get('SELECT id, is_bot FROM users WHERE id = ?', [uid]);
     if (!row) return;
     if (won) {
-      db.prepare(`UPDATE users SET pvp_wins = pvp_wins + 1 WHERE id = ?`).run(uid);
+      await db.run(`UPDATE users SET pvp_wins = pvp_wins + 1 WHERE id = ?`, [uid]);
       if (!row.is_bot) {
-        logEvent(
+        await logEvent(
           uid,
           'pvp_win',
           `VITTORIA IN ARENA vs ${opponentName}${fatality ? ' (FATALITY!)' : ''}`,
@@ -458,9 +454,9 @@ export function recordMatchResult({
         );
       }
     } else {
-      db.prepare(`UPDATE users SET pvp_losses = pvp_losses + 1 WHERE id = ?`).run(uid);
+      await db.run(`UPDATE users SET pvp_losses = pvp_losses + 1 WHERE id = ?`, [uid]);
       if (!row.is_bot) {
-        logEvent(
+        await logEvent(
           uid,
           'pvp_loss',
           `SCONFITTA IN ARENA vs ${opponentName}`,
@@ -472,15 +468,15 @@ export function recordMatchResult({
   };
 
   if (p1Id && p1Id !== p2Id) {
-    updatePlayer(p1Id, winnerSide === 1, p2Name);
+    await updatePlayer(p1Id, winnerSide === 1, p2Name);
   }
   if (p2Id && p2Id !== p1Id) {
-    updatePlayer(p2Id, winnerSide === 2, p1Name);
+    await updatePlayer(p2Id, winnerSide === 2, p1Name);
   }
 }
 
-export function getLeaderboard(sortBy = 'kombatScore') {
-  const rows = db.prepare('SELECT * FROM users').all();
+export async function getLeaderboard(sortBy = 'kombatScore') {
+  const rows = await db.all('SELECT * FROM users');
   const users = rows.map(serializeUser);
 
   const sorters = {
