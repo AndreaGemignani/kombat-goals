@@ -11,8 +11,7 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
   const {
     isStandalone,
     isTelegram,
-    canTelegramAddHome,
-    addTelegramHomeScreen,
+    openOfficialFromTelegram,
     canPromptNative,
     isIOS,
     isIOSAltBrowser,
@@ -31,16 +30,17 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
   });
   const [showGuide, setShowGuide] = useState(false);
 
-  // Never show when already launched as an installed standalone App (or inside Telegram without Home Screen add)!
+  // Never show when already launched as an installed standalone App!
   if (isStandalone) return null;
-  if (isTelegram && !canTelegramAddHome) return null;
   if (variant === 'bar' && dismissed) return null;
 
   const handleInstallClick = async () => {
     sfx.coin();
     triggerHaptic(18);
-    if (isTelegram && canTelegramAddHome) {
-      addTelegramHomeScreen();
+    // Inside Telegram Mini App: open the OFFICIAL site in external Safari/Chrome
+    // so users save our real neon K Web App without Telegram's "Close" top bar!
+    if (isTelegram) {
+      openOfficialFromTelegram();
       onAfterAction?.();
       return;
     }
@@ -226,7 +226,7 @@ export default function InstallAppBanner({ variant = 'bar', onAfterAction }) {
             style={{ padding: '4px 8px', fontSize: '0.46rem' }}
             onClick={handleInstallClick}
           >
-            {canPromptNative || isTelegram ? '⚡ 1-TAP' : t.mInstallBannerBtn}
+            {isTelegram ? t.mInstallTelegramBarBtn : canPromptNative ? '⚡ 1-TAP' : t.mInstallBannerBtn}
           </button>
           <button
             type="button"

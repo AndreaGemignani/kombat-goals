@@ -399,6 +399,11 @@ export const TRANSLATIONS = {
     mCoachAndroidInAppTitle: 'INSTALLA IN 1 TAP DA CHROME',
     mCoachAndroidInAppDesc: 'Sei nel browser interno (WhatsApp/Instagram): apri in Chrome per installarla subito come vera app!',
     mCoachSkipBrowser: 'Continua nel browser',
+    mInstallTelegramBarBtn: '📲 APP UFFICIALE',
+    mCoachTelegramTitle: 'SALVA LA VERA APP IN HOME',
+    mCoachTelegramSub: 'Apre il link ufficiale fuori da Telegram: icona neon K, zero barra "Chiudi" e schermo intero reale!',
+    mCoachTelegramBtn: '🚀 APRI E INSTALLA APP UFFICIALE',
+    mCoachTelegramSkip: 'Continua qui su Telegram',
   },
 
   en: {
@@ -784,6 +789,11 @@ export const TRANSLATIONS = {
     mCoachAndroidInAppTitle: '1-TAP INSTALL IN CHROME',
     mCoachAndroidInAppDesc: 'You are in an in-app browser (WhatsApp/Instagram): open in Chrome to install instantly as a real app!',
     mCoachSkipBrowser: 'Continue in browser',
+    mInstallTelegramBarBtn: '📲 OFFICIAL APP',
+    mCoachTelegramTitle: 'SAVE OFFICIAL APP TO HOME',
+    mCoachTelegramSub: 'Opens the official link outside Telegram: neon K icon, zero "Close" bar & true fullscreen!',
+    mCoachTelegramBtn: '🚀 OPEN & INSTALL OFFICIAL APP',
+    mCoachTelegramSkip: 'Continue here in Telegram',
   },
 };
 

@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
-import {
-  canAddTelegramHomeScreen,
-  isTelegramMiniApp,
-  requestTelegramAddToHomeScreen,
-  subscribeTelegramMiniApp,
-} from './telegramMiniApp.js';
+import { isTelegramMiniApp, openOfficialInstallInBrowser } from './telegramMiniApp.js';
 
 let deferredPrompt = null;
+let forcedInstallFlag = false;
 const listeners = new Set();
 
 function notifyListeners() {
@@ -64,6 +60,19 @@ export function getAndroidChromeIntentUrl() {
 export function initPwaInstallCapture() {
   if (typeof window === 'undefined') return;
 
+  // Detect `?install=1` handoff (e.g. from Telegram Mini App -> external Safari/Chrome),
+  // remember it in memory, and immediately strip `?install=1` from the URL bar so
+  // "Add to Home Screen" saves the clean root URL (zero loop on future launches!).
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('install') === '1') {
+      forcedInstallFlag = true;
+      url.searchParams.delete('install');
+      const clean = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', clean || '/');
+    }
+  } catch {}
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
@@ -72,6 +81,7 @@ export function initPwaInstallCapture() {
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
+    forcedInstallFlag = false;
     notifyListeners();
   });
 
@@ -112,19 +122,16 @@ export function usePwaInstall() {
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
     listeners.add(bump);
-    const unsubTg = subscribeTelegramMiniApp(bump);
     const mq = typeof window !== 'undefined' ? window.matchMedia('(display-mode: standalone)') : null;
     if (mq?.addEventListener) mq.addEventListener('change', bump);
     return () => {
       listeners.delete(bump);
-      unsubTg();
       if (mq?.removeEventListener) mq.removeEventListener('change', bump);
     };
   }, []);
 
   const preview = getLocalPreviewMode();
   const isTelegram = preview === 'telegram' ? true : isTelegramMiniApp();
-  const canTelegramAddHome = preview === 'telegram' ? true : canAddTelegramHomeScreen();
   const standalone = preview ? false : isRunningStandalone();
   const detected = detectMobilePlatform();
 
@@ -139,8 +146,8 @@ export function usePwaInstall() {
   return {
     isStandalone: standalone,
     isTelegram,
-    canTelegramAddHome,
-    addTelegramHomeScreen: requestTelegramAddToHomeScreen,
+    forcedInstall: forcedInstallFlag && !standalone && !isTelegram,
+    openOfficialFromTelegram: openOfficialInstallInBrowser,
     canPromptNative,
     isIOS,
     isIOSSafari,

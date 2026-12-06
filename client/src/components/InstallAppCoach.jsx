@@ -4,7 +4,7 @@ import { usePwaInstall } from '../lib/pwaInstall.js';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic } from '../lib/useIsMobile.js';
 
-const COACH_COOLDOWN_KEY = 'kg_install_coach_dismissed_until_v1';
+const COACH_COOLDOWN_KEY = 'kg_install_coach_dismissed_until_v2';
 const COOLDOWN_MS = 48 * 60 * 60 * 1000; // 48 hours
 
 function isInCooldown() {
@@ -17,18 +17,20 @@ function isInCooldown() {
 }
 
 // Smart floating mobile App-Install Coach:
-// - iPhone Safari: compact bottom card with bouncing arrow pointing straight at Safari's ⬆ Share button!
-// - iPhone WhatsApp/IG webview: clear "Open in Safari" hint
-// - Android Chrome: 1-Tap Native WebAPK App Card (triggers real OS install dialog in 1 tap!)
-// - Android WhatsApp/IG webview: 1-Tap Chrome Intent Escape button to break out into Chrome & install!
+// - Telegram Mini App: offers 1-tap handoff to external Safari/Chrome (`/?install=1`)
+//   to install the OFFICIAL neon Web App (zero Telegram top "Close" bar, zero loop!).
+// - iPhone Safari: compact bottom card with bouncing cyan arrow `▼` pointing straight
+//   at Safari's `⬆` Share button (instant when arriving from `/?install=1`!).
+// - Android Chrome: 1-Tap Native WebAPK App Card (real OS install dialog in 1 tap!).
+// - Android WhatsApp/IG webview: 1-Tap Chrome Intent escape button.
 // Automatically hidden when already running as a standalone installed Web App or during Arena combat.
 export default function InstallAppCoach({ hidden = false }) {
   const { t } = useI18n();
   const {
     isStandalone,
     isTelegram,
-    canTelegramAddHome,
-    addTelegramHomeScreen,
+    forcedInstall,
+    openOfficialFromTelegram,
     canPromptNative,
     isIOS,
     isIOSSafari,
@@ -40,22 +42,23 @@ export default function InstallAppCoach({ hidden = false }) {
     promptNativeInstall,
   } = usePwaInstall();
 
-  const [dismissed, setDismissed] = useState(() => (isLocalPreview ? false : isInCooldown()));
+  const [dismissed, setDismissed] = useState(() => (isLocalPreview || forcedInstall ? false : isInCooldown()));
   const [readyDelay, setReadyDelay] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setReadyDelay(true), 950);
+    const timer = setTimeout(() => setReadyDelay(true), forcedInstall ? 160 : 950);
     return () => clearTimeout(timer);
-  }, []);
+  }, [forcedInstall]);
 
   if (hidden || isStandalone || dismissed || !readyDelay) return null;
 
-  const showTelegramHome = isTelegram && canTelegramAddHome;
+  const showTelegramHandoff = isTelegram;
   const showAndroidNative = !isTelegram && canPromptNative;
   const showAndroidInApp = !isTelegram && !showAndroidNative && isAndroid && isInAppBrowser;
   const showIOS = !isTelegram && !showAndroidNative && isIOS;
+  const showAndroidManual = !isTelegram && !showAndroidNative && !showAndroidInApp && isAndroid && forcedInstall;
 
-  if (!showTelegramHome && !showAndroidNative && !showAndroidInApp && !showIOS) return null;
+  if (!showTelegramHandoff && !showAndroidNative && !showAndroidInApp && !showIOS && !showAndroidManual) return null;
 
   const dismissCoach = () => {
     sfx.click();
@@ -74,9 +77,24 @@ export default function InstallAppCoach({ hidden = false }) {
     }
   };
 
+  const handleTelegramHandoff = () => {
+    sfx.coin();
+    triggerHaptic(20);
+    // Mark dismissed in Telegram storage immediately so reopening Telegram never loops!
+    setDismissed(true);
+    try {
+      localStorage.setItem(COOLDOWN_KEY, String(Date.now() + COOLDOWN_MS));
+    } catch {}
+    openOfficialFromTelegram();
+  };
+
   return (
     <div className="m-install-coach-wrap" role="dialog" aria-label={t.mInstallModalTitle}>
-      <div className={`m-install-coach-card arcade-panel ${showAndroidNative || showTelegramHome ? 'arcade-panel-gold' : 'arcade-panel-cyan'}`}>
+      <div
+        className={`m-install-coach-card arcade-panel ${
+          showAndroidNative || showTelegramHandoff ? 'arcade-panel-gold' : 'arcade-panel-cyan'
+        }`}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <img
             src="/icon-192.png"
@@ -93,16 +111,26 @@ export default function InstallAppCoach({ hidden = false }) {
 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="font-arcade glow-gold" style={{ fontSize: '0.56rem', lineHeight: 1.35 }}>
-              {showTelegramHome || showAndroidNative
-                ? t.mCoachAndroidTitle
-                : showAndroidInApp
-                  ? t.mCoachAndroidInAppTitle
-                  : isInAppBrowser
-                    ? t.mCoachIosInAppTitle
-                    : t.mCoachIosTitle}
+              {showTelegramHandoff
+                ? t.mCoachTelegramTitle
+                : showAndroidNative
+                  ? t.mCoachAndroidTitle
+                  : showAndroidInApp
+                    ? t.mCoachAndroidInAppTitle
+                    : showAndroidManual
+                      ? t.mCoachAndroidTitle
+                      : isInAppBrowser
+                        ? t.mCoachIosInAppTitle
+                        : t.mCoachIosTitle}
             </div>
 
-            {(showTelegramHome || showAndroidNative) && (
+            {showTelegramHandoff && (
+              <div style={{ fontSize: '0.63rem', color: '#e2e8f0', marginTop: 3, lineHeight: 1.35 }}>
+                {t.mCoachTelegramSub}
+              </div>
+            )}
+
+            {showAndroidNative && (
               <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: 3, lineHeight: 1.35 }}>
                 {t.mCoachAndroidSub}
               </div>
@@ -111,6 +139,13 @@ export default function InstallAppCoach({ hidden = false }) {
             {showAndroidInApp && (
               <div style={{ fontSize: '0.63rem', color: '#e2e8f0', marginTop: 3, lineHeight: 1.35 }}>
                 {t.mCoachAndroidInAppDesc}
+              </div>
+            )}
+
+            {showAndroidManual && (
+              <div className="m-coach-steps">
+                <span className="m-coach-step-pill cyan">{t.mInstallAndroidStep1Title}</span>
+                <span className="m-coach-step-pill gold">{t.mInstallAndroidStep2Title}</span>
               </div>
             )}
 
@@ -143,19 +178,14 @@ export default function InstallAppCoach({ hidden = false }) {
 
         {/* Action Footer */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 9 }}>
-          {showTelegramHome && (
+          {showTelegramHandoff && (
             <button
               type="button"
               className="btn-arcade btn-green"
-              style={{ width: '100%', padding: '11px 10px', fontSize: '0.64rem' }}
-              onClick={() => {
-                sfx.coin();
-                triggerHaptic(20);
-                addTelegramHomeScreen();
-                dismissCoach();
-              }}
+              style={{ width: '100%', padding: '11px 10px', fontSize: '0.6rem' }}
+              onClick={handleTelegramHandoff}
             >
-              {t.mInstallNativeNowBtn}
+              {t.mCoachTelegramBtn}
             </button>
           )}
 
@@ -184,12 +214,8 @@ export default function InstallAppCoach({ hidden = false }) {
             </a>
           )}
 
-          <button
-            type="button"
-            className="m-coach-skip-btn"
-            onClick={dismissCoach}
-          >
-            {t.mCoachSkipBrowser}
+          <button type="button" className="m-coach-skip-btn" onClick={dismissCoach}>
+            {showTelegramHandoff ? t.mCoachTelegramSkip : t.mCoachSkipBrowser}
           </button>
         </div>
       </div>

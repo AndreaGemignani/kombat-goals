@@ -2,19 +2,9 @@
 // KOMBAT GOALS — TELEGRAM MINI APP 2.0 INTEGRATION
 // Auto-enables native fullscreen, dark neon header, swipe-down protection
 // (so battle controls never accidentally dismiss the app), iPhone Taptic
-// Engine haptics, safe-area HUD insets, and Telegram native Add-to-Home-Screen!
+// Engine haptics, safe-area HUD insets, and clean handoff via tg.openLink()
+// to install the OFFICIAL neon Web App (avoiding Telegram's t.me shortcut loop!).
 // ============================================================================
-
-let tgHomeStatus = 'unknown'; // 'unknown' | 'unsupported' | 'missed' | 'added'
-const listeners = new Set();
-
-function notify() {
-  listeners.forEach((fn) => {
-    try {
-      fn();
-    } catch {}
-  });
-}
 
 export function getTelegramWebApp() {
   if (typeof window === 'undefined') return null;
@@ -80,20 +70,6 @@ export function initTelegramMiniApp() {
         document.documentElement.style.setProperty('--app-height', `${Math.round(tg.viewportStableHeight)}px`);
       }
     });
-
-    if (typeof tg.checkHomeScreenStatus === 'function') {
-      try {
-        tg.checkHomeScreenStatus((status) => {
-          tgHomeStatus = status || 'unknown';
-          notify();
-        });
-      } catch {}
-    }
-
-    tg.onEvent?.('homeScreenAdded', () => {
-      tgHomeStatus = 'added';
-      notify();
-    });
   } catch {}
 
   return true;
@@ -114,24 +90,24 @@ export function triggerTelegramHaptic(intensity = 'light') {
   }
 }
 
-export function canAddTelegramHomeScreen() {
+// Opens the official public KOMBAT GOALS URL in external Safari (iOS) / Chrome (Android)
+// with `?install=1` so users immediately install the real standalone neon Web App
+// (with our neon K icon, zero Telegram "Close" topbar, and zero install loop!).
+export function openOfficialInstallInBrowser() {
+  if (typeof window === 'undefined') return false;
+  const targetUrl = `${window.location.origin}/?install=1`;
   const tg = getTelegramWebApp();
-  if (!tg || typeof tg.addToHomeScreen !== 'function') return false;
-  return tgHomeStatus !== 'added' && tgHomeStatus !== 'unsupported';
-}
-
-export function requestTelegramAddToHomeScreen() {
-  const tg = getTelegramWebApp();
-  if (!tg || typeof tg.addToHomeScreen !== 'function') return false;
   try {
-    tg.addToHomeScreen();
+    if (tg && typeof tg.openLink === 'function') {
+      tg.openLink(targetUrl, { try_instant_view: false });
+      return true;
+    }
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
     return true;
   } catch {
+    try {
+      window.location.href = targetUrl;
+    } catch {}
     return false;
   }
-}
-
-export function subscribeTelegramMiniApp(fn) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
 }
