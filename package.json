@@ -1,0 +1,24 @@
+{
+  "name": "kombat-goals",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KOMBAT GOALS — Retro Neon Arcade Goal Tracker & Mortal Kombat-style PvP Fighting Game",
+  "scripts": {
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node tests/api-and-logic.test.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.4.1",
+    "vite": "^6.3.2"
+  }
+}

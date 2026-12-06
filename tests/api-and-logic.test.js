@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+
+// Use isolated temp DB for automated test suite
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kombat-goals-test-'));
+process.env.DATA_DIR = tempDir;
+process.env.DB_PATH = path.join(tempDir, 'test.db');
+
+const { createAppServer } = await import('../server/index.js');
+const { db } = await import('../server/db.js');
+const { server } = createAppServer();
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port } = server.address();
+const baseUrl = `http://127.0.0.1:${port}`;
+const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+async function api(route, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  const res = await fetch(`${baseUrl}${route}`, {
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+try {
+  console.log('1. Health check & seeded leaderboard...');
+  const health = await api('/api/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.data.ok, true);
+
+  const lbInit = await api('/api/leaderboard');
+  assert.equal(lbInit.status, 200);
+  assert.ok(lbInit.data.players.length >= 4, 'Should have seeded arcade rivals');
+
+  console.log('2. Register two distinct fighters with different archetypes...');
+  const reg1 = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      username: 'ninja_uno',
+      password: 'password123',
+      displayName: 'SCORPION-MAX',
+      archetype: 'scorch_wraith',
+    },
+  });
+  assert.equal(reg1.status, 201);
+  assert.equal(reg1.data.user.points, 100);
+  assert.equal(reg1.data.user.archetype, 'scorch_wraith');
+  const token1 = reg1.data.token;
+
+  const reg2 = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      username: 'cryo_due',
+      password: 'password123',
+      displayName: 'FROST-LEO',
+      archetype: 'zero_frost',
+    },
+  });
+  assert.equal(reg2.status, 201);
+  const token2 = reg2.data.token;
+
+  console.log('3. Login verification...');
+  const login1 = await api('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'ninja_uno', password: 'password123' },
+  });
+  assert.equal(login1.status, 200);
+  assert.equal(login1.data.user.username, 'ninja_uno');
+
+  console.log('4. Create goals across timeframes (today, tomorrow, week, month)...');
+  const gToday = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: {
+      title: 'Studiare React 1 ora',
+      category: 'studio',
+      difficulty: 'medium',
+      timeframe: 'today',
+    },
+  });
+  assert.equal(gToday.status, 201);
+  assert.equal(gToday.data.goal.reward_points, 120);
+
+  const gWeek = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: {
+      title: 'Allenarsi 4 volte questa settimana',
+      category: 'fitness',
+      difficulty: 'hard',
+      timeframe: 'week',
+    },
+  });
+  assert.equal(gWeek.status, 201);
+  assert.equal(gWeek.data.goal.reward_points, Math.round(260 * 1.25));
+
+  const gMonth = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: {
+      title: 'Leggere 2 libri nel mese',
+      category: 'personale',
+      difficulty: 'epic',
+      timeframe: 'month',
+    },
+  });
+  assert.equal(gMonth.status, 201);
+  assert.equal(gMonth.data.goal.reward_points, Math.round(550 * 1.5));
+
+  console.log('5. Complete goal & verify KP/XP/Streak reward...');
+  const comp = await api(`/api/goals/${gToday.data.goal.id}/complete`, {
+    method: 'POST',
+    token: token1,
+  });
+  assert.equal(comp.status, 200);
+  assert.equal(comp.data.earnedPoints, 120);
+  assert.equal(comp.data.user.points, 220);
+  assert.equal(comp.data.user.streak, 1);
+
+  console.log('6. Buy stat upgrade & gear upgrade, verify fighter stats increase...');
+  const prevPower = comp.data.user.stats.powerLevel;
+  const buyStr = await api('/api/upgrades/buy', {
+    method: 'POST',
+    token: token1,
+    body: { upgradeId: 'strength' },
+  });
+  assert.equal(buyStr.status, 200);
+  assert.equal(buyStr.data.user.upgrades.strength, 1);
+  assert.ok(buyStr.data.user.stats.powerLevel > prevPower);
+
+  // Buy another stat upgrade so points drop very low
+  const buyVit = await api('/api/upgrades/buy', {
+    method: 'POST',
+    token: token1,
+    body: { upgradeId: 'vitality' },
+  });
+  assert.equal(buyVit.status, 200);
+  assert.equal(buyVit.data.user.upgrades.vitality, 1);
+  assert.equal(buyVit.data.user.points, 220 - 70 - 60); // 90 KP remaining
+
+  console.log('7. Fail hard goal -> verify KP penalty AND automatic character DOWNGRADE!');
+  const failRes = await api(`/api/goals/${gWeek.data.goal.id}/fail`, {
+    method: 'POST',
+    token: token1,
+    body: { reason: 'expired' },
+  });
+  assert.equal(failRes.status, 200);
+  assert.ok(failRes.data.penaltyReport.downgrades.length >= 1, 'Expected automatic downgrade when KP debt < 0');
+  assert.equal(failRes.data.user.streak, 0, 'Streak should reset on failure');
+  assert.ok(failRes.data.user.downgradeCount >= 1);
+  assert.ok(
+    failRes.data.user.stats.powerLevel < buyVit.data.user.stats.powerLevel,
+    'Power level should drop after downgrade'
+  );
+
+  console.log('8. Leaderboard & player comparison endpoint...');
+  const lbAfter = await api('/api/leaderboard?sort=powerLevel');
+  assert.equal(lbAfter.status, 200);
+  assert.ok(lbAfter.data.players.some((p) => p.username === 'ninja_uno'));
+
+  const profileRes = await api(`/api/players/${reg2.data.user.id}`);
+  assert.equal(profileRes.status, 200);
+  assert.equal(profileRes.data.player.username, 'cryo_due');
+
+  console.log('8b. Verify battles award ZERO KP and ZERO XP (progression strictly via goals)...');
+  const beforeMatch = await api('/api/me', { token: token1 });
+  const matchPost = await api('/api/matches', {
+    method: 'POST',
+    token: token1,
+    body: {
+      mode: 'vs_ai',
+      stage: 'neon_pit',
+      p1Name: 'SCORPION-MAX',
+      p1Archetype: 'scorch_wraith',
+      p2Id: reg2.data.user.id,
+      p2Name: 'FROST-LEO',
+      p2Archetype: 'zero_frost',
+      winnerSide: 1,
+      p1Rounds: 2,
+      p2Rounds: 0,
+      fatality: true,
+    },
+  });
+  assert.equal(matchPost.status, 200);
+  assert.equal(matchPost.data.user.points, beforeMatch.data.user.points, 'Battle must NOT award KP');
+  assert.equal(matchPost.data.user.xp, beforeMatch.data.user.xp, 'Battle must NOT award XP');
+  assert.equal(matchPost.data.user.pvpWins, beforeMatch.data.user.pvpWins + 1, 'Battle should record win count');
+
+  console.log('9. Live Online PvP WebSocket room creation, join, ready & live combat ticks...');
+  const connectWs = () =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      ws.once('open', () => resolve(ws));
+      ws.once('error', reject);
+    });
+
+  const waitForMsg = (ws, type, timeoutMs = 4000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timeout waiting for WS message ${type}`)), timeoutMs);
+      const handler = (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.type === type) {
+          clearTimeout(timer);
+          ws.off('message', handler);
+          resolve(msg);
+        }
+      };
+      ws.on('message', handler);
+    });
+
+  const ws1 = await connectWs();
+  const ws2 = await connectWs();
+
+  const auth1P = waitForMsg(ws1, 'authed');
+  const auth2P = waitForMsg(ws2, 'authed');
+  ws1.send(JSON.stringify({ type: 'auth', token: token1 }));
+  ws2.send(JSON.stringify({ type: 'auth', token: token2 }));
+  await Promise.all([auth1P, auth2P]);
+
+  const createdP = waitForMsg(ws1, 'room_joined');
+  ws1.send(JSON.stringify({ type: 'create_room', stage: 'neon_pit' }));
+  const created = await createdP;
+  assert.equal(created.side, 1);
+  const roomCode = created.room.code;
+
+  const joinedP = waitForMsg(ws2, 'room_joined');
+  ws2.send(JSON.stringify({ type: 'join_room', code: roomCode }));
+  const joined = await joinedP;
+  assert.equal(joined.side, 2);
+
+  const start1P = waitForMsg(ws1, 'match_start');
+  const start2P = waitForMsg(ws2, 'match_start');
+  ws1.send(JSON.stringify({ type: 'ready', ready: true }));
+  ws2.send(JSON.stringify({ type: 'ready', ready: true }));
+  const [start1, start2] = await Promise.all([start1P, start2P]);
+  assert.equal(start1.state.fighters[0].archetype, 'scorch_wraith');
+  assert.equal(start2.state.fighters[1].archetype, 'zero_frost');
+
+  // Send live input and receive live match_state ticks!
+  const tickP = waitForMsg(ws1, 'match_state');
+  ws1.send(JSON.stringify({ type: 'input', input: { right: true, punch: true } }));
+  ws2.send(JSON.stringify({ type: 'input', input: { left: true, special: true } }));
+  const stateMsg = await tickP;
+  assert.ok(stateMsg.state.tick >= 1);
+
+  ws1.close();
+  ws2.close();
+
+  console.log('\nALL BACKEND, DOWNGRADE & LIVE PVP WEBSOCKET TESTS PASSED!');
+} finally {
+  server.close();
+  try {
+    db.close();
+  } catch {}
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {}
+}

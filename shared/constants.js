@@ -1,0 +1,452 @@
+// Shared game configuration & deterministic formulas for KOMBAT GOALS
+
+export const ARCHETYPES = {
+  scorch_wraith: {
+    id: 'scorch_wraith',
+    name: 'SCORCH-WRAITH',
+    title: 'Ninja Infernale',
+    clan: 'Clan Shirai Neon',
+    inspiredBy: 'Stile Scorpion (MK)',
+    tagline: 'GET OVER HERE! Brucia la procrastinazione.',
+    primaryColor: '#ffbe0b',
+    secondaryColor: '#ff2a00',
+    accentColor: '#ff6d00',
+    skinColor: '#e0a97d',
+    darkColor: '#1a120b',
+    specialName: 'HELLFIRE SPEAR',
+    specialDesc: 'Lancia una catena di fuoco che infligge danno + bruciatura!',
+    specialType: 'fire_spear',
+    fatalityName: 'INFERNO OBLITERATION',
+    baseStats: { hp: 120, atk: 16, def: 10, spd: 12, spc: 14 },
+    innateBonus: '+3 ATTACCO • Effetto Bruciatura',
+  },
+  zero_frost: {
+    id: 'zero_frost',
+    name: 'ZERO-FROST',
+    title: 'Shinobi Criogenico',
+    clan: 'Clan Lin Cryo',
+    inspiredBy: 'Stile Sub-Zero (MK)',
+    tagline: 'Disciplina glaciale. Nessuna distrazione.',
+    primaryColor: '#00f0ff',
+    secondaryColor: '#0066ff',
+    accentColor: '#aef9ff',
+    skinColor: '#e3b590',
+    darkColor: '#091526',
+    specialName: 'CRYO FREEZE',
+    specialDesc: 'Sfera di ghiaccio che congela e blocca il rivale!',
+    specialType: 'ice_freeze',
+    fatalityName: 'ABSOLUTE ZERO SHATTER',
+    baseStats: { hp: 130, atk: 13, def: 15, spd: 11, spc: 13 },
+    innateBonus: '+4 DIFESA • Congelamento Nemico',
+  },
+  raid_volt: {
+    id: 'raid_volt',
+    name: 'RAID-VOLT',
+    title: 'Shogun del Tuono',
+    clan: 'Ordine del Fulmine',
+    inspiredBy: 'Stile Raiden (MK)',
+    tagline: 'Colpisci i tuoi obiettivi alla velocità del fulmine.',
+    primaryColor: '#e0f7ff',
+    secondaryColor: '#3b82f6',
+    accentColor: '#7dd3fc',
+    skinColor: '#d9ad8b',
+    darkColor: '#111833',
+    specialName: 'THUNDER STRIKE',
+    specialDesc: 'Scarica un fulmine dal cielo direttamente sul nemico!',
+    specialType: 'thunder_bolt',
+    fatalityName: 'ELDER STORM OVERLOAD',
+    baseStats: { hp: 120, atk: 14, def: 11, spd: 13, spc: 17 },
+    innateBonus: '+4 SPIRITO • Fulmine a Lungo Raggio',
+  },
+  ryu_dragon: {
+    id: 'ryu_dragon',
+    name: 'RYU-DRAGON',
+    title: 'Monaco del Drago',
+    clan: 'Tempio Shaolin Neon',
+    inspiredBy: 'Stile Liu Kang / Ryu',
+    tagline: 'Allenamento quotidiano. Combo inarrestabili.',
+    primaryColor: '#ff1e42',
+    secondaryColor: '#ffffff',
+    accentColor: '#ff9500',
+    skinColor: '#dfb086',
+    darkColor: '#1c0f16',
+    specialName: 'DRAGON WAVE',
+    specialDesc: 'Scaglia un\'onda drago rapidissima ad alto critico!',
+    specialType: 'dragon_wave',
+    fatalityName: 'NINE DRAGONS ASCENSION',
+    baseStats: { hp: 122, atk: 15, def: 11, spd: 16, spc: 13 },
+    innateBonus: '+4 VELOCITÀ • Alta Probabilità Critico',
+  },
+  cyber_blade: {
+    id: 'cyber_blade',
+    name: 'CYBER-BLADE',
+    title: 'Assassina Sintetica',
+    clan: 'Sindacato Neon',
+    inspiredBy: 'Stile Kitana / Cyrax',
+    tagline: 'Precisione chirurgica su ogni traguardo.',
+    primaryColor: '#ff2a85',
+    secondaryColor: '#a855f7',
+    accentColor: '#39ff14',
+    skinColor: '#e2b291',
+    darkColor: '#1b0b26',
+    specialName: 'NEON FAN SLASH',
+    specialDesc: 'Lancia lame boomerang neon multi-hit devastanti!',
+    specialType: 'neon_fans',
+    fatalityName: 'HYPER BLADE VORTEX',
+    baseStats: { hp: 128, atk: 14, def: 12, spd: 15, spc: 14 },
+    innateBonus: '+HP & CRITICO • Doppia Lama Multi-Hit',
+  },
+};
+
+export const ARCHETYPE_LIST = Object.values(ARCHETYPES);
+
+export const GOAL_CATEGORIES = {
+  studio: { id: 'studio', label: 'STUDIO', icon: '📚', color: '#00f0ff' },
+  lavoro: { id: 'lavoro', label: 'LAVORO', icon: '💻', color: '#a855f7' },
+  fitness: { id: 'fitness', label: 'FITNESS', icon: '💪', color: '#39ff14' },
+  personale: { id: 'personale', label: 'PERSONALE', icon: '⚡', color: '#ffd000' },
+  creativita: { id: 'creativita', label: 'CREATIVITÀ', icon: '🎨', color: '#ff2a85' },
+};
+
+export const GOAL_DIFFICULTIES = {
+  easy: {
+    id: 'easy',
+    label: 'FACILE',
+    arcadeRank: 'APPRENTICE',
+    basePoints: 50,
+    baseXp: 25,
+    penaltyPoints: 35,
+    color: '#39ff14',
+  },
+  medium: {
+    id: 'medium',
+    label: 'MEDIA',
+    arcadeRank: 'WARRIOR',
+    basePoints: 120,
+    baseXp: 60,
+    penaltyPoints: 80,
+    color: '#00f0ff',
+  },
+  hard: {
+    id: 'hard',
+    label: 'DIFFICILE',
+    arcadeRank: 'MASTER',
+    basePoints: 260,
+    baseXp: 130,
+    penaltyPoints: 160,
+    color: '#ffd000',
+  },
+  epic: {
+    id: 'epic',
+    label: 'EPICA',
+    arcadeRank: 'ELDER BOSS',
+    basePoints: 550,
+    baseXp: 280,
+    penaltyPoints: 300,
+    color: '#ff2a85',
+  },
+};
+
+export const GOAL_TIMEFRAMES = {
+  today: {
+    id: 'today',
+    label: 'OGGI',
+    short: '24H',
+    multiplier: 1.0,
+    desc: 'Entro le 23:59 di oggi',
+  },
+  tomorrow: {
+    id: 'tomorrow',
+    label: 'DOMANI',
+    short: '48H',
+    multiplier: 1.05,
+    desc: 'Entro le 23:59 di domani',
+  },
+  week: {
+    id: 'week',
+    label: 'SETTIMANA',
+    short: '7 GG',
+    multiplier: 1.25,
+    desc: 'Obiettivo settimanale (+25% KP)',
+  },
+  month: {
+    id: 'month',
+    label: 'MESE',
+    short: '30 GG',
+    multiplier: 1.5,
+    desc: 'Obiettivo mensile (+50% KP)',
+  },
+  custom: {
+    id: 'custom',
+    label: 'DATA CUSTOM',
+    short: 'CUSTOM',
+    multiplier: 1.15,
+    desc: 'Scegli una scadenza precisa',
+  },
+};
+
+export function calculateGoalRewards(difficultyId, timeframeId) {
+  const diff = GOAL_DIFFICULTIES[difficultyId] || GOAL_DIFFICULTIES.medium;
+  const tf = GOAL_TIMEFRAMES[timeframeId] || GOAL_TIMEFRAMES.today;
+  return {
+    points: Math.round(diff.basePoints * tf.multiplier),
+    xp: Math.round(diff.baseXp * tf.multiplier),
+    penalty: Math.round(diff.penaltyPoints * (tf.multiplier > 1.2 ? 1.15 : 1.0)),
+  };
+}
+
+// Stat upgrades (tiered 0 -> 10)
+export const STAT_UPGRADES = [
+  {
+    id: 'vitality',
+    name: 'VITALITÀ NEON',
+    statLabel: 'HP MAX',
+    icon: '♥',
+    color: '#39ff14',
+    maxLevel: 10,
+    baseCost: 60,
+    costStep: 50,
+    costGrowth: 1.18,
+    bonusPerLevel: '+24 HP Max',
+    desc: 'Aumenta la salute massima del tuo combattente in Arena.',
+  },
+  {
+    id: 'strength',
+    name: 'FORZA KOMBAT',
+    statLabel: 'ATTACCO',
+    icon: '⚔',
+    color: '#ff2a55',
+    maxLevel: 10,
+    baseCost: 70,
+    costStep: 55,
+    costGrowth: 1.2,
+    bonusPerLevel: '+3.5 Danno Base',
+    desc: 'Pugni, calci e combo colpiscono molto più duro.',
+  },
+  {
+    id: 'armor',
+    name: 'ARMATURA CYBER',
+    statLabel: 'DIFESA',
+    icon: '🛡',
+    color: '#00f0ff',
+    maxLevel: 10,
+    baseCost: 65,
+    costStep: 50,
+    costGrowth: 1.18,
+    bonusPerLevel: '+3% Riduzione Danno',
+    desc: 'Assorbe i colpi nemici e potenzia la parata.',
+  },
+  {
+    id: 'agility',
+    name: 'RIFLESSI ARCADE',
+    statLabel: 'VELOCITÀ & CRIT',
+    icon: '⚡',
+    color: '#ffd000',
+    maxLevel: 10,
+    baseCost: 80,
+    costStep: 60,
+    costGrowth: 1.2,
+    bonusPerLevel: '+4% Speed & +3% Crit',
+    desc: 'Movimenti più rapidi e colpi critici letali.',
+  },
+  {
+    id: 'spirit',
+    name: 'SPIRITO SPECIALE',
+    statLabel: 'POTERE SPECIAL',
+    icon: '🔥',
+    color: '#c026d3',
+    maxLevel: 10,
+    baseCost: 90,
+    costStep: 65,
+    costGrowth: 1.22,
+    bonusPerLevel: '+10% Special & Carica',
+    desc: 'Ricarica più in fretta la barra Super e potenzia la mossa del clan.',
+  },
+];
+
+// Special cosmetic + power gear unlocks (binary 0 or 1, can be downgraded on heavy failure!)
+export const GEAR_UPGRADES = [
+  {
+    id: 'neon_weapon',
+    name: 'ARMA AL PLASMA',
+    tier: 1,
+    cost: 180,
+    icon: '🗡',
+    color: '#00f0ff',
+    visualTag: 'Arma Neon Visibile',
+    desc: '+6 ATTACCO e sblocca l\'arma energetica luminosa sullo sprite del guerriero.',
+    bonus: { atk: 6, hp: 0, def: 0, spd: 1, spc: 2 },
+  },
+  {
+    id: 'kombat_aura',
+    name: 'AURA DI COMBATTIMENTO',
+    tier: 2,
+    cost: 320,
+    icon: '✦',
+    color: '#ff2a85',
+    visualTag: 'Aura Particellare',
+    desc: '+25 HP, +5 SPIRITO e avvolge il personaggio in un\'aura neon animata.',
+    bonus: { atk: 2, hp: 25, def: 2, spd: 2, spc: 5 },
+  },
+  {
+    id: 'overdrive_mk2',
+    name: 'MOSSA SPECIALE MK-II',
+    tier: 3,
+    cost: 500,
+    icon: '💥',
+    color: '#ffd000',
+    visualTag: 'Overdrive Potenziato',
+    desc: '+10 SPIRITO, +4 ATTACCO e potenzia la mossa speciale (doppia potenza & FX!).',
+    bonus: { atk: 4, hp: 15, def: 1, spd: 2, spc: 10 },
+  },
+  {
+    id: 'elder_mantle',
+    name: 'MANTELLO ELDER GOD',
+    tier: 4,
+    cost: 850,
+    icon: '👑',
+    color: '#39ff14',
+    visualTag: 'Corona & Mantello',
+    desc: '+60 HP, +8 ATTACCO, +5 DIFESA, +5 VELOCITÀ + Corona & Mantello Leggendario!',
+    bonus: { atk: 8, hp: 60, def: 5, spd: 5, spc: 6 },
+  },
+];
+
+export const DEFAULT_UPGRADES = {
+  vitality: 0,
+  strength: 0,
+  armor: 0,
+  agility: 0,
+  spirit: 0,
+  neon_weapon: 0,
+  kombat_aura: 0,
+  overdrive_mk2: 0,
+  elder_mantle: 0,
+};
+
+export function getStatUpgradeCost(upgradeId, currentLevel) {
+  const cfg = STAT_UPGRADES.find((u) => u.id === upgradeId);
+  if (!cfg) return null;
+  if (currentLevel >= cfg.maxLevel) return null;
+  return Math.round((cfg.baseCost + currentLevel * cfg.costStep) * Math.pow(cfg.costGrowth, currentLevel));
+}
+
+export function getUpgradeRefundValue(upgradeId, level) {
+  const statCfg = STAT_UPGRADES.find((u) => u.id === upgradeId);
+  if (statCfg) {
+    const prevLevel = Math.max(0, level - 1);
+    const cost = getStatUpgradeCost(upgradeId, prevLevel) || statCfg.baseCost;
+    return Math.round(cost * 0.75);
+  }
+  const gearCfg = GEAR_UPGRADES.find((g) => g.id === upgradeId);
+  if (gearCfg) {
+    return Math.round(gearCfg.cost * 0.75);
+  }
+  return 60;
+}
+
+export const RANK_TIERS = [
+  { id: 'initiate', name: 'INITIATE', minPower: 0, color: '#94a3b8', badge: 'I' },
+  { id: 'kombatant', name: 'KOMBATANT', minPower: 470, color: '#39ff14', badge: 'II' },
+  { id: 'warrior', name: 'WARRIOR', minPower: 540, color: '#00f0ff', badge: 'III' },
+  { id: 'champion', name: 'CHAMPION', minPower: 640, color: '#a855f7', badge: 'IV' },
+  { id: 'master', name: 'MASTER', minPower: 780, color: '#ffd000', badge: 'V' },
+  { id: 'grandmaster', name: 'GRANDMASTER', minPower: 950, color: '#ff6d00', badge: 'VI' },
+  { id: 'elder_god', name: 'ELDER GOD', minPower: 1150, color: '#ff2a85', badge: 'Ω' },
+];
+
+export function computeFighterStats(archetypeId, upgradesObj = {}) {
+  const arch = ARCHETYPES[archetypeId] || ARCHETYPES.scorch_wraith;
+  const up = { ...DEFAULT_UPGRADES, ...(upgradesObj || {}) };
+
+  let hp = arch.baseStats.hp + up.vitality * 24;
+  let atk = arch.baseStats.atk + up.strength * 3.5;
+  let def = arch.baseStats.def + up.armor * 3;
+  let spd = arch.baseStats.spd + up.agility * 2.5;
+  let spc = arch.baseStats.spc + up.spirit * 3.5;
+
+  for (const gear of GEAR_UPGRADES) {
+    if (up[gear.id] > 0) {
+      hp += gear.bonus.hp;
+      atk += gear.bonus.atk;
+      def += gear.bonus.def;
+      spd += gear.bonus.spd;
+      spc += gear.bonus.spc;
+    }
+  }
+
+  const critChance = Math.min(0.45, 0.06 + up.agility * 0.03 + (up.elder_mantle ? 0.05 : 0) + (archetypeId === 'ryu_dragon' || archetypeId === 'cyber_blade' ? 0.04 : 0));
+  const damageReduction = Math.min(0.48, 0.04 + (def - 8) * 0.012);
+  const moveSpeed = Math.min(9.5, 4.3 + (spd - 10) * 0.14);
+  const specialPower = 1 + (spc - 10) * 0.045 + (up.overdrive_mk2 ? 0.35 : 0);
+
+  const totalStatLevels = up.vitality + up.strength + up.armor + up.agility + up.spirit;
+  const totalGearCount = (up.neon_weapon ? 1 : 0) + (up.kombat_aura ? 1 : 0) + (up.overdrive_mk2 ? 1 : 0) + (up.elder_mantle ? 1 : 0);
+
+  const powerLevel = Math.round(
+    hp * 0.65 +
+    atk * 7.5 +
+    def * 6.5 +
+    spd * 6.0 +
+    spc * 7.0 +
+    totalGearCount * 35
+  );
+
+  let rank = RANK_TIERS[0];
+  for (const tier of RANK_TIERS) {
+    if (powerLevel >= tier.minPower) rank = tier;
+  }
+
+  return {
+    hp: Math.round(hp),
+    atk: Math.round(atk * 10) / 10,
+    def: Math.round(def),
+    spd: Math.round(spd * 10) / 10,
+    spc: Math.round(spc * 10) / 10,
+    critChance,
+    damageReduction,
+    moveSpeed,
+    specialPower,
+    powerLevel,
+    totalStatLevels,
+    totalGearCount,
+    rank,
+    hasWeapon: up.neon_weapon > 0,
+    hasAura: up.kombat_aura > 0,
+    hasOverdrive: up.overdrive_mk2 > 0,
+    hasMantle: up.elder_mantle > 0,
+  };
+}
+
+export const ARENA_STAGES = [
+  {
+    id: 'neon_pit',
+    name: 'THE NEON PIT',
+    subtitle: 'Ponte Sospeso — Settore 9',
+    skyTop: '#070312',
+    skyBottom: '#2b0938',
+    accent: '#ff2a85',
+    floorColor: '#1b1030',
+    gridColor: '#00f0ff',
+  },
+  {
+    id: 'cyber_dojo',
+    name: 'CYBER DOJO',
+    subtitle: 'Tempio della Disciplina',
+    skyTop: '#040d1a',
+    skyBottom: '#0a2b3c',
+    accent: '#00f0ff',
+    floorColor: '#111b2b',
+    gridColor: '#39ff14',
+  },
+  {
+    id: 'nether_forge',
+    name: 'NETHER FORGE',
+    subtitle: 'Fucina degli Obiettivi',
+    skyTop: '#160404',
+    skyBottom: '#420c14',
+    accent: '#ff6d00',
+    floorColor: '#240f12',
+    gridColor: '#ffd000',
+  },
+];

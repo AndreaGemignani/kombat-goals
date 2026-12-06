@@ -1,0 +1,403 @@
+import React, { useState } from 'react';
+import {
+  ARCHETYPES,
+  GEAR_UPGRADES,
+  STAT_UPGRADES,
+  getStatUpgradeCost,
+} from '@shared/constants.js';
+import { apiRequest } from '../lib/api.js';
+import { sfx } from '../lib/sound.js';
+import FighterPreview from '../game/FighterPreview.jsx';
+
+export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefreshAll, onNotify }) {
+  const [buyingId, setBuyingId] = useState(null);
+  const [previewPose, setPreviewPose] = useState('idle');
+
+  const arch = ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith;
+  const stats = user.stats;
+
+  const handleBuy = async (upgradeId) => {
+    setBuyingId(upgradeId);
+    try {
+      const res = await apiRequest('/upgrades/buy', {
+        method: 'POST',
+        body: { upgradeId },
+      });
+      sfx.upgradeBuy();
+      onUserUpdated(res.user);
+      setPreviewPose('victory');
+      setTimeout(() => setPreviewPose('idle'), 950);
+      onNotify({
+        tone: 'gold',
+        title: 'POWER UP ACQUISTATO!',
+        body: `${res.name} potenziato (-${res.cost} KP)! Power Level ora: ${res.user.stats.powerLevel}`,
+      });
+      if (onRefreshAll) onRefreshAll();
+    } catch (err) {
+      sfx.downgrade();
+      onNotify({ tone: 'red', title: 'KP INSUFFICIENTI', body: err.message });
+    } finally {
+      setBuyingId(null);
+    }
+  };
+
+  return (
+    <div className="grid-dojo">
+      {/* Left: Live Evolving Character Sheet */}
+      <div className="arcade-panel arcade-panel-gold" style={{ padding: 18 }}>
+        <div style={{ textAlign: 'center', marginBottom: 12 }}>
+          <div className="pixel-badge" style={{ color: stats.rank.color, marginBottom: 6 }}>
+            RANK {stats.rank.badge} • {stats.rank.name}
+          </div>
+          <div className="font-arcade" style={{ fontSize: '0.92rem', color: arch.primaryColor }}>
+            {user.displayName}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 2 }}>
+            {arch.name} — {arch.clan}
+          </div>
+        </div>
+
+        <div
+          style={{
+            background: '#080412',
+            border: `2px solid ${arch.primaryColor}`,
+            padding: '10px 8px',
+            marginBottom: 14,
+          }}
+        >
+          <FighterPreview
+            archetype={user.archetype}
+            upgrades={user.upgrades}
+            stats={stats}
+            width={220}
+            height={200}
+            scale={3.7}
+            pose={previewPose}
+          />
+          <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            {['idle', 'punch', 'kick', 'special', 'victory'].map((p) => (
+              <button
+                key={p}
+                type="button"
+                className="btn-arcade btn-sm"
+                style={{ padding: '4px 7px', fontSize: '0.5rem' }}
+                onClick={() => {
+                  sfx.click();
+                  setPreviewPose(p);
+                }}
+              >
+                {p.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Combat Stats Breakdown */}
+        <div className="font-arcade glow-cyan" style={{ fontSize: '0.68rem', marginBottom: 10 }}>
+          STATISTICHE DI COMBATTIMENTO
+        </div>
+
+        {[
+          { label: 'POWER LEVEL', val: stats.powerLevel, max: 1300, color: '#ffd000', text: `${stats.powerLevel} PWR` },
+          { label: 'HP MAX', val: stats.hp, max: 460, color: '#39ff14', text: `${stats.hp} HP` },
+          { label: 'ATTACCO', val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk} ATK` },
+          { label: 'DIFESA', val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def} (${Math.round(stats.damageReduction * 100)}% DR)` },
+          { label: 'VELOCITÀ/CRIT', val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd} (${Math.round(stats.critChance * 100)}% CRIT)` },
+          { label: 'SPIRITO SPECIAL', val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc} (x${stats.specialPower.toFixed(2)})` },
+        ].map((row) => (
+          <div key={row.label} style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.68rem', marginBottom: 3 }}>
+              <span style={{ color: '#cbd5e1' }}>{row.label}</span>
+              <span style={{ color: row.color }}>{row.text}</span>
+            </div>
+            <div className="stat-bar-track">
+              <div
+                className="stat-bar-fill"
+                style={{
+                  width: `${Math.min(100, Math.round((row.val / row.max) * 100))}%`,
+                  background: row.color,
+                  boxShadow: `0 0 8px ${row.color}`,
+                }}
+              />
+            </div>
+          </div>
+        ))}
+
+        {/* Active visual unlocks summary */}
+        <div
+          style={{
+            marginTop: 14,
+            padding: 10,
+            background: '#080412',
+            border: '1px solid #36235e',
+            fontSize: '0.68rem',
+          }}
+        >
+          <div style={{ color: '#94a3b8', marginBottom: 6 }}>ASPETTO & EQUIPAGGIAMENTO ATTIVO:</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {GEAR_UPGRADES.map((g) => {
+              const owned = (user.upgrades[g.id] || 0) > 0;
+              return (
+                <span
+                  key={g.id}
+                  className="pixel-badge"
+                  style={{
+                    color: owned ? g.color : '#475569',
+                    opacity: owned ? 1 : 0.45,
+                  }}
+                >
+                  {g.icon} {g.visualTag}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {user.downgradeCount > 0 && (
+          <div
+            className="arcade-panel-red"
+            style={{ marginTop: 12, padding: 10, fontSize: '0.68rem', color: '#fecdd3' }}
+          >
+            ⚠ Downgrade subiti finora: <strong>{user.downgradeCount}</strong> (per obiettivi mancati). Completa le missioni per
+            riconquistare i tuoi gradi!
+          </div>
+        )}
+      </div>
+
+      {/* Right: Upgrade Shop & Event Log */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* Stat Upgrades */}
+        <div className="arcade-panel arcade-panel-cyan" style={{ padding: 18 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <div className="font-arcade glow-cyan" style={{ fontSize: '0.82rem' }}>
+                DOJO — POTENZIAMENTO STATISTICHE
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 4 }}>
+                Ogni livello aumenta la tua forza reale nei combattimenti PvP e scala il tuo grado!
+              </div>
+            </div>
+            <div
+              className="font-arcade glow-gold"
+              style={{
+                background: '#080412',
+                border: '2px solid var(--neon-gold)',
+                padding: '8px 14px',
+                fontSize: '0.8rem',
+              }}
+            >
+              💰 {user.points} KP
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+            {STAT_UPGRADES.map((u) => {
+              const lvl = user.upgrades[u.id] || 0;
+              const cost = getStatUpgradeCost(u.id, lvl);
+              const isMax = cost === null;
+              const canAfford = !isMax && user.points >= cost;
+
+              return (
+                <div
+                  key={u.id}
+                  style={{
+                    background: '#090514',
+                    border: `2px solid ${canAfford ? u.color : '#2f1f54'}`,
+                    padding: 13,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span
+                        className="font-arcade"
+                        style={{ fontSize: '0.64rem', lineHeight: 1.5, color: u.color, minWidth: 0 }}
+                      >
+                        {u.icon} {u.name}
+                      </span>
+                      <span className="pixel-badge" style={{ color: '#fff', flexShrink: 0 }}>
+                        LV.{lvl}/{u.maxLevel}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginBottom: 6 }}>{u.desc}</div>
+                    <div style={{ fontSize: '0.7rem', color: u.color }}>{u.bonusPerLevel}</div>
+
+                    {/* Level pips */}
+                    <div style={{ display: 'flex', gap: 3, marginTop: 8 }}>
+                      {Array.from({ length: u.maxLevel }).map((_, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            flex: 1,
+                            height: 6,
+                            background: i < lvl ? u.color : '#1f133b',
+                            boxShadow: i < lvl ? `0 0 6px ${u.color}` : 'none',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${canAfford ? 'btn-gold' : ''}`}
+                    disabled={isMax || !canAfford || buyingId === u.id}
+                    onClick={() => handleBuy(u.id)}
+                    style={{ width: '100%' }}
+                  >
+                    {isMax
+                      ? '★ LIVELLO MASSIMO'
+                      : buyingId === u.id
+                        ? 'POTENZIAMENTO...'
+                        : `COMPRA LV.${lvl + 1} — ${cost} KP`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Legendary Visual Gear Upgrades */}
+        <div className="arcade-panel arcade-panel-pink" style={{ padding: 18 }}>
+          <div className="font-arcade glow-pink" style={{ fontSize: '0.82rem', marginBottom: 6 }}>
+            ARMERIA LEGGENDARIA — EVOLUZIONE VISIVA & SPECIAL
+          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginBottom: 14 }}>
+            Questi potenziamenti trasformano fisicamente il tuo sprite pixel-art e sbloccano l&apos;Overdrive in Arena!
+          </div>
+
+          <div className="grid-2" style={{ gap: 12 }}>
+            {GEAR_UPGRADES.map((g) => {
+              const owned = (user.upgrades[g.id] || 0) > 0;
+              const canAfford = !owned && user.points >= g.cost;
+
+              return (
+                <div
+                  key={g.id}
+                  style={{
+                    background: owned ? `${g.color}16` : '#090514',
+                    border: `2px solid ${owned ? g.color : canAfford ? '#ffd000' : '#2f1f54'}`,
+                    padding: 14,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span
+                        className="font-arcade"
+                        style={{ fontSize: '0.64rem', lineHeight: 1.5, color: g.color, minWidth: 0 }}
+                      >
+                        {g.icon} {g.name}
+                      </span>
+                      <span className="pixel-badge" style={{ color: owned ? '#39ff14' : '#ffd000', flexShrink: 0 }}>
+                        {owned ? 'ATTIVO ✓' : `TIER ${g.tier}`}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.73rem', color: '#e2e8f0', marginBottom: 6 }}>{g.desc}</div>
+                    <div style={{ fontSize: '0.68rem', color: g.color }}>★ {g.visualTag}</div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${owned ? 'btn-green' : canAfford ? 'btn-pink' : ''}`}
+                    disabled={owned || !canAfford || buyingId === g.id}
+                    onClick={() => handleBuy(g.id)}
+                    style={{ width: '100%' }}
+                  >
+                    {owned
+                      ? 'EQUIPAGGIATO ✓'
+                      : buyingId === g.id
+                        ? 'SBLOCCO...'
+                        : `SBLOCCA — ${g.cost} KP`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Chronicle / Upgrade & Downgrade Log */}
+        <div className="arcade-panel" style={{ padding: 16 }}>
+          <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
+            REGISTRO DEL GUERRIERO (UPGRADE, MISSIONI & DOWNGRADE)
+          </div>
+          {events.length === 0 ? (
+            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>Nessun evento registrato ancora.</div>
+          ) : (
+            <div style={{ maxHeight: 210, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {events.map((ev) => {
+                const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
+                const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
+                return (
+                  <div
+                    key={ev.id}
+                    style={{
+                      background: '#080412',
+                      borderLeft: `3px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
+                      padding: '7px 10px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      fontSize: '0.72rem',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
+                      <div style={{ color: isBad ? '#fda4af' : '#f8fafc', fontWeight: 700 }}>{ev.title}</div>
+                      <div style={{ color: '#94a3b8', fontSize: '0.66rem' }}>{ev.details}</div>
+                    </div>
+                    <div
+                      style={{
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                        color: ev.points_delta > 0 ? '#39ff14' : ev.points_delta < 0 ? '#ff1e3c' : '#94a3b8',
+                      }}
+                    >
+                      {ev.points_delta > 0 ? `+${ev.points_delta} KP` : ev.points_delta < 0 ? `${ev.points_delta} KP` : 'ARENA'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
