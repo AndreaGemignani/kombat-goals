@@ -42,6 +42,7 @@ router.get('/health', (_req, res) => {
     ok: true,
     game: 'KOMBAT GOALS',
     dbMode: db.mode,
+    dbProvider: db.provider,
     timestamp: new Date().toISOString(),
   });
 });

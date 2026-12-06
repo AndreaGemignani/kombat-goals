@@ -82,6 +82,7 @@ function normalizeRow(row) {
 
 export const db = {
   mode: USE_POSTGRES ? 'postgres' : 'local_sqlite',
+  provider: USE_POSTGRES ? (/\.neon\.tech/i.test(DATABASE_URL) ? 'neon' : 'postgres') : 'local_sqlite',
 
   async get(sql, args = []) {
     if (USE_POSTGRES) {

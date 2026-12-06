@@ -1,5 +1,5 @@
-# KOMBAT GOALS Render Blueprint (Free Docker Web Service + Free Managed PostgreSQL 17 in Frankfurt)
-# Note: Render Free Postgres expires 30 days after creation; swap DATABASE_URL with Neon/Supabase anytime to keep forever.
+# KOMBAT GOALS Render Blueprint (Free Docker Web Service in Frankfurt)
+# Persistent Database: External Free Neon PostgreSQL (never expires) configured via DATABASE_URL in Render Dashboard.
 services:
   - type: web
     name: kombat-goals
@@ -15,15 +15,4 @@ services:
       - key: KOMBAT_SECRET
         generateValue: true
       - key: DATABASE_URL
-        fromDatabase:
-          name: kombat-goals-db
-          property: connectionString
-
-databases:
-  - name: kombat-goals-db
-    plan: free
-    region: frankfurt
-    postgresMajorVersion: "17"
-    databaseName: kombat_goals
-    user: kombat_goals
-    ipAllowList: []
+        sync: false
