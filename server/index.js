@@ -14,15 +14,32 @@ export async function createAppServer() {
   await initDb();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', apiRouter);
 
   const distDir = path.resolve(__dirname, '..', 'dist');
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const DEFAULT_META_ORIGIN = 'https://kombat-goals.onrender.com';
+
   if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get(/^(?!\/api|\/ws).*/, (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const rawIndexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
+    app.use(express.static(distDir, { index: false }));
+    app.get(/^(?!\/api|\/ws).*/, (req, res) => {
+      if (!rawIndexHtml) {
+        return res.sendFile(indexHtmlPath);
+      }
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+      const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+      const proto = forwardedProto || req.protocol || 'https';
+      const host = forwardedHost || req.get('host');
+      const resolvedOrigin = (process.env.PUBLIC_URL || (host ? `${proto}://${host}` : DEFAULT_META_ORIGIN)).replace(
+        /\/+$/,
+        ''
+      );
+      const html = rawIndexHtml.replaceAll(DEFAULT_META_ORIGIN, resolvedOrigin);
+      res.type('html').send(html);
     });
   } else {
     app.get('/', (_req, res) => {

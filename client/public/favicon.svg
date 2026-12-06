@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="64" height="64" shape-rendering="crispEdges">
+  <!-- Deep neon arcade void background -->
+  <rect x="0" y="0" width="16" height="16" fill="#07040f" />
+  <rect x="1" y="1" width="14" height="14" fill="#110824" />
+
+  <!-- Neon arcade marquee border -->
+  <rect x="1" y="0" width="14" height="1" fill="#ff2a85" />
+  <rect x="1" y="15" width="14" height="1" fill="#ff2a85" />
+  <rect x="0" y="1" width="1" height="14" fill="#ff2a85" />
+  <rect x="15" y="1" width="1" height="14" fill="#ff2a85" />
+
+  <!-- Electric cyan corner LEDs -->
+  <rect x="1" y="1" width="1" height="1" fill="#00f0ff" />
+  <rect x="14" y="1" width="1" height="1" fill="#00f0ff" />
+  <rect x="1" y="14" width="1" height="1" fill="#00f0ff" />
+  <rect x="14" y="14" width="1" height="1" fill="#00f0ff" />
+
+  <!-- Pixel drop shadow behind K -->
+  <rect x="5" y="4" width="2" height="10" fill="#24083a" />
+  <rect x="11" y="4" width="2" height="2" fill="#24083a" />
+  <rect x="9" y="6" width="2" height="2" fill="#24083a" />
+  <rect x="7" y="8" width="2" height="2" fill="#24083a" />
+  <rect x="9" y="10" width="2" height="2" fill="#24083a" />
+  <rect x="11" y="12" width="2" height="2" fill="#24083a" />
+
+  <!-- Bold Arcade K — Top Highlight (#fff4a3) -->
+  <rect x="4" y="3" width="2" height="2" fill="#fff4a3" />
+  <rect x="10" y="3" width="2" height="2" fill="#fff4a3" />
+  <rect x="9" y="4" width="1" height="1" fill="#fff4a3" />
+
+  <!-- Arcade Gold (#ffd000) -->
+  <rect x="4" y="5" width="2" height="3" fill="#ffd000" />
+  <rect x="8" y="5" width="2" height="1" fill="#ffd000" />
+  <rect x="7" y="6" width="2" height="1" fill="#ffd000" />
+  <rect x="6" y="7" width="2" height="1" fill="#ffd000" />
+
+  <!-- Fiery Orange (#ff6d00) -->
+  <rect x="4" y="8" width="2" height="2" fill="#ff6d00" />
+  <rect x="6" y="8" width="2" height="1" fill="#ff6d00" />
+  <rect x="7" y="9" width="2" height="1" fill="#ff6d00" />
+  <rect x="8" y="10" width="2" height="1" fill="#ff6d00" />
+
+  <!-- Hot Neon Pink (#ff2a85) -->
+  <rect x="4" y="10" width="2" height="3" fill="#ff2a85" />
+  <rect x="9" y="11" width="2" height="1" fill="#ff2a85" />
+  <rect x="10" y="12" width="2" height="1" fill="#ff2a85" />
+
+  <!-- Electric Cyan Arcade Energy Spark -->
+  <rect x="12" y="7" width="2" height="2" fill="#00f0ff" />
+  <rect x="13" y="6" width="1" height="1" fill="#aef9ff" />
+  <rect x="13" y="9" width="1" height="1" fill="#aef9ff" />
+</svg>

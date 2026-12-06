@@ -6,14 +6,25 @@ import {
   getStatUpgradeCost,
 } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
+import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefreshAll, onNotify }) {
+  const {
+    t,
+    translateError,
+    localizeArchetype,
+    localizeStatUpgrade,
+    localizeGearUpgrade,
+    localizeUpgradeName,
+    localizeEvent,
+  } = useI18n();
+
   const [buyingId, setBuyingId] = useState(null);
   const [previewPose, setPreviewPose] = useState('idle');
 
-  const arch = ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith;
+  const arch = localizeArchetype(ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith);
   const stats = user.stats;
 
   const handleBuy = async (upgradeId) => {
@@ -29,13 +40,17 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
       setTimeout(() => setPreviewPose('idle'), 950);
       onNotify({
         tone: 'gold',
-        title: 'POWER UP ACQUISTATO!',
-        body: `${res.name} potenziato (-${res.cost} KP)! Power Level ora: ${res.user.stats.powerLevel}`,
+        title: t.powerUpBoughtTitle,
+        body: t.powerUpBoughtBody(
+          localizeUpgradeName(upgradeId, res.name),
+          res.cost,
+          res.user.stats.powerLevel
+        ),
       });
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
       sfx.downgrade();
-      onNotify({ tone: 'red', title: 'KP INSUFFICIENTI', body: err.message });
+      onNotify({ tone: 'red', title: t.insufficientKpTitle, body: translateError(err.message) });
     } finally {
       setBuyingId(null);
     }
@@ -94,16 +109,16 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
 
         {/* Combat Stats Breakdown */}
         <div className="font-arcade glow-cyan" style={{ fontSize: '0.68rem', marginBottom: 10 }}>
-          STATISTICHE DI COMBATTIMENTO
+          {t.combatStatsTitle}
         </div>
 
         {[
           { label: 'POWER LEVEL', val: stats.powerLevel, max: 1300, color: '#ffd000', text: `${stats.powerLevel} PWR` },
           { label: 'HP MAX', val: stats.hp, max: 460, color: '#39ff14', text: `${stats.hp} HP` },
-          { label: 'ATTACCO', val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk} ATK` },
-          { label: 'DIFESA', val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def} (${Math.round(stats.damageReduction * 100)}% DR)` },
-          { label: 'VELOCITÀ/CRIT', val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd} (${Math.round(stats.critChance * 100)}% CRIT)` },
-          { label: 'SPIRITO SPECIAL', val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc} (x${stats.specialPower.toFixed(2)})` },
+          { label: t.statAttack, val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk} ATK` },
+          { label: t.statDefense, val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def} (${Math.round(stats.damageReduction * 100)}% DR)` },
+          { label: t.statSpeedCrit, val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd} (${Math.round(stats.critChance * 100)}% CRIT)` },
+          { label: t.statSpecialSpirit, val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc} (x${stats.specialPower.toFixed(2)})` },
         ].map((row) => (
           <div key={row.label} style={{ marginBottom: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.68rem', marginBottom: 3 }}>
@@ -133,9 +148,10 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
             fontSize: '0.68rem',
           }}
         >
-          <div style={{ color: '#94a3b8', marginBottom: 6 }}>ASPETTO & EQUIPAGGIAMENTO ATTIVO:</div>
+          <div style={{ color: '#94a3b8', marginBottom: 6 }}>{t.activeGearTitle}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {GEAR_UPGRADES.map((g) => {
+            {GEAR_UPGRADES.map((rawG) => {
+              const g = localizeGearUpgrade(rawG);
               const owned = (user.upgrades[g.id] || 0) > 0;
               return (
                 <span
@@ -158,8 +174,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
             className="arcade-panel-red"
             style={{ marginTop: 12, padding: 10, fontSize: '0.68rem', color: '#fecdd3' }}
           >
-            ⚠ Downgrade subiti finora: <strong>{user.downgradeCount}</strong> (per obiettivi mancati). Completa le missioni per
-            riconquistare i tuoi gradi!
+            {t.downgradesNoticePre} <strong>{user.downgradeCount}</strong> {t.downgradesNoticeEnd}
           </div>
         )}
       </div>
@@ -180,10 +195,10 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           >
             <div>
               <div className="font-arcade glow-cyan" style={{ fontSize: '0.82rem' }}>
-                DOJO — POTENZIAMENTO STATISTICHE
+                {t.dojoStatsTitle}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 4 }}>
-                Ogni livello aumenta la tua forza reale nei combattimenti PvP e scala il tuo grado!
+                {t.dojoStatsSubtitle}
               </div>
             </div>
             <div
@@ -200,7 +215,8 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-            {STAT_UPGRADES.map((u) => {
+            {STAT_UPGRADES.map((rawU) => {
+              const u = localizeStatUpgrade(rawU);
               const lvl = user.upgrades[u.id] || 0;
               const cost = getStatUpgradeCost(u.id, lvl);
               const isMax = cost === null;
@@ -269,10 +285,10 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                     style={{ width: '100%' }}
                   >
                     {isMax
-                      ? '★ LIVELLO MASSIMO'
+                      ? t.maxLevelBtn
                       : buyingId === u.id
-                        ? 'POTENZIAMENTO...'
-                        : `COMPRA LV.${lvl + 1} — ${cost} KP`}
+                        ? t.upgradingBtn
+                        : t.buyLevelBtn(lvl + 1, cost)}
                   </button>
                 </div>
               );
@@ -283,14 +299,15 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         {/* Legendary Visual Gear Upgrades */}
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 18 }}>
           <div className="font-arcade glow-pink" style={{ fontSize: '0.82rem', marginBottom: 6 }}>
-            ARMERIA LEGGENDARIA — EVOLUZIONE VISIVA & SPECIAL
+            {t.armoryTitle}
           </div>
           <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginBottom: 14 }}>
-            Questi potenziamenti trasformano fisicamente il tuo sprite pixel-art e sbloccano l&apos;Overdrive in Arena!
+            {t.armorySubtitle}
           </div>
 
           <div className="grid-2" style={{ gap: 12 }}>
-            {GEAR_UPGRADES.map((g) => {
+            {GEAR_UPGRADES.map((rawG) => {
+              const g = localizeGearUpgrade(rawG);
               const owned = (user.upgrades[g.id] || 0) > 0;
               const canAfford = !owned && user.points >= g.cost;
 
@@ -327,7 +344,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                         {g.icon} {g.name}
                       </span>
                       <span className="pixel-badge" style={{ color: owned ? '#39ff14' : '#ffd000', flexShrink: 0 }}>
-                        {owned ? 'ATTIVO ✓' : `TIER ${g.tier}`}
+                        {owned ? t.gearActiveBadge : `TIER ${g.tier}`}
                       </span>
                     </div>
                     <div style={{ fontSize: '0.73rem', color: '#e2e8f0', marginBottom: 6 }}>{g.desc}</div>
@@ -342,10 +359,10 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                     style={{ width: '100%' }}
                   >
                     {owned
-                      ? 'EQUIPAGGIATO ✓'
+                      ? t.gearEquippedBtn
                       : buyingId === g.id
-                        ? 'SBLOCCO...'
-                        : `SBLOCCA — ${g.cost} KP`}
+                        ? t.gearUnlockingBtn
+                        : t.gearUnlockBtn(g.cost)}
                   </button>
                 </div>
               );
@@ -356,13 +373,14 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         {/* Chronicle / Upgrade & Downgrade Log */}
         <div className="arcade-panel" style={{ padding: 16 }}>
           <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
-            REGISTRO DEL GUERRIERO (UPGRADE, MISSIONI & DOWNGRADE)
+            {t.chronicleTitle}
           </div>
           {events.length === 0 ? (
-            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>Nessun evento registrato ancora.</div>
+            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{t.chronicleEmpty}</div>
           ) : (
             <div style={{ maxHeight: 210, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {events.map((ev) => {
+              {events.map((rawEv) => {
+                const ev = localizeEvent(rawEv);
                 const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
                 const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
                 return (

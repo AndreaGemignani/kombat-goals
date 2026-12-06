@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api.js';
+import { LangToggleButton, useI18n } from './lib/i18n.jsx';
 import { sfx } from './lib/sound.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import DashboardGoals from './components/DashboardGoals.jsx';
@@ -10,6 +11,7 @@ import RulesModal from './components/RulesModal.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
 
 export default function App() {
+  const { t, formatDowngrade } = useI18n();
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
   const [goals, setGoals] = useState([]);
@@ -27,8 +29,8 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5500);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setToast(null), 5500);
+    return () => clearTimeout(timer);
   }, [toast]);
 
   const loadSessionData = useCallback(async () => {
@@ -49,11 +51,11 @@ export default function App() {
         const downgrades = expired.flatMap((r) => r.downgrades || []);
         notify({
           tone: 'red',
-          title: `⚠ ${expired.length} OBIETTIVI SCADUTI MENTRE ERI VIA!`,
+          title: t.expiredAwayTitle(expired.length),
           body:
             downgrades.length > 0
-              ? `DOWNGRADE APPLICATO: ${downgrades.map((d) => d.label).join(', ')}`
-              : 'Penalità KP applicata per obiettivi non completati in tempo.',
+              ? t.expiredAwayDowngrade(downgrades.map((d) => formatDowngrade(d)).join(', '))
+              : t.expiredAwayNoDowngrade,
         });
       }
     } catch {
@@ -62,7 +64,7 @@ export default function App() {
     } finally {
       setBooting(false);
     }
-  }, [notify]);
+  }, [notify, t, formatDowngrade]);
 
   useEffect(() => {
     loadSessionData();
@@ -80,14 +82,14 @@ export default function App() {
     if (expiredReports.length > 0) {
       notify({
         tone: 'red',
-        title: 'OBIETTIVI SCADUTI!',
-        body: `${expiredReports.length} obiettivi sono scaduti e hanno comportato penalità.`,
+        title: t.expiredLoginTitle,
+        body: t.expiredLoginBody(expiredReports.length),
       });
     } else {
       notify({
         tone: 'gold',
-        title: `BENVENUTO, ${loggedUser.displayName}!`,
-        body: 'Crea i tuoi obiettivi, guadagna KP e domina l\'Arena!',
+        title: t.welcomeTitle(loggedUser.displayName),
+        body: t.welcomeBody,
       });
     }
   };
@@ -117,7 +119,7 @@ export default function App() {
     return (
       <div className={scanlines ? 'crt-scanlines' : ''} style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
         <div className="font-arcade glow-cyan blink" style={{ fontSize: '0.9rem' }}>
-          BOOTING KOMBAT GOALS ARCADE ROM...
+          {t.booting}
         </div>
       </div>
     );
@@ -215,6 +217,7 @@ export default function App() {
                   🔥 STREAK {user.streak}
                 </span>
               </div>
+              <LangToggleButton onSwitch={() => sfx.click()} />
               <button
                 type="button"
                 className="btn-arcade btn-sm"
@@ -222,28 +225,28 @@ export default function App() {
                   sfx.click();
                   setShowRules(true);
                 }}
-                title="Come funziona KOMBAT GOALS"
+                title={t.rulesBtnTitle}
               >
-                📖 REGOLE
+                {t.rulesBtn}
               </button>
               <button
                 type="button"
                 className="btn-arcade btn-sm"
                 onClick={toggleMute}
-                title="Attiva/disattiva effetti sonori retro"
+                title={t.sfxTitle}
               >
-                {muted ? '🔇 MUTO' : '🔊 SFX'}
+                {muted ? t.muteLabel : t.sfxLabel}
               </button>
               <button
                 type="button"
                 className="btn-arcade btn-sm"
                 onClick={() => setScanlines((v) => !v)}
-                title="Attiva/disattiva filtro CRT"
+                title={t.crtTitle}
               >
                 📺 {scanlines ? 'CRT ON' : 'CRT OFF'}
               </button>
               <button type="button" className="btn-arcade btn-red btn-sm" onClick={handleLogout}>
-                LOGOUT
+                {t.logout}
               </button>
             </div>
           </header>
@@ -258,7 +261,7 @@ export default function App() {
                 setActiveTab('goals');
               }}
             >
-              🎯 OBIETTIVI ({goals.filter((g) => g.status === 'active').length})
+              {t.tabGoals(goals.filter((g) => g.status === 'active').length)}
             </button>
             <button
               type="button"
@@ -269,7 +272,7 @@ export default function App() {
                 loadSessionData();
               }}
             >
-              ⚡ DOJO UPGRADE
+              {t.tabDojo}
             </button>
             <button
               type="button"
@@ -279,7 +282,7 @@ export default function App() {
                 setActiveTab('arena');
               }}
             >
-              ⚔ ARENA PVP LIVE
+              {t.tabArena}
             </button>
             <button
               type="button"
@@ -289,7 +292,7 @@ export default function App() {
                 setActiveTab('leaderboard');
               }}
             >
-              🏆 CLASSIFICA
+              {t.tabLeaderboard}
             </button>
           </nav>
 

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { ARCHETYPES, ARCHETYPE_LIST } from '@shared/constants.js';
 import { apiRequest, setStoredToken } from '../lib/api.js';
+import { LangToggleButton, useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 import RulesModal from './RulesModal.jsx';
 
 export default function AuthScreen({ onAuthenticated }) {
+  const { t, localizeArchetype, translateError } = useI18n();
   const [mode, setMode] = useState('register'); // register | login
   const [showRules, setShowRules] = useState(false);
   const [username, setUsername] = useState('');
@@ -16,7 +18,7 @@ export default function AuthScreen({ onAuthenticated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const selectedArch = ARCHETYPES[archetype];
+  const selectedArch = localizeArchetype(ARCHETYPES[archetype]);
 
   const handleSelectArchetype = (id) => {
     sfx.click();
@@ -63,20 +65,25 @@ export default function AuthScreen({ onAuthenticated }) {
   };
 
   return (
-    <div className="app-container" style={{ maxWidth: 1080, paddingTop: 26 }}>
+    <div className="app-container" style={{ maxWidth: 1080, paddingTop: 22 }}>
+      {/* Top Language Switch Bar */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+        <LangToggleButton onSwitch={() => sfx.click()} />
+      </div>
+
       {/* Arcade Marquee Title */}
       <div style={{ textAlign: 'center', marginBottom: 24 }}>
         <div
           className="font-arcade glow-cyan blink"
           style={{ fontSize: '0.68rem', letterSpacing: 3, marginBottom: 10 }}
         >
-          ★ INSERT COIN • 1P OR 2P PVP LIVE ★
+          {t.authMarquee}
         </div>
         <h1 className="neon-title" style={{ fontSize: 'clamp(1.8rem, 4.5vw, 3.1rem)', margin: '0 0 10px' }}>
           KOMBAT GOALS
         </h1>
         <div className="font-crt" style={{ color: '#c4b5fd', fontSize: '1.35rem', letterSpacing: 1 }}>
-          COMPLETA I TUOI OBIETTIVI • POTENZIA IL TUO GUERRIERO • SFIDA GLI AMICI IN ARENA
+          {t.authSubtitle}
         </div>
         <div
           style={{
@@ -87,8 +94,7 @@ export default function AuthScreen({ onAuthenticated }) {
             lineHeight: 1.5,
           }}
         >
-          Trasforma i tuoi traguardi reali in un gioco arcade tra amici: ogni obiettivo completato ti dà punti per potenziare
-          il personaggio e dimostrare la tua costanza in Classifica e in Arena PvP!
+          {t.authBlurb}
         </div>
       </div>
 
@@ -103,7 +109,7 @@ export default function AuthScreen({ onAuthenticated }) {
             setError('');
           }}
         >
-          ⚡ NUOVO GUERRIERO (REGISTRATI)
+          {t.authRegisterTab}
         </button>
         <button
           type="button"
@@ -114,7 +120,7 @@ export default function AuthScreen({ onAuthenticated }) {
             setError('');
           }}
         >
-          🔑 ACCEDI (CONTINUA PARTITA)
+          {t.authLoginTab}
         </button>
         <button
           type="button"
@@ -124,7 +130,7 @@ export default function AuthScreen({ onAuthenticated }) {
             setShowRules(true);
           }}
         >
-          📖 REGOLE &amp; COS&apos;È
+          {t.authRulesTab}
         </button>
       </div>
 
@@ -136,12 +142,13 @@ export default function AuthScreen({ onAuthenticated }) {
             className="font-arcade glow-gold"
             style={{ fontSize: '0.82rem', marginBottom: 14, textAlign: 'center' }}
           >
-            CHOOSE YOUR FIGHTER — SCEGLI IL FILONE DEL TUO PERSONAGGIO
+            {t.chooseFighterTitle}
           </div>
 
           {/* Iconic MK-style 5-character selection grid */}
           <div className="char-select-grid" style={{ marginBottom: 20 }}>
-            {ARCHETYPE_LIST.map((arch) => {
+            {ARCHETYPE_LIST.map((rawArch) => {
+              const arch = localizeArchetype(rawArch);
               const isSel = archetype === arch.id;
               return (
                 <div
@@ -201,7 +208,7 @@ export default function AuthScreen({ onAuthenticated }) {
                           setTimeout(() => setDemoPose('idle'), 650);
                         }}
                       >
-                        {p === 'punch' ? 'PUGNO' : p === 'kick' ? 'CALCIO' : 'SPECIAL'}
+                        {p === 'punch' ? t.posePunch : p === 'kick' ? t.poseKick : t.poseSpecial}
                       </button>
                     ))}
                   </div>
@@ -232,7 +239,7 @@ export default function AuthScreen({ onAuthenticated }) {
                       className="font-arcade"
                       style={{ fontSize: '0.58rem', color: selectedArch.primaryColor, marginBottom: 4 }}
                     >
-                      MOSSA SPECIALE: {selectedArch.specialName}
+                      {t.specialMovePrefix}: {selectedArch.specialName}
                     </div>
                     <div style={{ fontSize: '0.74rem', color: '#e2e8f0' }}>{selectedArch.specialDesc}</div>
                   </div>
@@ -246,18 +253,18 @@ export default function AuthScreen({ onAuthenticated }) {
             {/* Registration Form */}
             <form onSubmit={handleSubmit} className="arcade-panel" style={{ padding: 18 }}>
               <div className="font-arcade glow-cyan" style={{ fontSize: '0.74rem', marginBottom: 14 }}>
-                CREA IL TUO ACCOUNT ARCADE
+                {t.createAccountTitle}
               </div>
 
               <div style={{ marginBottom: 12 }}>
                 <label style={{ display: 'block', fontSize: '0.72rem', marginBottom: 5, color: '#cbd5e1' }}>
-                  USERNAME (PER LOGIN) *
+                  {t.usernameLoginLabel}
                 </label>
                 <input
                   className="arcade-input"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="es. neo_ninja99"
+                  placeholder={t.usernamePlaceholder}
                   required
                   minLength={3}
                   maxLength={20}
@@ -266,27 +273,27 @@ export default function AuthScreen({ onAuthenticated }) {
 
               <div style={{ marginBottom: 12 }}>
                 <label style={{ display: 'block', fontSize: '0.72rem', marginBottom: 5, color: '#cbd5e1' }}>
-                  NOME COMBATTENTE IN ARENA
+                  {t.fighterNameLabel}
                 </label>
                 <input
                   className="arcade-input"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="es. CYBER-MARCO (opzionale)"
+                  placeholder={t.fighterNamePlaceholder}
                   maxLength={24}
                 />
               </div>
 
               <div style={{ marginBottom: 14 }}>
                 <label style={{ display: 'block', fontSize: '0.72rem', marginBottom: 5, color: '#cbd5e1' }}>
-                  PASSWORD / PIN SEGRETO *
+                  {t.passwordPinLabel}
                 </label>
                 <input
                   type="password"
                   className="arcade-input"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimo 4 caratteri"
+                  placeholder={t.passwordMinPlaceholder}
                   required
                   minLength={4}
                 />
@@ -297,7 +304,7 @@ export default function AuthScreen({ onAuthenticated }) {
                   className="arcade-panel-red shake-alert"
                   style={{ padding: 10, marginBottom: 12, fontSize: '0.74rem', color: '#fecdd3' }}
                 >
-                  ⚠ {error}
+                  ⚠ {translateError(error)}
                 </div>
               )}
 
@@ -307,7 +314,7 @@ export default function AuthScreen({ onAuthenticated }) {
                 disabled={loading}
                 style={{ width: '100%', padding: '14px 16px', fontSize: '0.8rem' }}
               >
-                {loading ? 'CARICAMENTO...' : '▶ ENTRA NELL\'ARENA (+100 KP BONUS)'}
+                {loading ? t.loadingText : t.enterArenaBtn}
               </button>
             </form>
           </div>
@@ -319,32 +326,32 @@ export default function AuthScreen({ onAuthenticated }) {
           style={{ maxWidth: 460, margin: '0 auto', padding: 24 }}
         >
           <div className="font-arcade glow-gold" style={{ fontSize: '0.82rem', marginBottom: 16, textAlign: 'center' }}>
-            PRESS START — ACCEDI AL TUO PROFILO
+            {t.loginTitle}
           </div>
 
           <div style={{ marginBottom: 14 }}>
             <label style={{ display: 'block', fontSize: '0.74rem', marginBottom: 6, color: '#cbd5e1' }}>
-              USERNAME
+              {t.usernameLabel}
             </label>
             <input
               className="arcade-input"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="Il tuo username"
+              placeholder={t.yourUsernamePlaceholder}
               required
             />
           </div>
 
           <div style={{ marginBottom: 16 }}>
             <label style={{ display: 'block', fontSize: '0.74rem', marginBottom: 6, color: '#cbd5e1' }}>
-              PASSWORD
+              {t.passwordLabel}
             </label>
             <input
               type="password"
               className="arcade-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="La tua password"
+              placeholder={t.yourPasswordPlaceholder}
               required
             />
           </div>
@@ -354,7 +361,7 @@ export default function AuthScreen({ onAuthenticated }) {
               className="arcade-panel-red shake-alert"
               style={{ padding: 10, marginBottom: 14, fontSize: '0.74rem', color: '#fecdd3' }}
             >
-              ⚠ {error}
+              ⚠ {translateError(error)}
             </div>
           )}
 
@@ -364,7 +371,7 @@ export default function AuthScreen({ onAuthenticated }) {
             disabled={loading}
             style={{ width: '100%', padding: '14px 16px' }}
           >
-            {loading ? 'VERIFICA...' : '▶ CONTINUA IL TORNEO'}
+            {loading ? t.verifyingText : t.continueTournamentBtn}
           </button>
         </form>
       )}

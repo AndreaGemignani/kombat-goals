@@ -45,6 +45,27 @@ try {
   assert.equal(health.data.ok, true);
   assert.equal(health.data.dbMode, 'local_sqlite');
 
+  // Verify pre-launch SEO/X Card meta tags, title & static icon/cover assets when dist exists
+  const indexRes = await fetch(`${baseUrl}/`, {
+    headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'kombat-goals.example.com' },
+  });
+  assert.equal(indexRes.status, 200);
+  const indexHtml = await indexRes.text();
+  if (indexHtml.includes('<!doctype html>')) {
+    assert.ok(indexHtml.includes('<title>KOMBAT GOALS</title>'), 'Browser tab title must be exactly KOMBAT GOALS');
+    assert.ok(indexHtml.includes('href="/favicon.svg"'), 'Favicon SVG must be linked');
+    assert.ok(indexHtml.includes('name="twitter:card" content="summary_large_image"'), 'X large image card tag required');
+    assert.ok(
+      indexHtml.includes('content="https://kombat-goals.example.com/og-image.png"'),
+      'OG/Twitter image URL must dynamically resolve to request origin'
+    );
+
+    const ogImgRes = await fetch(`${baseUrl}/og-image.png`);
+    assert.equal(ogImgRes.status, 200, 'og-image.png must be served');
+    const favRes = await fetch(`${baseUrl}/favicon.svg`);
+    assert.equal(favRes.status, 200, 'favicon.svg must be served');
+  }
+
   const lbInit = await api('/api/leaderboard');
   assert.equal(lbInit.status, 200);
   assert.ok(lbInit.data.players.length >= 4, 'Should have seeded arcade rivals');

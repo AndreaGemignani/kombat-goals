@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ARENA_STAGES, ARCHETYPES } from '@shared/constants.js';
 import { ARENA_H, ARENA_W, computeAiInput, createMatchState, stepMatch } from '@shared/combatCore.js';
 import { apiRequest, getStoredToken } from '../lib/api.js';
+import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import { ArenaFxState, renderArenaFrame } from '../game/arenaRenderer.js';
 import FighterPreview from '../game/FighterPreview.jsx';
@@ -13,6 +14,12 @@ export default function ArenaPvP({
   onMatchRecorded,
   onNotify,
 }) {
+  const { lang, t, localizeStage, translateError } = useI18n();
+  const langRef = useRef(lang);
+  const tRef = useRef(t);
+  langRef.current = lang;
+  tRef.current = t;
+
   const [arenaMode, setArenaMode] = useState(initialRival ? 'vs_ai' : 'vs_ai'); // vs_ai | local_2p | pvp_online
   const [stage, setStage] = useState('neon_pit');
   const [aiDifficulty, setAiDifficulty] = useState('warrior');
@@ -114,7 +121,11 @@ export default function ArenaPvP({
         setMySide(1);
         setInMatch(false);
         onlineStateRef.current = null;
-        onNotify({ tone: 'red', title: 'AVVERSARIO DISCONNESSO', body: 'Il rivale ha lasciato la stanza.' });
+        onNotify({
+          tone: 'red',
+          title: tRef.current.opponentLeftTitle,
+          body: tRef.current.opponentLeftBody,
+        });
       } else if (msg.type === 'match_start') {
         sfx.fightGong();
         fxRef.current = new ArenaFxState();
@@ -242,7 +253,7 @@ export default function ArenaPvP({
         }
         const canvas = canvasRef.current;
         if (canvas && onlineStateRef.current) {
-          renderArenaFrame(canvas.getContext('2d'), onlineStateRef.current, fxRef.current);
+          renderArenaFrame(canvas.getContext('2d'), onlineStateRef.current, fxRef.current, langRef.current);
         }
       } else {
         // Offline authoritative local simulation
@@ -326,7 +337,7 @@ export default function ArenaPvP({
 
         const canvas = canvasRef.current;
         if (canvas && matchRef.current) {
-          renderArenaFrame(canvas.getContext('2d'), matchRef.current, fxRef.current);
+          renderArenaFrame(canvas.getContext('2d'), matchRef.current, fxRef.current, langRef.current);
         }
       }
 
@@ -393,10 +404,10 @@ export default function ArenaPvP({
       {!inMatch && (
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 16, marginBottom: 18 }}>
           <div className="font-arcade glow-gold" style={{ fontSize: '0.84rem', marginBottom: 6, textAlign: 'center' }}>
-            ⚔ KOMBAT ARENA — SCEGLI MODALITÀ DI SFIDA
+            {t.arenaChooseMode}
           </div>
           <div style={{ fontSize: '0.7rem', color: '#c4b5fd', textAlign: 'center', marginBottom: 12 }}>
-            Sfide per puro divertimento con gli amici (nessun credito KP assegnato: il guerriero cresce solo completando i tuoi obiettivi!)
+            {t.arenaFunNote}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
             <button
@@ -407,7 +418,7 @@ export default function ArenaPvP({
                 setArenaMode('vs_ai');
               }}
             >
-              🤖 ARCADE VS RIVAL
+              {t.modeVsAi}
             </button>
             <button
               type="button"
@@ -417,7 +428,7 @@ export default function ArenaPvP({
                 setArenaMode('local_2p');
               }}
             >
-              🎮 LOCALE 2P (TASTIERA)
+              {t.modeLocal2p}
             </button>
             <button
               type="button"
@@ -427,7 +438,7 @@ export default function ArenaPvP({
                 setArenaMode('pvp_online');
               }}
             >
-              🌐 PVP ONLINE LIVE
+              {t.modePvpOnline}
             </button>
           </div>
         </div>
@@ -448,10 +459,10 @@ export default function ArenaPvP({
           >
             <div className="font-arcade glow-cyan" style={{ fontSize: '0.66rem' }}>
               {arenaMode === 'pvp_online'
-                ? `🌐 LIVE PVP STANZA ${activeRoom?.code} • TU SEI PLAYER ${mySide}`
+                ? t.liveRoomBanner(activeRoom?.code, mySide)
                 : arenaMode === 'local_2p'
-                  ? '🎮 VERSUS LOCALE 2P'
-                  : `🤖 ARCADE KOMBAT • IA ${aiDifficulty.toUpperCase()}`}
+                  ? t.local2pBanner
+                  : t.arcadeAiBanner(aiDifficulty.toUpperCase())}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button
@@ -459,7 +470,7 @@ export default function ArenaPvP({
                 className="btn-arcade btn-sm"
                 onClick={() => setShowTouchPad((v) => !v)}
               >
-                🕹 {showTouchPad ? 'NASCONDI PAD' : 'PAD SU SCHERMO'}
+                🕹 {showTouchPad ? t.hidePad : t.showPad}
               </button>
               <button
                 type="button"
@@ -473,7 +484,7 @@ export default function ArenaPvP({
                   }
                 }}
               >
-                ✕ ESCI DALL&apos;ARENA
+                {t.exitArena}
               </button>
             </div>
           </div>
@@ -493,7 +504,7 @@ export default function ArenaPvP({
                     onTouchStart={() => holdTouchMove('KeyA', true)}
                     onTouchEnd={() => holdTouchMove('KeyA', false)}
                   >
-                    ◀ SX
+                    {t.padLeft}
                   </button>
                   <button
                     type="button"
@@ -504,10 +515,10 @@ export default function ArenaPvP({
                     onTouchStart={() => holdTouchMove('KeyD', true)}
                     onTouchEnd={() => holdTouchMove('KeyD', false)}
                   >
-                    DX ▶
+                    {t.padRight}
                   </button>
                   <button type="button" className="btn-arcade btn-sm" onClick={() => triggerTouchAction('jump')}>
-                    ▲ SALTA
+                    {t.padJump}
                   </button>
                   <button
                     type="button"
@@ -516,22 +527,22 @@ export default function ArenaPvP({
                     onMouseUp={() => holdTouchMove('KeyS', false)}
                     onMouseLeave={() => holdTouchMove('KeyS', false)}
                   >
-                    🛡 PARA
+                    {t.padBlock}
                   </button>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn-arcade btn-gold btn-sm" onClick={() => triggerTouchAction('punch')}>
-                    👊 PUGNO
+                    {t.padPunch}
                   </button>
                   <button type="button" className="btn-arcade btn-pink btn-sm" onClick={() => triggerTouchAction('kick')}>
-                    🦵 CALCIO
+                    {t.padKick}
                   </button>
                   <button
                     type="button"
                     className="btn-arcade btn-green btn-sm"
                     onClick={() => triggerTouchAction('special')}
                   >
-                    ⚡ SPECIALE / FATALITY
+                    {t.padSpecial}
                   </button>
                 </div>
               </div>
@@ -554,14 +565,14 @@ export default function ArenaPvP({
             }}
           >
             <div>
-              <strong className="glow-cyan">P1:</strong> [A/D] Muovi • [W] Salta • [S] Para • [F] Pugno • [G] Calcio •{' '}
-              <strong className="glow-gold">[H] Mossa Speciale / Fatality</strong>
-              {arenaMode !== 'local_2p' && ' (anche Frecce + J/K/L)'}
+              <strong className="glow-cyan">P1:</strong> {t.legendP1Move}{' '}
+              <strong className="glow-gold">{t.legendP1Special}</strong>
+              {arenaMode !== 'local_2p' && t.legendP1Alt}
             </div>
             {arenaMode === 'local_2p' && (
               <div>
-                <strong className="glow-pink">P2:</strong> [←/→] Muovi • [↑] Salta • [↓] Para • [J] Pugno • [K] Calcio •{' '}
-                <strong className="glow-gold">[L] Mossa Speciale</strong>
+                <strong className="glow-pink">P2:</strong> {t.legendP2Move}{' '}
+                <strong className="glow-gold">{t.legendP2Special}</strong>
               </div>
             )}
           </div>
@@ -581,16 +592,15 @@ export default function ArenaPvP({
               }}
             >
               <div className="neon-title" style={{ fontSize: '1.2rem' }}>
-                🏆 {matchResult.winnerName} VINCE IL MATCH!
-                {matchResult.fatality ? ' — FATALITY!' : ''}
+                {t.winsMatch(matchResult.winnerName, matchResult.fatality)}
               </div>
               <div style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>
-                Risultato registrato nel record PvP! Completa i tuoi obiettivi per guadagnare KP e potenziarti.
+                {t.matchRecordedNote}
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {arenaMode !== 'pvp_online' ? (
                   <button type="button" className="btn-arcade btn-gold" onClick={startOfflineMatch}>
-                    🔄 RIVINCITA IMMEDIATA
+                    {t.instantRematchBtn}
                   </button>
                 ) : (
                   <button
@@ -601,7 +611,7 @@ export default function ArenaPvP({
                       setMatchResult(null);
                     }}
                   >
-                    🔄 TORNA IN STANZA PER REMATCH
+                    {t.backToRoomBtn}
                   </button>
                 )}
                 <button
@@ -612,7 +622,7 @@ export default function ArenaPvP({
                     setMatchResult(null);
                   }}
                 >
-                  CAMBIA AVVERSARIO / STAGE
+                  {t.changeOpponentBtn}
                 </button>
               </div>
             </div>
@@ -624,20 +634,20 @@ export default function ArenaPvP({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
             <div>
               <div className="font-arcade glow-green" style={{ fontSize: '0.84rem' }}>
-                🌐 PVP ONLINE LIVE — SFIDA UN AMICO IN TEMPO REALE
+                {t.onlineLobbyTitle}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 4 }}>
-                Crea una stanza, condividi il codice col tuo amico (o apri una seconda scheda browser!) e combattete live coi vostri personaggi potenziati!
+                {t.onlineLobbyDesc}
               </div>
             </div>
             <span className="pixel-badge" style={{ color: wsConnected ? '#39ff14' : '#ff1e3c' }}>
-              {wsConnected ? '● SERVER PVP ONLINE' : '○ CONNESSIONE...'}
+              {wsConnected ? t.wsOnline : t.wsConnecting}
             </span>
           </div>
 
           {wsError && (
             <div className="arcade-panel-red" style={{ padding: 10, marginBottom: 12, fontSize: '0.74rem', color: '#fecdd3' }}>
-              ⚠ {wsError}
+              ⚠ {translateError(wsError)}
             </div>
           )}
 
@@ -645,18 +655,21 @@ export default function ArenaPvP({
             <div className="grid-2">
               <div style={{ background: '#090514', border: '2px solid #36235e', padding: 16 }}>
                 <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
-                  CREA UNA NUOVA STANZA
+                  {t.createRoomTitle}
                 </div>
                 <div style={{ marginBottom: 12 }}>
                   <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-                    STAGE ARENA
+                    {t.stageLabel}
                   </label>
                   <select className="arcade-select" value={stage} onChange={(e) => setStage(e.target.value)}>
-                    {ARENA_STAGES.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} — {s.subtitle}
-                      </option>
-                    ))}
+                    {ARENA_STAGES.map((rawS) => {
+                      const s = localizeStage(rawS);
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.name} — {s.subtitle}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
                 <button
@@ -666,20 +679,20 @@ export default function ArenaPvP({
                   disabled={!wsConnected}
                   onClick={() => wsRef.current?.send(JSON.stringify({ type: 'create_room', stage }))}
                 >
-                  ⚡ CREA STANZA PVP LIVE
+                  {t.createRoomBtn}
                 </button>
               </div>
 
               <div style={{ background: '#090514', border: '2px solid #36235e', padding: 16 }}>
                 <div className="font-arcade glow-cyan" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
-                  ENTRA CON CODICE STANZA
+                  {t.joinCodeTitle}
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
                   <input
                     className="arcade-input"
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="es. MK-4821"
+                    placeholder={t.joinCodePlaceholder}
                   />
                   <button
                     type="button"
@@ -687,16 +700,16 @@ export default function ArenaPvP({
                     disabled={!wsConnected || !joinCode.trim()}
                     onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: joinCode }))}
                   >
-                    ENTRA
+                    {t.joinBtn}
                   </button>
                 </div>
 
                 <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginBottom: 6 }}>
-                  STANZE APERTE ORA ({lobbyRooms.length}):
+                  {t.openRoomsLabel(lobbyRooms.length)}
                 </div>
                 {lobbyRooms.length === 0 ? (
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    Nessuna stanza aperta. Creane una e invita un amico!
+                    {t.noOpenRooms}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -721,7 +734,7 @@ export default function ArenaPvP({
                           className="btn-arcade btn-green btn-sm"
                           onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: r.code }))}
                         >
-                          SFIDA!
+                          {t.challengeRoomBtn}
                         </button>
                       </div>
                     ))}
@@ -746,7 +759,7 @@ export default function ArenaPvP({
                 }}
               >
                 <div>
-                  <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>CODICE STANZA DA CONDIVIDERE: </span>
+                  <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{t.shareCodeLabel}</span>
                   <span className="font-arcade glow-gold" style={{ fontSize: '1.05rem', marginLeft: 8 }}>
                     {activeRoom.code}
                   </span>
@@ -758,17 +771,17 @@ export default function ArenaPvP({
                     onClick={() => {
                       navigator.clipboard?.writeText(activeRoom.code).catch(() => {});
                       sfx.click();
-                      onNotify({ tone: 'cyan', title: 'CODICE COPIATO!', body: `Invia ${activeRoom.code} al tuo amico.` });
+                      onNotify({ tone: 'cyan', title: t.codeCopiedTitle, body: t.codeCopiedBody(activeRoom.code) });
                     }}
                   >
-                    📋 COPIA CODICE
+                    {t.copyCodeBtn}
                   </button>
                   <button
                     type="button"
                     className="btn-arcade btn-red btn-sm"
                     onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
                   >
-                    ESCI
+                    {t.leaveBtn}
                   </button>
                 </div>
               </div>
@@ -810,17 +823,17 @@ export default function ArenaPvP({
                                 className="pixel-badge"
                                 style={{ color: slot.ready ? '#39ff14' : '#ffd000' }}
                               >
-                                {slot.ready ? '✓ READY!' : 'IN ATTESA...'}
+                                {slot.ready ? '✓ READY!' : t.slotWaiting}
                               </span>
                             </div>
                           </>
                         ) : (
                           <div style={{ padding: '48px 12px', color: '#94a3b8' }}>
                             <div className="font-arcade blink" style={{ fontSize: '0.72rem', marginBottom: 8 }}>
-                              IN ATTESA DEL PLAYER 2...
+                              {t.waitingP2}
                             </div>
                             <div style={{ fontSize: '0.72rem' }}>
-                              Condividi il codice <strong className="glow-gold">{activeRoom.code}</strong>!
+                              {t.shareCodePromptPre} <strong className="glow-gold">{activeRoom.code}</strong>!
                             </div>
                           </div>
                         )}
@@ -839,10 +852,10 @@ export default function ArenaPvP({
                   style={{ minWidth: 260, padding: '14px 20px' }}
                 >
                   {!bothPresent
-                    ? 'ATTENDI CHE ENTRI UN AVVERSARIO'
+                    ? t.waitOpponentBtn
                     : mySlot?.ready
-                      ? 'ANNULLA READY'
-                      : '⚡ SONO PRONTO — FIGHT!'}
+                      ? t.cancelReadyBtn
+                      : t.readyFightBtn}
                 </button>
               </div>
             </div>
@@ -855,7 +868,7 @@ export default function ArenaPvP({
             {/* P1 Card */}
             <div style={{ background: '#090514', border: '2px solid var(--neon-cyan)', padding: 16, textAlign: 'center' }}>
               <div className="pixel-badge" style={{ color: '#00f0ff', marginBottom: 6 }}>
-                PLAYER 1 (TU)
+                {t.p1YouBadge}
               </div>
               <FighterPreview
                 archetype={currentUser.archetype}
@@ -889,7 +902,7 @@ export default function ArenaPvP({
             {/* P2 / Rival Card */}
             <div style={{ background: '#090514', border: '2px solid var(--neon-pink)', padding: 16, textAlign: 'center' }}>
               <div className="pixel-badge" style={{ color: '#ff2a85', marginBottom: 6 }}>
-                {arenaMode === 'local_2p' ? 'PLAYER 2' : 'RIVALE (IA GHOST)'}
+                {arenaMode === 'local_2p' ? t.p2Badge : t.rivalAiBadge}
               </div>
               {selectedRival ? (
                 <>
@@ -913,7 +926,7 @@ export default function ArenaPvP({
                   </div>
                 </>
               ) : (
-                <div style={{ padding: 40, color: '#94a3b8' }}>Caricamento sfidanti...</div>
+                <div style={{ padding: 40, color: '#94a3b8' }}>{t.loadingRivals}</div>
               )}
             </div>
           </div>
@@ -922,7 +935,7 @@ export default function ArenaPvP({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 18 }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-                SCEGLI AVVERSARIO DALLA CLASSIFICA
+                {t.chooseOpponentLabel}
               </label>
               <select
                 className="arcade-select"
@@ -942,7 +955,7 @@ export default function ArenaPvP({
 
             <div>
               <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-                ARENA / STAGE
+                {t.arenaStageLabel}
               </label>
               <select
                 className="arcade-select"
@@ -952,18 +965,21 @@ export default function ArenaPvP({
                   setStage(e.target.value);
                 }}
               >
-                {ARENA_STAGES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} — {s.subtitle}
-                  </option>
-                ))}
+                {ARENA_STAGES.map((rawS) => {
+                  const s = localizeStage(rawS);
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {s.name} — {s.subtitle}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
             {arenaMode === 'vs_ai' && (
               <div>
                 <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-                  DIFFICOLTÀ CPU
+                  {t.cpuDiffLabel}
                 </label>
                 <select
                   className="arcade-select"
@@ -973,9 +989,9 @@ export default function ArenaPvP({
                     setAiDifficulty(e.target.value);
                   }}
                 >
-                  <option value="rookie">ROOKIE (ALLENAMENTO)</option>
-                  <option value="warrior">WARRIOR (BILANCIATO)</option>
-                  <option value="master">KOMBAT MASTER (TOSTO)</option>
+                  <option value="rookie">{t.cpuRookie}</option>
+                  <option value="warrior">{t.cpuWarrior}</option>
+                  <option value="master">{t.cpuMaster}</option>
                 </select>
               </div>
             )}
@@ -989,7 +1005,7 @@ export default function ArenaPvP({
               onClick={startOfflineMatch}
               style={{ fontSize: '0.9rem', padding: '16px 36px' }}
             >
-              🔥 FIGHT! INIZIA IL COMBATTIMENTO
+              {t.startFightBtn}
             </button>
           </div>
         </div>

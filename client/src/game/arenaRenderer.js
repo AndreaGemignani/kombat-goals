@@ -308,7 +308,7 @@ function drawProjectiles(ctx, projectiles, tick) {
   }
 }
 
-function drawHud(ctx, match, fx) {
+function drawHud(ctx, match, fx, lang = 'it') {
   const [f1, f2] = match.fighters;
   const barW = 300;
   const barH = 22;
@@ -429,17 +429,21 @@ function drawHud(ctx, match, fx) {
     ctx.fillText(match.bannerText, 0, 0);
 
     if (match.subBannerText) {
+      const displaySubBanner =
+        lang === 'en' && match.subBannerText === 'PREMI SPECIALE PER FATALITY!'
+          ? 'PRESS SPECIAL FOR FATALITY!'
+          : match.subBannerText;
       ctx.font = 'bold 12px "Press Start 2P", monospace';
       ctx.lineWidth = 4;
-      ctx.strokeText(match.subBannerText, 0, 30);
+      ctx.strokeText(displaySubBanner, 0, 30);
       ctx.fillStyle = isDanger ? '#ffd000' : '#00f0ff';
-      ctx.fillText(match.subBannerText, 0, 30);
+      ctx.fillText(displaySubBanner, 0, 30);
     }
     ctx.restore();
   }
 }
 
-export function renderArenaFrame(ctx, match, fx) {
+export function renderArenaFrame(ctx, match, fx, lang = 'it') {
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
@@ -497,7 +501,7 @@ export function renderArenaFrame(ctx, match, fx) {
   }
 
   // Draw Mortal Kombat HUD overlay
-  drawHud(ctx, match, fx);
+  drawHud(ctx, match, fx, lang);
 
   ctx.restore();
 }

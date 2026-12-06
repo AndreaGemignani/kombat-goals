@@ -1,7 +1,10 @@
 import React, { useEffect } from 'react';
+import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 
 export default function RulesModal({ onClose }) {
+  const { t } = useI18n();
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
@@ -10,36 +13,7 @@ export default function RulesModal({ onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const rules = [
-    {
-      num: '01',
-      color: '#00f0ff',
-      icon: '🎯',
-      title: 'IMPOSTA OBIETTIVI REALI',
-      body: 'Crea la tua lista di traguardi (studio, lavoro, fitness, progetti personali) per oggi, domani, la settimana o il mese. Più è difficile o a lungo termine l\'obiettivo, più Kombat Points (KP) guadagni completandolo.',
-    },
-    {
-      num: '02',
-      color: '#ffd000',
-      icon: '⚡',
-      title: 'POTENZIA IL GUERRIERO CON LA DISCIPLINA',
-      body: 'Spendi i KP nel Dojo Upgrade per aumentare HP, Attacco, Difesa, Velocità, Special e sbloccare evoluzioni visive (Arma al Plasma, Aura, Overdrive, Mantello). Le battaglie NON danno crediti: per diventare forte devi portare a termine obiettivi veri!',
-    },
-    {
-      num: '03',
-      color: '#ff1e3c',
-      icon: '⚠',
-      title: 'SE FALLISCI, RISCHI IL DOWNGRADE',
-      body: 'Se manchi o lasci scadere un obiettivo perdi KP e azzeri la tua streak. Se la penalità supera i KP che hai da parte, il tuo guerriero subisce un downgrade automatico e perde i potenziamenti!',
-    },
-    {
-      num: '04',
-      color: '#ff2a85',
-      icon: '⚔',
-      title: 'CONFRONTATI & SFIDA GLI AMICI IN ARENA',
-      body: 'Scala la Classifica per dare credibilità ai tuoi progressi, confronta le statistiche testa-a-testa e sfida gli amici in match live stile Mortal Kombat (online con codice stanza MK-XXXX, in 2 sulla stessa tastiera o contro l\'IA)!',
-    },
-  ];
+  const rules = t.rulesList;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -59,10 +33,10 @@ export default function RulesModal({ onClose }) {
         >
           <div>
             <div className="font-arcade glow-gold" style={{ fontSize: '0.92rem' }}>
-              📖 MANUALE ARCADE — COS&apos;È KOMBAT GOALS?
+              {t.rulesModalTitle}
             </div>
             <div className="font-crt" style={{ color: '#c4b5fd', marginTop: 4 }}>
-              La disciplina diventa un picchiaduro retro tra amici.
+              {t.rulesModalSubtitle}
             </div>
           </div>
           <button
@@ -73,7 +47,7 @@ export default function RulesModal({ onClose }) {
               onClose();
             }}
           >
-            ✕ CHIUDI
+            {t.close}
           </button>
         </div>
 
@@ -89,10 +63,10 @@ export default function RulesModal({ onClose }) {
             color: '#f8fafc',
           }}
         >
-          <strong className="glow-pink">KOMBAT GOALS</strong> è una sfida gamificata nata per aiutarci a{' '}
-          <strong className="glow-green">completare davvero gli obiettivi che ci imponiamo</strong> ogni giorno, dando{' '}
-          <strong className="glow-cyan">credibilità e confronto sano tra amici</strong>: più sei costante nella vita reale, più il
-          tuo personaggio arcade diventa forte e spettacolare in Arena!
+          <strong className="glow-pink">KOMBAT GOALS</strong> {t.rulesHeroPre}{' '}
+          <strong className="glow-green">{t.rulesHeroHighlight1}</strong> {t.rulesHeroMid}{' '}
+          <strong className="glow-cyan">{t.rulesHeroHighlight2}</strong>
+          {t.rulesHeroEnd}
         </div>
 
         {/* 4 Golden Rules */}
@@ -133,15 +107,15 @@ export default function RulesModal({ onClose }) {
           }}
         >
           <div className="font-arcade glow-gold" style={{ fontSize: '0.6rem', marginBottom: 4 }}>
-            🎮 COMANDI RAPIDI ARENA PVP
+            {t.rulesControlsTitle}
           </div>
           <div>
-            <strong className="glow-cyan">Player 1 / Online:</strong> [A/D] Muovi • [W] Salta • [S] Para • [F] Pugno • [G] Calcio •{' '}
-            <strong className="glow-gold">[H] Mossa Speciale / Fatality</strong> (disponibile anche Pad su schermo)
+            <strong className="glow-cyan">{t.rulesP1Label}</strong> {t.rulesP1Controls}{' '}
+            <strong className="glow-gold">{t.rulesP1Special}</strong> {t.rulesP1PadNote}
           </div>
           <div>
-            <strong className="glow-pink">Player 2 (Locale 2P):</strong> [←/→] Muovi • [↑] Salta • [↓] Para • [J] Pugno • [K] Calcio •{' '}
-            <strong className="glow-gold">[L] Mossa Speciale</strong>
+            <strong className="glow-pink">{t.rulesP2Label}</strong> {t.rulesP2Controls}{' '}
+            <strong className="glow-gold">{t.rulesP2Special}</strong>
           </div>
         </div>
 
@@ -154,7 +128,7 @@ export default function RulesModal({ onClose }) {
               onClose();
             }}
           >
-            ⚔ HO CAPITO — LET&apos;S FIGHT!
+            {t.rulesCtaBtn}
           </button>
         </div>
       </div>

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ARCHETYPES } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
+import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function Leaderboard({ currentUser, onChallengeRival }) {
+  const { t } = useI18n();
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -43,19 +45,19 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
         >
           <div>
             <div className="font-arcade glow-gold" style={{ fontSize: '0.88rem' }}>
-              🏆 HALL OF KOMBAT — CLASSIFICA GLOBALE
+              {t.leaderboardTitle}
             </div>
             <div style={{ fontSize: '0.73rem', color: '#94a3b8', marginTop: 4 }}>
-              Confronta le statistiche con gli altri giocatori e sfidali in Arena!
+              {t.leaderboardSubtitle}
             </div>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {[
-              ['kombatScore', 'PUNTEGGIO'],
-              ['powerLevel', 'POWER LV'],
-              ['pvpWins', 'VITTORIE PVP'],
-              ['goalsCompleted', 'OBIETTIVI'],
+              ['kombatScore', t.sortScore],
+              ['powerLevel', t.sortPower],
+              ['pvpWins', t.sortPvpWins],
+              ['goalsCompleted', t.sortGoals],
             ].map(([key, label]) => (
               <button
                 key={key}
@@ -74,7 +76,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
 
         {loading ? (
           <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.76rem' }}>
-            CARICAMENTO HIGH SCORES...
+            {t.loadingHighScores}
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -82,13 +84,13 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>GUERRIERO</th>
-                  <th>RANK</th>
-                  <th>POWER</th>
-                  <th>OBIETTIVI</th>
-                  <th>PVP (W-L)</th>
-                  <th>KOMBAT SCORE</th>
-                  <th>AZIONI</th>
+                  <th>{t.colFighter}</th>
+                  <th>{t.colRank}</th>
+                  <th>{t.colPower}</th>
+                  <th>{t.colGoals}</th>
+                  <th>{t.colPvp}</th>
+                  <th>{t.colScore}</th>
+                  <th>{t.colActions}</th>
                 </tr>
               </thead>
               <tbody>
@@ -115,7 +117,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                           </div>
                           <div>
                             <div style={{ fontWeight: 700, color: isMe ? '#ff2a85' : '#fff', fontSize: '0.84rem' }}>
-                              {p.displayName} {isMe && <span className="pixel-badge" style={{ color: '#ff2a85' }}>TU</span>}
+                              {p.displayName} {isMe && <span className="pixel-badge" style={{ color: '#ff2a85' }}>{t.youBadge}</span>}
                               {p.isBot && <span className="pixel-badge" style={{ color: '#94a3b8', marginLeft: 5 }}>CPU</span>}
                             </div>
                             <div style={{ fontSize: '0.66rem', color: arch.primaryColor }}>
@@ -154,7 +156,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                                   setComparing(p);
                                 }}
                               >
-                                VS CONFRONTA
+                                {t.vsCompareBtn}
                               </button>
                               <button
                                 type="button"
@@ -164,7 +166,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                                   onChallengeRival(p);
                                 }}
                               >
-                                ⚔ SFIDA
+                                {t.challengeBtn}
                               </button>
                             </>
                           )}
@@ -185,10 +187,10 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           <div className="modal-box arcade-panel arcade-panel-pink" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <div className="font-arcade glow-gold" style={{ fontSize: '0.88rem' }}>
-                ⚡ CONFRONTO GUERRIERI — PRE-MATCH SCOUTING
+                {t.scoutingTitle}
               </div>
               <button type="button" className="btn-arcade btn-sm btn-red" onClick={() => setComparing(null)}>
-                ✕ CHIUDI
+                {t.close}
               </button>
             </div>
 
@@ -248,11 +250,11 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
             {[
               ['POWER LEVEL', currentUser.stats.powerLevel, comparing.stats.powerLevel, 1300],
               ['HP MAX', currentUser.stats.hp, comparing.stats.hp, 460],
-              ['ATTACCO', currentUser.stats.atk, comparing.stats.atk, 72],
-              ['DIFESA', currentUser.stats.def, comparing.stats.def, 52],
-              ['VELOCITÀ', currentUser.stats.spd, comparing.stats.spd, 48],
-              ['SPIRITO SPECIAL', currentUser.stats.spc, comparing.stats.spc, 66],
-              ['OBIETTIVI COMPLETATI', currentUser.goalsCompleted, comparing.goalsCompleted, 35],
+              [t.statAttack, currentUser.stats.atk, comparing.stats.atk, 72],
+              [t.statDefense, currentUser.stats.def, comparing.stats.def, 52],
+              [t.statSpeed, currentUser.stats.spd, comparing.stats.spd, 48],
+              [t.statSpecialSpirit, currentUser.stats.spc, comparing.stats.spc, 66],
+              [t.statGoalsCompleted, currentUser.goalsCompleted, comparing.goalsCompleted, 35],
             ].map(([label, v1, v2, max]) => (
               <div key={label} style={{ marginBottom: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', marginBottom: 3 }}>
@@ -288,7 +290,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                   onChallengeRival(rival);
                 }}
               >
-                ⚔ SFIDA {comparing.displayName} IN ARENA!
+                {t.challengeInArenaBtn(comparing.displayName)}
               </button>
             </div>
           </div>
