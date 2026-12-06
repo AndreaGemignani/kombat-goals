@@ -6,6 +6,7 @@ import express from 'express';
 import { initDb } from './db.js';
 import { router as apiRouter } from './routes.js';
 import { attachPvpServer } from './pvpServer.js';
+import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,7 @@ export async function createAppServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', apiRouter);
+  attachTelegramBotRoutes(app);
 
   const distDir = path.resolve(__dirname, '..', 'dist');
   const indexHtmlPath = path.join(distDir, 'index.html');
@@ -58,5 +60,6 @@ if (isMain) {
   const { server } = await createAppServer();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[KOMBAT GOALS] Arcade Server LIVE on http://localhost:${PORT}`);
+    initTelegramBot().catch(() => {});
   });
 }

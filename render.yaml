@@ -16,3 +16,5 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false

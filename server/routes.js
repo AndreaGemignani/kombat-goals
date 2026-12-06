@@ -17,6 +17,7 @@ import {
   toggleEventReaction,
 } from './gameLogic.js';
 import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
+import { getTelegramBotStatus } from './telegramBot.js';
 
 export const router = express.Router();
 
@@ -45,6 +46,7 @@ router.get('/health', (_req, res) => {
     game: 'KOMBAT GOALS',
     dbMode: db.mode,
     dbProvider: db.provider,
+    telegramBot: getTelegramBotStatus(),
     timestamp: new Date().toISOString(),
   });
 });

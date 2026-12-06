@@ -309,7 +309,77 @@ try {
   ws1.close();
   ws2.close();
 
-  console.log('\nALL BACKEND, DOWNGRADE & LIVE PVP WEBSOCKET TESTS PASSED!');
+  console.log('10. Telegram Bot commands (/play, /rank, /feed, /sfida, /install, /rules, group mode & webhook security)...');
+  const { processTelegramUpdate, getTelegramWebhookSecret } = await import('../server/telegramBot.js');
+  const sentCalls = [];
+  const mockTgFetch = async (url, init) => {
+    sentCalls.push({ url, body: JSON.parse(init.body) });
+    return { json: async () => ({ ok: true, result: {} }) };
+  };
+
+  await processTelegramUpdate(
+    { message: { chat: { id: 1001, type: 'private' }, from: { first_name: 'Andrea' }, text: '/play' } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  assert.equal(sentCalls.length, 1);
+  assert.ok(sentCalls[0].body.text.includes('KOMBAT GOALS'));
+  assert.ok(
+    sentCalls[0].body.reply_markup.inline_keyboard[0][0].web_app?.url === 'https://kombat-goals.onrender.com/',
+    'Private /play must include web_app launch button'
+  );
+  assert.ok(
+    sentCalls[0].body.reply_markup.inline_keyboard[1][0].url === 'https://kombat-goals.onrender.com/?install=1',
+    'Private /play must include official install URL button'
+  );
+
+  await processTelegramUpdate(
+    { message: { chat: { id: -2002, type: 'supergroup' }, from: { first_name: 'Marco' }, text: '/rank@KombatGoalsBot' } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  const rankMsg = sentCalls[1].body;
+  assert.ok(rankMsg.text.includes('CLASSIFICA LIVE'));
+  assert.ok(rankMsg.text.includes('SCORPION-MAX'), 'Live /rank must include registered fighters from DB');
+  assert.ok(!rankMsg.reply_markup.inline_keyboard[0][0].web_app, 'Group chats must NOT send web_app inline buttons');
+  assert.ok(rankMsg.reply_markup.inline_keyboard[0][0].url, 'Group chats must use url inline button');
+
+  await processTelegramUpdate(
+    { message: { chat: { id: 1001, type: 'private' }, from: { first_name: 'Andrea' }, text: '/feed' } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  assert.ok(sentCalls[2].body.text.includes('FEED DEL CLAN'));
+
+  await processTelegramUpdate(
+    { message: { chat: { id: 1001, type: 'private' }, from: { first_name: 'Andrea' }, text: '/sfida MK-4821' } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  assert.ok(sentCalls[3].body.text.includes('MK-4821'));
+  assert.ok(sentCalls[3].body.reply_markup.inline_keyboard[0][0].web_app.url.includes('?room=MK-4821'));
+
+  await processTelegramUpdate(
+    { message: { chat: { id: 1001, type: 'private' }, from: { first_name: 'Andrea' }, text: '/install' } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  assert.ok(sentCalls[4].body.reply_markup.inline_keyboard[0][0].url.includes('/?install=1'));
+
+  await processTelegramUpdate(
+    { callback_query: { id: 'cb1', from: { first_name: 'Andrea' }, data: 'cmd_rules', message: { chat: { id: 1001, type: 'private' } } } },
+    mockTgFetch,
+    'FAKE_TOKEN'
+  );
+  assert.ok(sentCalls.some((c) => c.url.includes('/answerCallbackQuery')));
+  assert.ok(sentCalls[sentCalls.length - 1].body.text.includes('REGOLE DI KOMBAT GOALS'));
+  assert.ok(getTelegramWebhookSecret('FAKE_TOKEN').length === 48);
+
+  // Webhook returns 503 when TELEGRAM_BOT_TOKEN is unset
+  const whRes = await api('/api/telegram/webhook', { method: 'POST', body: {} });
+  assert.equal(whRes.status, 503);
+
+  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP & TELEGRAM BOT TESTS PASSED!');
 } finally {
   server.close();
   try {

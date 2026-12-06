@@ -25,6 +25,16 @@ function readInitialRoomParam() {
   }
 }
 
+function readInitialArenaModeParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const mode = (params.get('mode') || '').trim().toLowerCase();
+    return mode === 'pvp' || mode === 'pvp_online' ? 'pvp_online' : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const { t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
@@ -37,7 +47,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(() => (isMobile ? 'home' : 'goals'));
   const [pendingRival, setPendingRival] = useState(null);
   const [pendingRoomCode, setPendingRoomCode] = useState(readInitialRoomParam);
-  const [pendingArenaMode, setPendingArenaMode] = useState(null);
+  const [pendingArenaMode, setPendingArenaMode] = useState(readInitialArenaModeParam);
   const [openCreateSignal, setOpenCreateSignal] = useState(0);
   const [busyHomeGoalId, setBusyHomeGoalId] = useState(null);
   const [goalActionFx, setGoalActionFx] = useState(null);
@@ -65,16 +75,18 @@ export default function App() {
     }
   }, [isMobile, activeTab]);
 
-  // Deep-link ?room=MK-XXXX auto-jump to Live PvP Arena once logged in!
+  // Deep-link ?room=MK-XXXX or ?mode=pvp auto-jump to Live PvP Arena once logged in!
   useEffect(() => {
-    if (user && pendingRoomCode) {
+    if (user && (pendingRoomCode || pendingArenaMode === 'pvp_online')) {
       setActiveTab('arena');
-      notify({ tone: 'cyan', title: '🌐 PVP LIVE', body: t.mAutoJoinRoomToast(pendingRoomCode) });
+      if (pendingRoomCode) {
+        notify({ tone: 'cyan', title: '🌐 PVP LIVE', body: t.mAutoJoinRoomToast(pendingRoomCode) });
+      }
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {}
     }
-  }, [user, pendingRoomCode, notify, t]);
+  }, [user, pendingRoomCode, pendingArenaMode, notify, t]);
 
   const loadSessionData = useCallback(async () => {
     const token = getStoredToken();
