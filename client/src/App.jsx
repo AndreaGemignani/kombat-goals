@@ -6,6 +6,7 @@ import DashboardGoals from './components/DashboardGoals.jsx';
 import DojoUpgrades from './components/DojoUpgrades.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
 import ArenaPvP from './components/ArenaPvP.jsx';
+import RulesModal from './components/RulesModal.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
   const [pendingRival, setPendingRival] = useState(null);
   const [scanlines, setScanlines] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [showRules, setShowRules] = useState(false);
   const [toast, setToast] = useState(null);
 
   const notify = useCallback((payload) => {
@@ -216,6 +218,17 @@ export default function App() {
               <button
                 type="button"
                 className="btn-arcade btn-sm"
+                onClick={() => {
+                  sfx.click();
+                  setShowRules(true);
+                }}
+                title="Come funziona KOMBAT GOALS"
+              >
+                📖 REGOLE
+              </button>
+              <button
+                type="button"
+                className="btn-arcade btn-sm"
                 onClick={toggleMute}
                 title="Attiva/disattiva effetti sonori retro"
               >
@@ -321,6 +334,7 @@ export default function App() {
           </main>
         </div>
       )}
+      {showRules && <RulesModal onClose={() => setShowRules(false)} />}
     </div>
   );
 }

@@ -3,9 +3,11 @@ import { ARCHETYPES, ARCHETYPE_LIST } from '@shared/constants.js';
 import { apiRequest, setStoredToken } from '../lib/api.js';
 import { sfx } from '../lib/sound.js';
 import FighterPreview from '../game/FighterPreview.jsx';
+import RulesModal from './RulesModal.jsx';
 
 export default function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('register'); // register | login
+  const [showRules, setShowRules] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -76,10 +78,22 @@ export default function AuthScreen({ onAuthenticated }) {
         <div className="font-crt" style={{ color: '#c4b5fd', fontSize: '1.35rem', letterSpacing: 1 }}>
           COMPLETA I TUOI OBIETTIVI • POTENZIA IL TUO GUERRIERO • SFIDA GLI AMICI IN ARENA
         </div>
+        <div
+          style={{
+            maxWidth: 740,
+            margin: '10px auto 0',
+            fontSize: '0.75rem',
+            color: '#cbd5e1',
+            lineHeight: 1.5,
+          }}
+        >
+          Trasforma i tuoi traguardi reali in un gioco arcade tra amici: ogni obiettivo completato ti dà punti per potenziare
+          il personaggio e dimostrare la tua costanza in Classifica e in Arena PvP!
+        </div>
       </div>
 
-      {/* Mode Switch */}
-      <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginBottom: 20 }}>
+      {/* Mode Switch + Rules */}
+      <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
         <button
           type="button"
           className={`btn-arcade ${mode === 'register' ? 'btn-pink' : ''}`}
@@ -102,7 +116,19 @@ export default function AuthScreen({ onAuthenticated }) {
         >
           🔑 ACCEDI (CONTINUA PARTITA)
         </button>
+        <button
+          type="button"
+          className="btn-arcade"
+          onClick={() => {
+            sfx.click();
+            setShowRules(true);
+          }}
+        >
+          📖 REGOLE &amp; COS&apos;È
+        </button>
       </div>
+
+      {showRules && <RulesModal onClose={() => setShowRules(false)} />}
 
       {mode === 'register' ? (
         <div className="arcade-panel arcade-panel-pink" style={{ padding: 22 }}>
