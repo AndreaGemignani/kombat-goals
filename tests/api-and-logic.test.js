@@ -224,6 +224,28 @@ try {
   assert.equal(matchPost.data.user.xp, beforeMatch.data.user.xp, 'Battle must NOT award XP');
   assert.equal(matchPost.data.user.pvpWins, beforeMatch.data.user.pvpWins + 1, 'Battle should record win count');
 
+  console.log('8c. Verify Clan Feed & Respect/Shame reactions...');
+  const feedRes = await api('/api/feed', { token: token2 });
+  assert.equal(feedRes.status, 200);
+  assert.ok(feedRes.data.feed.length > 0, 'Clan feed should include recent events');
+  const firstEventId = feedRes.data.feed[0].id;
+  const react1 = await api(`/api/feed/${firstEventId}/react`, {
+    method: 'POST',
+    token: token2,
+    body: { reaction: 'respect' },
+  });
+  assert.equal(react1.status, 200);
+  assert.equal(react1.data.respectCount, 1);
+  assert.equal(react1.data.myReaction, 'respect');
+  const reactSwitch = await api(`/api/feed/${firstEventId}/react`, {
+    method: 'POST',
+    token: token2,
+    body: { reaction: 'shame' },
+  });
+  assert.equal(reactSwitch.status, 200);
+  assert.equal(reactSwitch.data.respectCount, 0);
+  assert.equal(reactSwitch.data.shameCount, 1);
+
   console.log('9. Live Online PvP WebSocket room creation, join, ready & live combat ticks...');
   const connectWs = () =>
     new Promise((resolve, reject) => {

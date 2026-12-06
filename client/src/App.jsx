@@ -4,23 +4,40 @@ import { LangToggleButton, useI18n } from './lib/i18n.jsx';
 import { sfx } from './lib/sound.js';
 import { triggerHaptic, useIsMobile } from './lib/useIsMobile.js';
 import AuthScreen from './components/AuthScreen.jsx';
+import MobileHomeLobby from './components/MobileHomeLobby.jsx';
 import DashboardGoals from './components/DashboardGoals.jsx';
 import DojoUpgrades from './components/DojoUpgrades.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
 import ArenaPvP from './components/ArenaPvP.jsx';
 import RulesModal from './components/RulesModal.jsx';
+import GoalActionOverlay from './components/GoalActionOverlay.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
 
+function readInitialRoomParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get('room') || '').trim().toUpperCase();
+    return code || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
-  const { t, formatDowngrade } = useI18n();
+  const { t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
 
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
   const [goals, setGoals] = useState([]);
   const [events, setEvents] = useState([]);
-  const [activeTab, setActiveTab] = useState('goals'); // goals | dojo | arena | leaderboard
+  const [activeTab, setActiveTab] = useState(() => (isMobile ? 'home' : 'goals'));
   const [pendingRival, setPendingRival] = useState(null);
+  const [pendingRoomCode, setPendingRoomCode] = useState(readInitialRoomParam);
+  const [pendingArenaMode, setPendingArenaMode] = useState(null);
+  const [openCreateSignal, setOpenCreateSignal] = useState(0);
+  const [busyHomeGoalId, setBusyHomeGoalId] = useState(null);
+  const [goalActionFx, setGoalActionFx] = useState(null);
   const [scanlines, setScanlines] = useState(true);
   const [muted, setMuted] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -37,6 +54,24 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // If user switches from mobile to desktop while on 'home', gracefully show 'goals'
+  useEffect(() => {
+    if (!isMobile && activeTab === 'home') {
+      setActiveTab('goals');
+    }
+  }, [isMobile, activeTab]);
+
+  // Deep-link ?room=MK-XXXX auto-jump to Live PvP Arena once logged in!
+  useEffect(() => {
+    if (user && pendingRoomCode) {
+      setActiveTab('arena');
+      notify({ tone: 'cyan', title: '🌐 PVP LIVE', body: t.mAutoJoinRoomToast(pendingRoomCode) });
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {}
+    }
+  }, [user, pendingRoomCode, notify, t]);
 
   const loadSessionData = useCallback(async () => {
     const token = getStoredToken();
@@ -77,6 +112,9 @@ export default function App() {
 
   const handleAuthenticated = async (loggedUser, expiredReports = []) => {
     setUser(loggedUser);
+    if (isMobile && !pendingRoomCode) {
+      setActiveTab('home');
+    }
     try {
       const [meRes, goalsRes] = await Promise.all([apiRequest('/me'), apiRequest('/goals')]);
       setUser(meRes.user);
@@ -90,12 +128,34 @@ export default function App() {
         title: t.expiredLoginTitle,
         body: t.expiredLoginBody(expiredReports.length),
       });
-    } else {
+    } else if (!pendingRoomCode) {
       notify({
         tone: 'gold',
         title: t.welcomeTitle(loggedUser.displayName),
         body: t.welcomeBody,
       });
+    }
+  };
+
+  const handleCompleteFromHome = async (goal) => {
+    setBusyHomeGoalId(goal.id);
+    try {
+      const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST' });
+      sfx.goalComplete();
+      triggerHaptic(28);
+      setUser(res.user);
+      setGoals((prev) => prev.map((g) => (g.id === goal.id ? res.goal : g)));
+      setGoalActionFx({
+        kind: 'complete',
+        banner: t.goalCompletedTitle,
+        deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}`,
+        subText: goal.title,
+      });
+      loadSessionData();
+    } catch (err) {
+      notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setBusyHomeGoalId(null);
     }
   };
 
@@ -107,7 +167,7 @@ export default function App() {
     setUser(null);
     setGoals([]);
     setEvents([]);
-    setActiveTab('goals');
+    setActiveTab(isMobile ? 'home' : 'goals');
   };
 
   const toggleMute = () => {
@@ -160,7 +220,7 @@ export default function App() {
       <div
         className="font-arcade"
         style={{
-          fontSize: isMobile ? '0.58rem' : '0.68rem',
+          fontSize: isMobile ? '0.56rem' : '0.68rem',
           marginBottom: 4,
           color:
             toast.tone === 'red'
@@ -174,32 +234,26 @@ export default function App() {
       >
         {toast.title}
       </div>
-      <div style={{ fontSize: isMobile ? '0.7rem' : '0.76rem', color: '#f8fafc', lineHeight: 1.38 }}>{toast.body}</div>
+      <div style={{ fontSize: isMobile ? '0.68rem' : '0.76rem', color: '#f8fafc', lineHeight: 1.38 }}>{toast.body}</div>
     </div>
   );
 
   // =========================================================================
-  // NATIVE MOBILE ARCADE SHELL (<= 860px) — 100dvh locked, zero page scroll
+  // NATIVE MOBILE GAME SHELL (<= 860px) — 100dvh locked, 5-tab Hero Dock
   // =========================================================================
   if (isMobile) {
     return (
       <div className={scanlines ? 'crt-scanlines' : ''} style={{ height: '100dvh', overflow: 'hidden' }}>
         {toastEl}
+        <GoalActionOverlay fx={goalActionFx} user={user} onDone={() => setGoalActionFx(null)} />
 
         {!user ? (
           <AuthScreen onAuthenticated={handleAuthenticated} />
         ) : (
           <div className="m-shell">
-            {/* Compact 56px Arcade Top Status Bar (hidden during live full-screen Arena battle) */}
             {!inArenaMatch && (
               <header className="m-topbar">
-                <div
-                  className="m-topbar-left"
-                  onClick={() => {
-                    sfx.click();
-                    switchTab('dojo');
-                  }}
-                >
+                <div className="m-topbar-left" onClick={() => switchTab('home')}>
                   <div
                     className="m-mini-avatar"
                     style={{ borderColor: user.archetypeInfo?.primaryColor || '#ffd000' }}
@@ -208,9 +262,9 @@ export default function App() {
                       archetype={user.archetype}
                       upgrades={user.upgrades}
                       stats={user.stats}
-                      width={38}
-                      height={38}
-                      scale={0.9}
+                      width={36}
+                      height={36}
+                      scale={0.85}
                       showPedestal={false}
                     />
                   </div>
@@ -260,18 +314,38 @@ export default function App() {
               </header>
             )}
 
-            {/* Locked Viewport for Active Game Screen */}
             <main className="m-viewport">
+              {activeTab === 'home' && (
+                <MobileHomeLobby
+                  user={user}
+                  goals={goals}
+                  busyGoalId={busyHomeGoalId}
+                  onCompleteGoal={handleCompleteFromHome}
+                  onOpenNewGoal={() => {
+                    setActiveTab('goals');
+                    setOpenCreateSignal((n) => n + 1);
+                  }}
+                  onOpenAllGoals={() => switchTab('goals')}
+                  onOpenDojo={() => switchTab('dojo')}
+                  onChallengeFriend={() => {
+                    setPendingArenaMode('pvp_online');
+                    setActiveTab('arena');
+                  }}
+                />
+              )}
+
               {activeTab === 'goals' && (
                 <DashboardGoals
                   user={user}
                   goals={goals}
+                  openCreateSignal={openCreateSignal}
                   onGoalsChanged={setGoals}
                   onUserUpdated={(u) => {
                     setUser(u);
                     loadSessionData();
                   }}
                   onNotify={notify}
+                  onGoalActionFx={setGoalActionFx}
                 />
               )}
 
@@ -289,7 +363,13 @@ export default function App() {
                 <ArenaPvP
                   currentUser={user}
                   initialRival={pendingRival}
+                  initialRoomCode={pendingRoomCode}
+                  initialMode={pendingArenaMode}
                   onClearInitialRival={() => setPendingRival(null)}
+                  onClearInitialRoom={() => {
+                    setPendingRoomCode(null);
+                    setPendingArenaMode(null);
+                  }}
                   onMatchRecorded={loadSessionData}
                   onNotify={notify}
                   onMatchActiveChange={setInArenaMatch}
@@ -301,9 +381,17 @@ export default function App() {
               )}
             </main>
 
-            {/* Bottom Native Thumb-Zone Arcade Dock */}
+            {/* 5-Tab Native Game Bottom Dock */}
             {!inArenaMatch && (
-              <nav className="m-bottom-dock">
+              <nav className="m-bottom-dock m-dock-5">
+                <button
+                  type="button"
+                  className={`m-dock-btn ${activeTab === 'home' ? 'active' : ''}`}
+                  onClick={() => switchTab('home')}
+                >
+                  <span className="m-dock-icon">🏠</span>
+                  <span className="m-dock-label">{t.mDockHome}</span>
+                </button>
                 <button
                   type="button"
                   className={`m-dock-btn ${activeTab === 'goals' ? 'active' : ''}`}
@@ -342,12 +430,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Quick Settings Drawer */}
         {showMobileSettings && (
           <div className="modal-backdrop" onClick={() => setShowMobileSettings(false)}>
             <div className="modal-box arcade-panel arcade-panel-pink" onClick={(e) => e.stopPropagation()}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem' }}>
+                <div className="font-arcade glow-gold" style={{ fontSize: '0.7rem' }}>
                   {t.mSettingsTitle}
                 </div>
                 <button
@@ -432,7 +519,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // DESKTOP ARCADE SHELL (> 860px) — 100% Preserved Classic Layout
+  // DESKTOP ARCADE SHELL (> 860px) — 100% Preserved
   // =========================================================================
   return (
     <div className={scanlines ? 'crt-scanlines' : ''} style={{ minHeight: '100vh' }}>
@@ -586,7 +673,13 @@ export default function App() {
               <ArenaPvP
                 currentUser={user}
                 initialRival={pendingRival}
+                initialRoomCode={pendingRoomCode}
+                initialMode={pendingArenaMode}
                 onClearInitialRival={() => setPendingRival(null)}
+                onClearInitialRoom={() => {
+                  setPendingRoomCode(null);
+                  setPendingArenaMode(null);
+                }}
                 onMatchRecorded={loadSessionData}
                 onNotify={notify}
                 onMatchActiveChange={setInArenaMatch}

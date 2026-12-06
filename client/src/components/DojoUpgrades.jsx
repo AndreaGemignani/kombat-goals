@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ARCHETYPES,
   GEAR_UPGRADES,
   STAT_UPGRADES,
+  computeFighterStats,
   getStatUpgradeCost,
 } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
@@ -26,16 +27,57 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
   const [buyingId, setBuyingId] = useState(null);
   const [previewPose, setPreviewPose] = useState('idle');
   const [mobileSubTab, setMobileSubTab] = useState('stats'); // stats | gear | log
+  const [previewUpgradeId, setPreviewUpgradeId] = useState(null);
   const scrollAreaRef = useRef(null);
 
   useEffect(() => {
     if (scrollAreaRef.current) {
       scrollAreaRef.current.scrollTop = 0;
     }
+    setPreviewUpgradeId(null);
   }, [mobileSubTab]);
 
   const arch = localizeArchetype(ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith);
   const stats = user.stats;
+
+  // Live Stat Delta Preview when user taps/hovers an upgrade card!
+  const previewResult = useMemo(() => {
+    if (!previewUpgradeId) return null;
+    const simulated = { ...user.upgrades };
+    const statCfg = STAT_UPGRADES.find((s) => s.id === previewUpgradeId);
+    if (statCfg) {
+      if ((simulated[previewUpgradeId] || 0) >= statCfg.maxLevel) return null;
+      simulated[previewUpgradeId] = (simulated[previewUpgradeId] || 0) + 1;
+    } else {
+      if ((simulated[previewUpgradeId] || 0) > 0) return null;
+      simulated[previewUpgradeId] = 1;
+    }
+    const nextStats = computeFighterStats(user.archetype, simulated);
+    return {
+      upgrades: simulated,
+      stats: nextStats,
+      delta: {
+        hp: nextStats.hp - stats.hp,
+        atk: Math.round((nextStats.atk - stats.atk) * 10) / 10,
+        def: nextStats.def - stats.def,
+        spd: Math.round((nextStats.spd - stats.spd) * 10) / 10,
+        spc: Math.round((nextStats.spc - stats.spc) * 10) / 10,
+        pwr: nextStats.powerLevel - stats.powerLevel,
+      },
+    };
+  }, [previewUpgradeId, user.archetype, user.upgrades, stats]);
+
+  // Next Legendary Gear Unlock progress tracker
+  const nextGearUnlock = useMemo(() => {
+    const raw = GEAR_UPGRADES.find((g) => !(user.upgrades[g.id] > 0));
+    if (!raw) return null;
+    const g = localizeGearUpgrade(raw);
+    return {
+      ...g,
+      missing: Math.max(0, g.cost - user.points),
+      pct: Math.min(100, Math.round((user.points / g.cost) * 100)),
+    };
+  }, [user.upgrades, user.points, localizeGearUpgrade]);
 
   const cyclePose = () => {
     const order = ['punch', 'kick', 'special', 'victory', 'idle'];
@@ -53,7 +95,8 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         body: { upgradeId },
       });
       sfx.upgradeBuy();
-      triggerHaptic(22);
+      triggerHaptic(24);
+      setPreviewUpgradeId(null);
       onUserUpdated(res.user);
       setPreviewPose('victory');
       setTimeout(() => setPreviewPose('idle'), 950);
@@ -76,46 +119,50 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
   };
 
   // =========================================================================
-  // MOBILE STICKY LIVE-EVOLVING FIGHTER STAGE + SUB-TABBED ARMORY
+  // MOBILE STICKY LIVE-EVOLVING FIGHTER STAGE + NEXT UNLOCK + DELTA PREVIEW
   // =========================================================================
   if (isMobile) {
+    const d = previewResult?.delta || {};
+    const shownUpgrades = previewResult?.upgrades || user.upgrades;
+    const shownStats = previewResult?.stats || stats;
+
     const miniStats = [
-      { code: 'HP', val: stats.hp, max: 460, color: '#39ff14', text: `${stats.hp}` },
-      { code: 'ATK', val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk}` },
-      { code: 'DEF', val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def}` },
-      { code: 'SPD', val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd}` },
-      { code: 'SPC', val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc}` },
+      { code: 'HP', val: stats.hp, delta: d.hp || 0, max: 460, color: '#39ff14' },
+      { code: 'ATK', val: stats.atk, delta: d.atk || 0, max: 72, color: '#ff2a55' },
+      { code: 'DEF', val: stats.def, delta: d.def || 0, max: 52, color: '#00f0ff' },
+      { code: 'SPD', val: stats.spd, delta: d.spd || 0, max: 48, color: '#ffd000' },
+      { code: 'SPC', val: stats.spc, delta: d.spc || 0, max: 66, color: '#c026d3' },
     ];
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* STICKY TOP LIVE FIGHTER STAGE (Always visible while buying upgrades!) */}
+        {/* STICKY TOP LIVE FIGHTER STAGE */}
         <div className="m-dojo-stage">
           <div
             className="m-dojo-canvas-box"
-            style={{ borderColor: arch.primaryColor }}
+            style={{ borderColor: previewResult ? '#39ff14' : arch.primaryColor }}
             onClick={cyclePose}
           >
             <FighterPreview
               archetype={user.archetype}
-              upgrades={user.upgrades}
-              stats={stats}
-              width={116}
-              height={112}
-              scale={2.2}
-              pose={previewPose}
+              upgrades={shownUpgrades}
+              stats={shownStats}
+              width={114}
+              height={106}
+              scale={2.15}
+              pose={previewResult ? 'victory' : previewPose}
             />
-            <div style={{ fontSize: '0.46rem', color: '#94a3b8', marginTop: 2 }} className="font-arcade">
-              {t.mTapFighterHint}
+            <div style={{ fontSize: '0.44rem', color: previewResult ? '#39ff14' : '#94a3b8', marginTop: 1 }} className="font-arcade">
+              {previewResult ? `PREVIEW +${d.pwr} PWR` : t.mTapFighterHint}
             </div>
           </div>
 
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-              <span className="font-arcade" style={{ fontSize: '0.6rem', color: arch.primaryColor, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span className="font-arcade" style={{ fontSize: '0.58rem', color: arch.primaryColor, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {arch.name}
               </span>
-              <span className="font-arcade glow-gold" style={{ fontSize: '0.58rem', flexShrink: 0 }}>
+              <span className="font-arcade glow-gold" style={{ fontSize: '0.56rem', flexShrink: 0 }}>
                 💰{user.points}
               </span>
             </div>
@@ -127,21 +174,51 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                   <div
                     className="stat-bar-fill"
                     style={{
-                      width: `${Math.min(100, Math.round((row.val / row.max) * 100))}%`,
-                      background: row.color,
+                      width: `${Math.min(100, Math.round(((row.val + row.delta) / row.max) * 100))}%`,
+                      background: row.delta > 0 ? '#39ff14' : row.color,
                     }}
                   />
                 </div>
-                <span style={{ color: row.color, textAlign: 'right', fontWeight: 700 }}>{row.text}</span>
+                <span style={{ color: row.delta > 0 ? '#39ff14' : row.color, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  {row.delta > 0 ? `${row.val}+${row.delta}` : row.val}
+                </span>
               </div>
             ))}
-
-            {user.downgradeCount > 0 && (
-              <div style={{ fontSize: '0.58rem', color: '#fda4af', marginTop: 3 }}>
-                ⚠ Downgrades: <strong>{user.downgradeCount}</strong>
-              </div>
-            )}
           </div>
+        </div>
+
+        {/* NEXT LEGENDARY GEAR UNLOCK BAR */}
+        <div
+          style={{
+            padding: '5px 10px',
+            background: '#090415',
+            borderBottom: '1px solid #2b1a4f',
+            flexShrink: 0,
+            cursor: nextGearUnlock ? 'pointer' : 'default',
+          }}
+          onClick={() => nextGearUnlock && setMobileSubTab('gear')}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.46rem', marginBottom: 3 }} className="font-arcade">
+            <span style={{ color: nextGearUnlock ? (nextGearUnlock.missing === 0 ? '#39ff14' : '#ffd000') : '#39ff14' }}>
+              {!nextGearUnlock
+                ? t.mAllGearUnlocked
+                : nextGearUnlock.missing === 0
+                  ? t.mNextUnlockReady(nextGearUnlock.name)
+                  : t.mNextUnlockLabel(nextGearUnlock.name, nextGearUnlock.missing)}
+            </span>
+            {nextGearUnlock && <span style={{ color: '#94a3b8' }}>{nextGearUnlock.pct}%</span>}
+          </div>
+          {nextGearUnlock && (
+            <div className="m-mini-track" style={{ height: 5 }}>
+              <div
+                className="stat-bar-fill"
+                style={{
+                  width: `${nextGearUnlock.pct}%`,
+                  background: nextGearUnlock.missing === 0 ? '#39ff14' : 'linear-gradient(90deg, #ff2a85, #ffd000)',
+                }}
+              />
+            </div>
+          )}
         </div>
 
         {/* 3-Tab Sub-Switcher */}
@@ -181,41 +258,48 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         {/* Internal Scrollable Upgrade Tray */}
         <div ref={scrollAreaRef} className="m-scroll-area">
           {mobileSubTab === 'stats' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: '0.62rem', color: '#94a3b8', textAlign: 'center' }}>{t.mPreviewDeltaHint}</div>
               {STAT_UPGRADES.map((rawU) => {
                 const u = localizeStatUpgrade(rawU);
                 const lvl = user.upgrades[u.id] || 0;
                 const cost = getStatUpgradeCost(u.id, lvl);
                 const isMax = cost === null;
                 const canAfford = !isMax && user.points >= cost;
+                const isPreviewing = previewUpgradeId === u.id;
 
                 return (
                   <div
                     key={u.id}
+                    onClick={() => {
+                      if (!isMax) setPreviewUpgradeId(isPreviewing ? null : u.id);
+                    }}
                     style={{
-                      background: '#090514',
-                      border: `2px solid ${canAfford ? u.color : '#2f1f54'}`,
+                      background: isPreviewing ? `${u.color}18` : '#090514',
+                      border: `2px solid ${isPreviewing ? '#39ff14' : canAfford ? u.color : '#2f1f54'}`,
                       padding: '10px 11px',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 7,
+                      cursor: 'pointer',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <div style={{ minWidth: 0 }}>
-                        <div className="font-arcade" style={{ fontSize: '0.6rem', color: u.color }}>
+                        <div className="font-arcade" style={{ fontSize: '0.58rem', color: u.color }}>
                           {u.icon} {u.name}
                         </div>
-                        <div style={{ fontSize: '0.66rem', color: '#cbd5e1', marginTop: 2 }}>
-                          {u.bonusPerLevel}
-                        </div>
+                        <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: 2 }}>{u.bonusPerLevel}</div>
                       </div>
                       <button
                         type="button"
                         className={`btn-arcade btn-sm ${canAfford ? 'btn-gold' : ''}`}
-                        style={{ flexShrink: 0, padding: '8px 10px', fontSize: '0.54rem' }}
+                        style={{ flexShrink: 0, padding: '8px 10px', fontSize: '0.52rem' }}
                         disabled={isMax || !canAfford || buyingId === u.id}
-                        onClick={() => handleBuy(u.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleBuy(u.id);
+                        }}
                       >
                         {isMax ? 'MAX' : buyingId === u.id ? '...' : `${cost} KP`}
                       </button>
@@ -229,13 +313,13 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                             style={{
                               flex: 1,
                               height: 6,
-                              background: i < lvl ? u.color : '#1f133b',
+                              background: i < lvl ? u.color : isPreviewing && i === lvl ? '#39ff14' : '#1f133b',
                               boxShadow: i < lvl ? `0 0 5px ${u.color}` : 'none',
                             }}
                           />
                         ))}
                       </div>
-                      <span className="font-arcade" style={{ fontSize: '0.5rem', color: '#94a3b8' }}>
+                      <span className="font-arcade" style={{ fontSize: '0.48rem', color: '#94a3b8' }}>
                         {lvl}/{u.maxLevel}
                       </span>
                     </div>
@@ -246,38 +330,47 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           )}
 
           {mobileSubTab === 'gear' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: '0.62rem', color: '#94a3b8', textAlign: 'center' }}>{t.mPreviewDeltaHint}</div>
               {GEAR_UPGRADES.map((rawG) => {
                 const g = localizeGearUpgrade(rawG);
                 const owned = (user.upgrades[g.id] || 0) > 0;
                 const canAfford = !owned && user.points >= g.cost;
+                const isPreviewing = previewUpgradeId === g.id;
 
                 return (
                   <div
                     key={g.id}
+                    onClick={() => {
+                      if (!owned) setPreviewUpgradeId(isPreviewing ? null : g.id);
+                    }}
                     style={{
-                      background: owned ? `${g.color}18` : '#090514',
-                      border: `2px solid ${owned ? g.color : canAfford ? '#ffd000' : '#2f1f54'}`,
+                      background: owned || isPreviewing ? `${g.color}1c` : '#090514',
+                      border: `2px solid ${isPreviewing ? '#39ff14' : owned ? g.color : canAfford ? '#ffd000' : '#2f1f54'}`,
                       padding: 11,
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 7,
+                      cursor: 'pointer',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span className="font-arcade" style={{ fontSize: '0.6rem', color: g.color }}>
+                      <span className="font-arcade" style={{ fontSize: '0.58rem', color: g.color }}>
                         {g.icon} {g.name}
                       </span>
-                      <span className="pixel-badge" style={{ color: owned ? '#39ff14' : '#ffd000', fontSize: '0.48rem' }}>
+                      <span className="pixel-badge" style={{ color: owned ? '#39ff14' : '#ffd000', fontSize: '0.46rem' }}>
                         {owned ? t.gearActiveBadge : `TIER ${g.tier}`}
                       </span>
                     </div>
-                    <div style={{ fontSize: '0.7rem', color: '#e2e8f0', lineHeight: 1.4 }}>{g.desc}</div>
+                    <div style={{ fontSize: '0.68rem', color: '#e2e8f0', lineHeight: 1.4 }}>{g.desc}</div>
                     <button
                       type="button"
                       className={`btn-arcade btn-sm ${owned ? 'btn-green' : canAfford ? 'btn-pink' : ''}`}
                       disabled={owned || !canAfford || buyingId === g.id}
-                      onClick={() => handleBuy(g.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleBuy(g.id);
+                      }}
                       style={{ width: '100%' }}
                     >
                       {owned ? t.gearEquippedBtn : buyingId === g.id ? t.gearUnlockingBtn : t.gearUnlockBtn(g.cost)}
@@ -337,7 +430,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
   }
 
   // =========================================================================
-  // DESKTOP DOJO (> 860px) — 100% Preserved
+  // DESKTOP DOJO (> 860px) — 100% Preserved + Live Hover Stat Preview
   // =========================================================================
   return (
     <div className="grid-dojo">
@@ -357,19 +450,19 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         <div
           style={{
             background: '#080412',
-            border: `2px solid ${arch.primaryColor}`,
+            border: `2px solid ${previewResult ? '#39ff14' : arch.primaryColor}`,
             padding: '10px 8px',
             marginBottom: 14,
           }}
         >
           <FighterPreview
             archetype={user.archetype}
-            upgrades={user.upgrades}
-            stats={stats}
+            upgrades={previewResult?.upgrades || user.upgrades}
+            stats={previewResult?.stats || stats}
             width={220}
             height={200}
             scale={3.7}
-            pose={previewPose}
+            pose={previewResult ? 'victory' : previewPose}
           />
           <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
             {['idle', 'punch', 'kick', 'special', 'victory'].map((p) => (
@@ -394,25 +487,27 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         </div>
 
         {[
-          { label: 'POWER LEVEL', val: stats.powerLevel, max: 1300, color: '#ffd000', text: `${stats.powerLevel} PWR` },
-          { label: 'HP MAX', val: stats.hp, max: 460, color: '#39ff14', text: `${stats.hp} HP` },
-          { label: t.statAttack, val: stats.atk, max: 72, color: '#ff2a55', text: `${stats.atk} ATK` },
-          { label: t.statDefense, val: stats.def, max: 52, color: '#00f0ff', text: `${stats.def} (${Math.round(stats.damageReduction * 100)}% DR)` },
-          { label: t.statSpeedCrit, val: stats.spd, max: 48, color: '#ffd000', text: `${stats.spd} (${Math.round(stats.critChance * 100)}% CRIT)` },
-          { label: t.statSpecialSpirit, val: stats.spc, max: 66, color: '#c026d3', text: `${stats.spc} (x${stats.specialPower.toFixed(2)})` },
+          { label: 'POWER LEVEL', val: stats.powerLevel, delta: previewResult?.delta.pwr || 0, max: 1300, color: '#ffd000', text: `${stats.powerLevel} PWR` },
+          { label: 'HP MAX', val: stats.hp, delta: previewResult?.delta.hp || 0, max: 460, color: '#39ff14', text: `${stats.hp} HP` },
+          { label: t.statAttack, val: stats.atk, delta: previewResult?.delta.atk || 0, max: 72, color: '#ff2a55', text: `${stats.atk} ATK` },
+          { label: t.statDefense, val: stats.def, delta: previewResult?.delta.def || 0, max: 52, color: '#00f0ff', text: `${stats.def} (${Math.round(stats.damageReduction * 100)}% DR)` },
+          { label: t.statSpeedCrit, val: stats.spd, delta: previewResult?.delta.spd || 0, max: 48, color: '#ffd000', text: `${stats.spd} (${Math.round(stats.critChance * 100)}% CRIT)` },
+          { label: t.statSpecialSpirit, val: stats.spc, delta: previewResult?.delta.spc || 0, max: 66, color: '#c026d3', text: `${stats.spc} (x${stats.specialPower.toFixed(2)})` },
         ].map((row) => (
           <div key={row.label} style={{ marginBottom: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.68rem', marginBottom: 3 }}>
               <span style={{ color: '#cbd5e1' }}>{row.label}</span>
-              <span style={{ color: row.color }}>{row.text}</span>
+              <span style={{ color: row.delta > 0 ? '#39ff14' : row.color }}>
+                {row.text} {row.delta > 0 ? `(+${row.delta})` : ''}
+              </span>
             </div>
             <div className="stat-bar-track">
               <div
                 className="stat-bar-fill"
                 style={{
-                  width: `${Math.min(100, Math.round((row.val / row.max) * 100))}%`,
-                  background: row.color,
-                  boxShadow: `0 0 8px ${row.color}`,
+                  width: `${Math.min(100, Math.round(((row.val + row.delta) / row.max) * 100))}%`,
+                  background: row.delta > 0 ? '#39ff14' : row.color,
+                  boxShadow: `0 0 8px ${row.delta > 0 ? '#39ff14' : row.color}`,
                 }}
               />
             </div>
@@ -503,6 +598,8 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
               return (
                 <div
                   key={u.id}
+                  onMouseEnter={() => !isMax && setPreviewUpgradeId(u.id)}
+                  onMouseLeave={() => setPreviewUpgradeId(null)}
                   style={{
                     background: '#090514',
                     border: `2px solid ${canAfford ? u.color : '#2f1f54'}`,
@@ -590,6 +687,8 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
               return (
                 <div
                   key={g.id}
+                  onMouseEnter={() => !owned && setPreviewUpgradeId(g.id)}
+                  onMouseLeave={() => setPreviewUpgradeId(null)}
                   style={{
                     background: owned ? `${g.color}16` : '#090514',
                     border: `2px solid ${owned ? g.color : canAfford ? '#ffd000' : '#2f1f54'}`,

@@ -6,6 +6,7 @@ import {
   completeGoal,
   createGoal,
   failGoal,
+  getClanFeed,
   getLeaderboard,
   getUserById,
   logEvent,
@@ -13,6 +14,7 @@ import {
   purchaseUpgrade,
   recordMatchResult,
   serializeUser,
+  toggleEventReaction,
 } from './gameLogic.js';
 import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
 
@@ -241,6 +243,29 @@ router.get('/leaderboard', async (req, res) => {
     res.json({ players });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Clan Activity Feed (global accountability stream + Respect/Shame reactions)
+router.get('/feed', async (req, res) => {
+  try {
+    const token = extractToken(req);
+    const payload = verifyToken(token);
+    const viewerId = payload?.uid ? Number(payload.uid) : null;
+    const feed = await getClanFeed(viewerId, 35);
+    res.json({ feed });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Toggle Respect / Shame reaction on a Clan Feed event
+router.post('/feed/:id/react', requireAuth, async (req, res) => {
+  try {
+    const result = await toggleEventReaction(req.userId, Number(req.params.id), req.body?.reaction);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

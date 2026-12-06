@@ -7,11 +7,15 @@ import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import { ArenaFxState, renderArenaFrame } from '../game/arenaRenderer.js';
 import FighterPreview from '../game/FighterPreview.jsx';
+import SlidingThumbPad from './SlidingThumbPad.jsx';
 
 export default function ArenaPvP({
   currentUser,
   initialRival = null,
+  initialRoomCode = null,
+  initialMode = null,
   onClearInitialRival,
+  onClearInitialRoom,
   onMatchRecorded,
   onNotify,
   onMatchActiveChange,
@@ -24,13 +28,18 @@ export default function ArenaPvP({
   langRef.current = lang;
   tRef.current = t;
 
-  const [arenaMode, setArenaMode] = useState('vs_ai'); // vs_ai | local_2p | pvp_online
+  const [arenaMode, setArenaMode] = useState(
+    initialRoomCode || initialMode === 'pvp_online' ? 'pvp_online' : 'vs_ai'
+  );
   const [stage, setStage] = useState('neon_pit');
   const [aiDifficulty, setAiDifficulty] = useState('warrior');
   const [rivals, setRivals] = useState([]);
   const [selectedRivalId, setSelectedRivalId] = useState(initialRival?.id || null);
   const [showTouchPad, setShowTouchPad] = useState(false);
   const [pressedPad, setPressedPad] = useState({});
+
+  // Live HUD state synced at ~12Hz for Reactive Special / Fatality mobile button
+  const [liveHud, setLiveHud] = useState({ meter: 35, finishHim: false });
 
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
@@ -41,8 +50,9 @@ export default function ArenaPvP({
   const [lobbyRooms, setLobbyRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
   const [mySide, setMySide] = useState(null);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(initialRoomCode || '');
   const [wsError, setWsError] = useState('');
+  const pendingAutoJoinRef = useRef(initialRoomCode || null);
 
   // Combat engine refs
   const canvasRef = useRef(null);
@@ -53,6 +63,21 @@ export default function ArenaPvP({
   const edgeP2Ref = useRef({});
   const matchSavedRef = useRef(false);
   const onlineStateRef = useRef(null);
+  const mySideRef = useRef(null);
+  mySideRef.current = mySide;
+
+  // Handle incoming deep-linked room or challenge mode
+  useEffect(() => {
+    if (initialRoomCode) {
+      pendingAutoJoinRef.current = initialRoomCode.toUpperCase();
+      setJoinCode(initialRoomCode.toUpperCase());
+      setArenaMode('pvp_online');
+      if (onClearInitialRoom) onClearInitialRoom();
+    } else if (initialMode === 'pvp_online') {
+      setArenaMode('pvp_online');
+      if (onClearInitialRoom) onClearInitialRoom();
+    }
+  }, [initialRoomCode, initialMode, onClearInitialRoom]);
 
   // Notify parent App shell when full-screen battle mode is active
   useEffect(() => {
@@ -114,6 +139,12 @@ export default function ArenaPvP({
 
       if (msg.type === 'authed') {
         setLobbyRooms(msg.rooms || []);
+        // Auto-join room from shared WhatsApp link (?room=MK-XXXX)!
+        if (pendingAutoJoinRef.current) {
+          const code = pendingAutoJoinRef.current;
+          pendingAutoJoinRef.current = null;
+          ws.send(JSON.stringify({ type: 'join_room', code }));
+        }
       } else if (msg.type === 'lobby_rooms') {
         setLobbyRooms(msg.rooms || []);
       } else if (msg.type === 'room_joined') {
@@ -245,13 +276,28 @@ export default function ArenaPvP({
     };
   }, [inMatch, arenaMode]);
 
-  // Main 60fps Canvas Loop
+  // Main 60fps Canvas Loop + lightweight 12Hz Reactive HUD sync
   useEffect(() => {
     if (!inMatch) return;
     let rafId;
     let lastTime = performance.now();
+    let lastHudSync = 0;
     let accumulator = 0;
     const STEP = 1000 / 60;
+
+    const syncReactiveHud = (stateObj, now) => {
+      if (!stateObj || now - lastHudSync < 85) return;
+      lastHudSync = now;
+      const sideIdx = arenaMode === 'pvp_online' ? Math.max(0, (mySideRef.current || 1) - 1) : 0;
+      const me = stateObj.fighters?.[sideIdx];
+      if (!me) return;
+      const meter = Math.round(me.superMeter || 0);
+      const finishHim =
+        stateObj.phase === 'finish_him' && stateObj.fatalityVictimSide !== me.side;
+      setLiveHud((prev) =>
+        prev.meter === meter && prev.finishHim === finishHim ? prev : { meter, finishHim }
+      );
+    };
 
     const loop = (now) => {
       const dt = Math.min(50, now - lastTime);
@@ -266,6 +312,7 @@ export default function ArenaPvP({
         const canvas = canvasRef.current;
         if (canvas && onlineStateRef.current) {
           renderArenaFrame(canvas.getContext('2d'), onlineStateRef.current, fxRef.current, langRef.current);
+          syncReactiveHud(onlineStateRef.current, now);
         }
       } else {
         while (accumulator >= STEP && matchRef.current) {
@@ -349,6 +396,7 @@ export default function ArenaPvP({
         const canvas = canvasRef.current;
         if (canvas && matchRef.current) {
           renderArenaFrame(canvas.getContext('2d'), matchRef.current, fxRef.current, langRef.current);
+          syncReactiveHud(matchRef.current, now);
         }
       }
 
@@ -366,16 +414,17 @@ export default function ArenaPvP({
     fxRef.current = new ArenaFxState();
     matchSavedRef.current = false;
     matchRef.current = createMatchState(currentUser, selectedRival, stage);
+    setLiveHud({ meter: 35, finishHim: false });
     setMatchResult(null);
     setInMatch(true);
   };
 
-  // True multi-touch Pointer Events for mobile virtual Fightstick & desktop touch pad
+  // True multi-touch action trigger
   const triggerTouchAction = (action) => {
     triggerHaptic(action === 'special' ? 24 : 14);
     edgeP1Ref.current[action] = true;
     setPressedPad((prev) => ({ ...prev, [action]: true }));
-    setTimeout(() => setPressedPad((prev) => ({ ...prev, [action]: false })), 120);
+    setTimeout(() => setPressedPad((prev) => ({ ...prev, [action]: false })), 110);
 
     if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
       const k = keysRef.current;
@@ -394,11 +443,28 @@ export default function ArenaPvP({
     }
   };
 
-  const holdTouchMove = (keyCode, pressed) => {
-    if (pressed) triggerHaptic(8);
-    keysRef.current[keyCode] = pressed;
-    setPressedPad((prev) => ({ ...prev, [keyCode]: pressed }));
+  // Continuous sliding thumb pad handler (zero gap between left <-> right <-> block!)
+  const handleSlideMove = ({ left, right, block }) => {
+    keysRef.current.KeyA = Boolean(left);
+    keysRef.current.KeyD = Boolean(right);
+    keysRef.current.KeyS = Boolean(block);
 
+    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'input',
+          input: {
+            left: Boolean(left),
+            right: Boolean(right),
+            block: Boolean(block),
+          },
+        })
+      );
+    }
+  };
+
+  const holdTouchMove = (keyCode, pressed) => {
+    keysRef.current[keyCode] = pressed;
     if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
       const k = keysRef.current;
       wsRef.current.send(
@@ -414,10 +480,52 @@ export default function ArenaPvP({
     }
   };
 
+  // Native 1-Tap Challenge Link Share (WhatsApp / Telegram / Web Share API)
+  const shareRoomInvite = async (code) => {
+    const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+    const text = t.mShareMessage(currentUser.displayName, code, inviteUrl);
+    sfx.coin();
+    triggerHaptic(16);
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'KOMBAT GOALS — Live PvP', text, url: inviteUrl });
+        return;
+      } catch {
+        // user cancelled or unsupported, fall through to clipboard
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      onNotify({ tone: 'green', title: t.mInviteCopiedTitle, body: t.mInviteCopiedBody });
+    } catch {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const requestLandscapeFullscreen = async () => {
+    sfx.click();
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      if (window.screen?.orientation?.lock) {
+        await window.screen.orientation.lock('landscape');
+      }
+    } catch {}
+  };
+
   const exitCurrentMatch = () => {
     sfx.click();
     setInMatch(false);
     setMatchResult(null);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      window.screen?.orientation?.unlock?.();
+    } catch {}
     if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
     }
@@ -427,43 +535,57 @@ export default function ArenaPvP({
   const bothPresent = activeRoom && activeRoom.players[0] && activeRoom.players[1];
 
   // =========================================================================
-  // MOBILE FULL-SCREEN IMMERSIVE FIGHT SCREEN (WITH MULTI-TOUCH FIGHTSTICK!)
+  // MOBILE FULL-SCREEN IMMERSIVE FIGHT SCREEN (SLIDING PAD + REACTIVE SPECIAL!)
   // =========================================================================
   if (isMobile && inMatch) {
+    const isFatality = liveHud.finishHim;
+    const isOverdrive = !isFatality && liveHud.meter >= 95;
+    const isSpecialReady = !isFatality && liveHud.meter >= 35;
+
     return (
       <div className="m-fight-screen">
         <div className="m-fight-topbar">
-          <div className="font-arcade glow-cyan" style={{ fontSize: '0.5rem' }}>
+          <div className="font-arcade glow-cyan" style={{ fontSize: '0.48rem' }}>
             {arenaMode === 'pvp_online'
               ? `🌐 ${activeRoom?.code} • P${mySide}`
               : arenaMode === 'local_2p'
                 ? '🎮 2P'
                 : `🤖 IA ${aiDifficulty.toUpperCase()}`}
           </div>
-          <button
-            type="button"
-            className="btn-arcade btn-red btn-sm"
-            style={{ padding: '4px 8px', fontSize: '0.48rem' }}
-            onClick={exitCurrentMatch}
-          >
-            ✕ {t.leaveBtn}
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn-arcade btn-sm"
+              style={{ padding: '4px 7px', fontSize: '0.46rem' }}
+              onClick={requestLandscapeFullscreen}
+            >
+              {t.mFullscreenBtn}
+            </button>
+            <button
+              type="button"
+              className="btn-arcade btn-red btn-sm"
+              style={{ padding: '4px 8px', fontSize: '0.46rem' }}
+              onClick={exitCurrentMatch}
+            >
+              ✕ {t.leaveBtn}
+            </button>
+          </div>
         </div>
 
         <div className="m-fight-canvas-stage">
           <div className="m-fight-bezel-strip">
             <span className="glow-gold">★ KOMBAT GOALS HANDHELD ★</span>
-            <span className="glow-cyan">{localizeStage(ARENA_STAGES.find((s) => s.id === stage) || ARENA_STAGES[0]).name}</span>
+            <span className="glow-cyan">
+              {localizeStage(ARENA_STAGES.find((s) => s.id === stage) || ARENA_STAGES[0]).name}
+            </span>
           </div>
 
           <div className="m-fight-canvas-frame">
             <canvas ref={canvasRef} width={ARENA_W} height={ARENA_H} className="arena-canvas" />
           </div>
 
-          <div className="m-fight-bezel-strip" style={{ justifyContent: 'center', gap: 10 }}>
-            <span className="glow-pink">⚡ {ARCHETYPES[currentUser.archetype]?.specialName}</span>
-            <span>•</span>
-            <span>↻ LANDSCAPE READY</span>
+          <div className="m-fight-bezel-strip" style={{ justifyContent: 'center', gap: 8 }}>
+            <span className="glow-pink">{t.mRotateTip}</span>
           </div>
 
           {matchResult && (
@@ -506,75 +628,16 @@ export default function ArenaPvP({
           )}
         </div>
 
-        {/* Dedicated Virtual Multi-Touch Arcade Fightstick */}
+        {/* ULTRA-SMOOTH CONTINUOUS SLIDING THUMB PAD + REACTIVE ACTION BUTTONS */}
         <div className="m-fightstick-deck">
-          {/* Left Thumb: D-Pad (Jump / Left / Right / Block) */}
-          <div className="m-dpad-cluster">
-            <button
-              type="button"
-              className={`m-pad-key m-dpad-up ${pressedPad.jump ? 'pressed' : ''}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                triggerTouchAction('jump');
-              }}
-            >
-              <span>▲</span>
-              <span style={{ fontSize: '0.44rem' }}>{t.mJumpShort}</span>
-            </button>
+          {/* Left Thumb: Continuous Analog-Style Sliding Pad */}
+          <SlidingThumbPad
+            onMoveChange={handleSlideMove}
+            onJump={() => triggerTouchAction('jump')}
+            hintLabel={t.mPadSlideHint}
+          />
 
-            <button
-              type="button"
-              className={`m-pad-key ${pressedPad.KeyA ? 'pressed' : ''}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                holdTouchMove('KeyA', true);
-              }}
-              onPointerUp={(e) => {
-                e.preventDefault();
-                holdTouchMove('KeyA', false);
-              }}
-              onPointerCancel={() => holdTouchMove('KeyA', false)}
-            >
-              <span style={{ fontSize: '1.1rem' }}>◀</span>
-            </button>
-
-            <button
-              type="button"
-              className={`m-pad-key ${pressedPad.KeyD ? 'pressed' : ''}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                holdTouchMove('KeyD', true);
-              }}
-              onPointerUp={(e) => {
-                e.preventDefault();
-                holdTouchMove('KeyD', false);
-              }}
-              onPointerCancel={() => holdTouchMove('KeyD', false)}
-            >
-              <span style={{ fontSize: '1.1rem' }}>▶</span>
-            </button>
-
-            <button
-              type="button"
-              className={`m-pad-key m-pad-block m-dpad-down ${pressedPad.KeyS ? 'pressed' : ''}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                holdTouchMove('KeyS', true);
-              }}
-              onPointerUp={(e) => {
-                e.preventDefault();
-                holdTouchMove('KeyS', false);
-              }}
-              onPointerCancel={() => holdTouchMove('KeyS', false)}
-            >
-              <span style={{ fontSize: '0.52rem' }}>🛡 {t.mBlockShort}</span>
-            </button>
-          </div>
-
-          {/* Right Thumb: MK Action Buttons (Punch / Kick / Special-Fatality) */}
+          {/* Right Thumb: Punch, Kick & Reactive Live Charge Special/Fatality Button */}
           <div className="m-action-cluster">
             <button
               type="button"
@@ -602,14 +665,36 @@ export default function ArenaPvP({
 
             <button
               type="button"
-              className={`m-pad-key m-pad-special ${pressedPad.special ? 'pressed' : ''}`}
+              className={`m-pad-key m-pad-special ${
+                isFatality
+                  ? 'state-fatality'
+                  : isOverdrive
+                    ? 'state-overdrive'
+                    : isSpecialReady
+                      ? 'state-ready'
+                      : 'state-charging'
+              } ${pressedPad.special ? 'pressed' : ''}`}
               onPointerDown={(e) => {
                 e.preventDefault();
                 triggerTouchAction('special');
               }}
             >
-              <span style={{ fontSize: '0.66rem', lineHeight: 1.1 }}>{t.mSpecialShort}</span>
-              <span style={{ fontSize: '0.44rem', opacity: 0.85, letterSpacing: 1 }}>FATALITY</span>
+              {/* Live Charge Fill Bar inside Special Button */}
+              {!isFatality && (
+                <span
+                  className="m-special-meter-fill"
+                  style={{ width: `${Math.min(100, liveHud.meter)}%` }}
+                />
+              )}
+              <span style={{ position: 'relative', zIndex: 2, fontSize: isFatality ? '0.72rem' : '0.58rem' }}>
+                {isFatality
+                  ? t.mFatalityReady
+                  : isOverdrive
+                    ? t.mOverdriveReady
+                    : isSpecialReady
+                      ? t.mSpecialReady
+                      : t.mSpecialCharging(liveHud.meter)}
+              </span>
             </button>
           </div>
         </div>
@@ -618,12 +703,11 @@ export default function ArenaPvP({
   }
 
   // =========================================================================
-  // MOBILE COMPACT ARENA LOBBY (ZERO OUTER PAGE SCROLL!)
+  // MOBILE COMPACT ARENA LOBBY (WITH 1-TAP WHATSAPP INVITE LINK!)
   // =========================================================================
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* 3-Mode Top Switcher */}
         <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
           <button
             type="button"
@@ -659,7 +743,6 @@ export default function ArenaPvP({
 
         <div className="m-scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {arenaMode === 'pvp_online' ? (
-            /* MOBILE LIVE ONLINE PVP ROOM LOBBY */
             <>
               <div
                 style={{
@@ -775,7 +858,6 @@ export default function ArenaPvP({
                   </div>
                 </>
               ) : (
-                /* Inside Live Room waiting for Friend + Ready */
                 <div className="arcade-panel arcade-panel-gold" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <div>
@@ -784,29 +866,25 @@ export default function ArenaPvP({
                         {activeRoom.code}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn-arcade btn-sm"
-                        style={{ padding: '6px 8px', fontSize: '0.5rem' }}
-                        onClick={() => {
-                          navigator.clipboard?.writeText(activeRoom.code).catch(() => {});
-                          sfx.click();
-                          onNotify({ tone: 'cyan', title: t.codeCopiedTitle, body: t.codeCopiedBody(activeRoom.code) });
-                        }}
-                      >
-                        📋 COPY
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-arcade btn-red btn-sm"
-                        style={{ padding: '6px 8px', fontSize: '0.5rem' }}
-                        onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
-                      >
-                        {t.leaveBtn}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="btn-arcade btn-red btn-sm"
+                      style={{ padding: '6px 9px', fontSize: '0.5rem' }}
+                      onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
+                    >
+                      {t.leaveBtn}
+                    </button>
                   </div>
+
+                  {/* 1-TAP WHATSAPP / NATIVE SHARE INVITE LINK */}
+                  <button
+                    type="button"
+                    className="btn-arcade btn-gold btn-sm"
+                    style={{ width: '100%', padding: '10px 8px' }}
+                    onClick={() => shareRoomInvite(activeRoom.code)}
+                  >
+                    {t.mShareWhatsappBtn}
+                  </button>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'center' }}>
                     {[0, 1].map((idx) => {
@@ -847,7 +925,7 @@ export default function ArenaPvP({
                                 </span>
                               </>
                             ) : (
-                              <div style={{ padding: '26px 4px', color: '#94a3b8' }}>
+                              <div style={{ padding: '24px 4px', color: '#94a3b8' }}>
                                 <div className="font-arcade blink" style={{ fontSize: '0.52rem', marginBottom: 6 }}>
                                   P2...
                                 </div>
@@ -873,7 +951,6 @@ export default function ArenaPvP({
               )}
             </>
           ) : (
-            /* MOBILE VS AI / LOCAL 2P PRE-MATCH STAGE */
             <div className="arcade-panel arcade-panel-cyan" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {arenaMode === 'local_2p' && (
                 <div style={{ fontSize: '0.64rem', color: '#fde68a', background: '#17102a', padding: '6px 8px', border: '1px solid var(--neon-gold)' }}>
@@ -881,7 +958,6 @@ export default function ArenaPvP({
                 </div>
               )}
 
-              {/* Compact Side-by-Side VS Clash Stage */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'center' }}>
                 <div style={{ background: '#090514', border: '2px solid var(--neon-cyan)', padding: 8, textAlign: 'center', minWidth: 0 }}>
                   <FighterPreview
@@ -926,7 +1002,6 @@ export default function ArenaPvP({
                 </div>
               </div>
 
-              {/* Compact Selectors */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.6rem', color: '#cbd5e1', marginBottom: 3 }}>
@@ -1014,7 +1089,7 @@ export default function ArenaPvP({
   }
 
   // =========================================================================
-  // DESKTOP ARENA (> 860px) — 100% Preserved
+  // DESKTOP ARENA (> 860px) — 100% Preserved + Direct Invite Link Share
   // =========================================================================
   return (
     <div>
@@ -1355,17 +1430,13 @@ export default function ArenaPvP({
                     {activeRoom.code}
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="btn-arcade btn-sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(activeRoom.code).catch(() => {});
-                      sfx.click();
-                      onNotify({ tone: 'cyan', title: t.codeCopiedTitle, body: t.codeCopiedBody(activeRoom.code) });
-                    }}
+                    className="btn-arcade btn-gold btn-sm"
+                    onClick={() => shareRoomInvite(activeRoom.code)}
                   >
-                    {t.copyCodeBtn}
+                    {t.mShareWhatsappBtn}
                   </button>
                   <button
                     type="button"

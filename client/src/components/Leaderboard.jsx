@@ -7,11 +7,13 @@ import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function Leaderboard({ currentUser, onChallengeRival }) {
-  const { t } = useI18n();
+  const { t, localizeEvent } = useI18n();
   const isMobile = useIsMobile();
 
+  const [viewMode, setViewMode] = useState('rankings'); // rankings | feed
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
+  const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [comparing, setComparing] = useState(null);
 
@@ -27,17 +29,157 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
     }
   };
 
+  const loadFeed = async () => {
+    setLoading(true);
+    try {
+      const res = await apiRequest('/feed');
+      setFeed(res.feed || []);
+    } catch {
+      setFeed([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    loadLeaderboard(sortBy);
-  }, [sortBy]);
+    if (viewMode === 'rankings') loadLeaderboard(sortBy);
+    else loadFeed();
+  }, [viewMode, sortBy]);
+
+  const handleReact = async (eventId, reaction) => {
+    sfx.click();
+    triggerHaptic(14);
+    try {
+      const res = await apiRequest(`/feed/${eventId}/react`, {
+        method: 'POST',
+        body: { reaction },
+      });
+      setFeed((prev) =>
+        prev.map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                respectCount: res.respectCount,
+                shameCount: res.shameCount,
+                myReaction: res.myReaction,
+              }
+            : ev
+        )
+      );
+    } catch {}
+  };
 
   const rankMedals = { 1: '🥇', 2: '🥈', 3: '🥉' };
+
+  const renderFeedList = () => {
+    if (loading) {
+      return (
+        <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 34, fontSize: '0.68rem' }}>
+          {t.loadingHighScores}
+        </div>
+      );
+    }
+    if (feed.length === 0) {
+      return (
+        <div style={{ textAlign: 'center', padding: 34, color: '#94a3b8', fontSize: '0.76rem' }}>
+          {t.mFeedEmpty}
+        </div>
+      );
+    }
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+        {feed.map((rawEv) => {
+          const ev = localizeEvent(rawEv);
+          const arch = ARCHETYPES[rawEv.archetype] || ARCHETYPES.scorch_wraith;
+          const isBad = rawEv.type === 'downgrade' || rawEv.type === 'goal_failed';
+          const isGood = rawEv.type === 'goal_completed' || rawEv.type === 'upgrade_bought';
+
+          return (
+            <div
+              key={rawEv.id}
+              style={{
+                background: 'rgba(11, 6, 24, 0.94)',
+                border: `2px solid ${isBad ? 'rgba(255,30,60,0.6)' : isGood ? 'rgba(57,255,20,0.4)' : '#2f1f54'}`,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 42,
+                    background: '#070311',
+                    border: `1.5px solid ${arch.primaryColor}`,
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <FighterPreview
+                    archetype={rawEv.archetype}
+                    upgrades={rawEv.upgrades}
+                    width={40}
+                    height={42}
+                    scale={0.92}
+                    showPedestal={false}
+                  />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span className="font-arcade" style={{ fontSize: '0.56rem', color: arch.primaryColor }}>
+                      {rawEv.displayName} {rawEv.streak > 0 && `🔥${rawEv.streak}`}
+                    </span>
+                    <span
+                      className="font-arcade"
+                      style={{
+                        fontSize: '0.52rem',
+                        color: rawEv.points_delta > 0 ? '#39ff14' : rawEv.points_delta < 0 ? '#ff1e3c' : '#00f0ff',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {rawEv.points_delta > 0 ? `+${rawEv.points_delta} KP` : rawEv.points_delta < 0 ? `${rawEv.points_delta} KP` : 'ARENA'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.76rem', fontWeight: 700, color: isBad ? '#fda4af' : '#fff', marginTop: 2 }}>
+                    {ev.title}
+                  </div>
+                  <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>{ev.details}</div>
+                </div>
+              </div>
+
+              {/* 1-Tap Clan Accountability Reactions */}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className={`btn-arcade btn-sm ${rawEv.myReaction === 'respect' ? 'btn-green' : ''}`}
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.5rem' }}
+                  onClick={() => handleReact(rawEv.id, 'respect')}
+                >
+                  {t.mRespectBtn} {rawEv.respectCount > 0 ? `(${rawEv.respectCount})` : ''}
+                </button>
+                <button
+                  type="button"
+                  className={`btn-arcade btn-sm ${rawEv.myReaction === 'shame' ? 'btn-red' : ''}`}
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.5rem' }}
+                  onClick={() => handleReact(rawEv.id, 'shame')}
+                >
+                  {t.mShameBtn} {rawEv.shameCount > 0 ? `(${rawEv.shameCount})` : ''}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   const compareModal = comparing && (
     <div className="modal-backdrop" onClick={() => setComparing(null)}>
       <div className="modal-box arcade-panel arcade-panel-pink" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <div className="font-arcade glow-gold" style={{ fontSize: isMobile ? '0.66rem' : '0.88rem' }}>
+          <div className="font-arcade glow-gold" style={{ fontSize: isMobile ? '0.64rem' : '0.88rem' }}>
             {t.scoutingTitle}
           </div>
           <button type="button" className="btn-arcade btn-sm btn-red" onClick={() => setComparing(null)}>
@@ -64,12 +206,10 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
               scale={isMobile ? 1.9 : 2.8}
               facing={1}
             />
-            <div className="font-arcade glow-cyan" style={{ fontSize: isMobile ? '0.56rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div className="font-arcade glow-cyan" style={{ fontSize: isMobile ? '0.54rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {currentUser.displayName}
             </div>
-            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>
-              {currentUser.stats.powerLevel} PWR
-            </div>
+            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>{currentUser.stats.powerLevel} PWR</div>
           </div>
 
           <div className="neon-title" style={{ fontSize: isMobile ? '1.2rem' : '1.8rem' }}>
@@ -86,12 +226,10 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
               scale={isMobile ? 1.9 : 2.8}
               facing={-1}
             />
-            <div className="font-arcade glow-pink" style={{ fontSize: isMobile ? '0.56rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div className="font-arcade glow-pink" style={{ fontSize: isMobile ? '0.54rem' : '0.72rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {comparing.displayName}
             </div>
-            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>
-              {comparing.stats.powerLevel} PWR
-            </div>
+            <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>{comparing.stats.powerLevel} PWR</div>
           </div>
         </div>
 
@@ -148,35 +286,63 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
   );
 
   // =========================================================================
-  // MOBILE NATIVE FIGHTER RANK CARDS (NO HORIZONTAL TABLE SCROLL!)
+  // MOBILE CLAN HUB: RANKINGS CARDS + LIVE CLAN FEED WITH REACTIONS
   // =========================================================================
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-          {[
-            ['kombatScore', t.sortScore],
-            ['powerLevel', t.sortPower],
-            ['pvpWins', t.sortPvpWins],
-            ['goalsCompleted', t.sortGoals],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`m-seg-btn ${sortBy === key ? 'active-gold' : ''}`}
-              style={{ padding: '7px 3px', fontSize: '0.46rem' }}
-              onClick={() => {
-                sfx.click();
-                setSortBy(key);
-              }}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Top 2-Tab Switcher: RANKINGS | CLAN FEED */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <button
+            type="button"
+            className={`m-seg-btn ${viewMode === 'rankings' ? 'active-gold' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setViewMode('rankings');
+            }}
+          >
+            {t.mClanTabRank}
+          </button>
+          <button
+            type="button"
+            className={`m-seg-btn ${viewMode === 'feed' ? 'active-pink' : ''}`}
+            onClick={() => {
+              sfx.click();
+              setViewMode('feed');
+            }}
+          >
+            {t.mClanTabFeed}
+          </button>
         </div>
 
+        {viewMode === 'rankings' && (
+          <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', paddingTop: 5, paddingBottom: 6 }}>
+            {[
+              ['kombatScore', t.sortScore],
+              ['powerLevel', t.sortPower],
+              ['pvpWins', t.sortPvpWins],
+              ['goalsCompleted', t.sortGoals],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`m-seg-btn ${sortBy === key ? 'active-cyan' : ''}`}
+                style={{ padding: '6px 3px', fontSize: '0.44rem' }}
+                onClick={() => {
+                  sfx.click();
+                  setSortBy(key);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="m-scroll-area">
-          {loading ? (
+          {viewMode === 'feed' ? (
+            renderFeedList()
+          ) : loading ? (
             <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.68rem' }}>
               {t.loadingHighScores}
             </div>
@@ -253,7 +419,6 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                     </div>
                   </div>
 
-                  {/* Compact Stat Row + Action Buttons */}
                   <div
                     style={{
                       display: 'flex',
@@ -312,7 +477,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
   }
 
   // =========================================================================
-  // DESKTOP LEADERBOARD TABLE (> 860px) — 100% Preserved
+  // DESKTOP LEADERBOARD + CLAN FEED (> 860px)
   // =========================================================================
   return (
     <div>
@@ -337,131 +502,160 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {[
-              ['kombatScore', t.sortScore],
-              ['powerLevel', t.sortPower],
-              ['pvpWins', t.sortPvpWins],
-              ['goalsCompleted', t.sortGoals],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`btn-arcade btn-sm ${sortBy === key ? 'btn-gold' : ''}`}
-                onClick={() => {
-                  sfx.click();
-                  setSortBy(key);
-                }}
-              >
-                {label}
-              </button>
-            ))}
+            <button
+              type="button"
+              className={`btn-arcade btn-sm ${viewMode === 'rankings' ? 'btn-gold' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setViewMode('rankings');
+              }}
+            >
+              {t.mClanTabRank}
+            </button>
+            <button
+              type="button"
+              className={`btn-arcade btn-sm ${viewMode === 'feed' ? 'btn-pink' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setViewMode('feed');
+              }}
+            >
+              {t.mClanTabFeed}
+            </button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.76rem' }}>
-            {t.loadingHighScores}
-          </div>
+        {viewMode === 'feed' ? (
+          renderFeedList()
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table-arcade">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>{t.colFighter}</th>
-                  <th>{t.colRank}</th>
-                  <th>{t.colPower}</th>
-                  <th>{t.colGoals}</th>
-                  <th>{t.colPvp}</th>
-                  <th>{t.colScore}</th>
-                  <th>{t.colActions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {players.map((p) => {
-                  const isMe = p.id === currentUser.id;
-                  const arch = ARCHETYPES[p.archetype] || ARCHETYPES.scorch_wraith;
-                  return (
-                    <tr key={p.id} className={isMe ? 'is-me' : ''}>
-                      <td className="font-arcade" style={{ fontSize: '0.78rem', color: p.position <= 3 ? '#ffd000' : '#94a3b8' }}>
-                        {rankMedals[p.position] || `#${p.position}`}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <div style={{ width: 48, flexShrink: 0 }}>
-                            <FighterPreview
-                              archetype={p.archetype}
-                              upgrades={p.upgrades}
-                              stats={p.stats}
-                              width={52}
-                              height={54}
-                              scale={1.15}
-                              showPedestal={false}
-                            />
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 700, color: isMe ? '#ff2a85' : '#fff', fontSize: '0.84rem' }}>
-                              {p.displayName} {isMe && <span className="pixel-badge" style={{ color: '#ff2a85' }}>{t.youBadge}</span>}
-                              {p.isBot && <span className="pixel-badge" style={{ color: '#94a3b8', marginLeft: 5 }}>CPU</span>}
-                            </div>
-                            <div style={{ fontSize: '0.66rem', color: arch.primaryColor }}>
-                              {arch.name} (@{p.username})
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="pixel-badge" style={{ color: p.stats.rank.color }}>
-                          {p.stats.rank.badge} {p.stats.rank.name}
-                        </span>
-                      </td>
-                      <td className="font-arcade glow-cyan" style={{ fontSize: '0.72rem' }}>
-                        {p.stats.powerLevel}
-                      </td>
-                      <td style={{ fontSize: '0.78rem' }}>
-                        <span className="glow-green">{p.goalsCompleted}✓</span>
-                        <span style={{ color: '#94a3b8', marginLeft: 6 }}>🔥{p.streak}</span>
-                      </td>
-                      <td style={{ fontSize: '0.78rem' }}>
-                        <span className="glow-gold">{p.pvpWins}W</span> - <span style={{ color: '#fca5a5' }}>{p.pvpLosses}L</span>
-                      </td>
-                      <td className="font-arcade glow-gold" style={{ fontSize: '0.76rem' }}>
-                        {p.kombatScore}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          {!isMe && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn-arcade btn-sm"
-                                onClick={() => {
-                                  sfx.click();
-                                  setComparing(p);
-                                }}
-                              >
-                                {t.vsCompareBtn}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-arcade btn-pink btn-sm"
-                                onClick={() => {
-                                  sfx.fightGong();
-                                  onChallengeRival(p);
-                                }}
-                              >
-                                {t.challengeBtn}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
+          <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+              {[
+                ['kombatScore', t.sortScore],
+                ['powerLevel', t.sortPower],
+                ['pvpWins', t.sortPvpWins],
+                ['goalsCompleted', t.sortGoals],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`btn-arcade btn-sm ${sortBy === key ? 'btn-gold' : ''}`}
+                  onClick={() => {
+                    sfx.click();
+                    setSortBy(key);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {loading ? (
+              <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.76rem' }}>
+                {t.loadingHighScores}
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="table-arcade">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>{t.colFighter}</th>
+                      <th>{t.colRank}</th>
+                      <th>{t.colPower}</th>
+                      <th>{t.colGoals}</th>
+                      <th>{t.colPvp}</th>
+                      <th>{t.colScore}</th>
+                      <th>{t.colActions}</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {players.map((p) => {
+                      const isMe = p.id === currentUser.id;
+                      const arch = ARCHETYPES[p.archetype] || ARCHETYPES.scorch_wraith;
+                      return (
+                        <tr key={p.id} className={isMe ? 'is-me' : ''}>
+                          <td className="font-arcade" style={{ fontSize: '0.78rem', color: p.position <= 3 ? '#ffd000' : '#94a3b8' }}>
+                            {rankMedals[p.position] || `#${p.position}`}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <div style={{ width: 48, flexShrink: 0 }}>
+                                <FighterPreview
+                                  archetype={p.archetype}
+                                  upgrades={p.upgrades}
+                                  stats={p.stats}
+                                  width={52}
+                                  height={54}
+                                  scale={1.15}
+                                  showPedestal={false}
+                                />
+                              </div>
+                              <div>
+                                <div style={{ fontWeight: 700, color: isMe ? '#ff2a85' : '#fff', fontSize: '0.84rem' }}>
+                                  {p.displayName} {isMe && <span className="pixel-badge" style={{ color: '#ff2a85' }}>{t.youBadge}</span>}
+                                  {p.isBot && <span className="pixel-badge" style={{ color: '#94a3b8', marginLeft: 5 }}>CPU</span>}
+                                </div>
+                                <div style={{ fontSize: '0.66rem', color: arch.primaryColor }}>
+                                  {arch.name} (@{p.username})
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="pixel-badge" style={{ color: p.stats.rank.color }}>
+                              {p.stats.rank.badge} {p.stats.rank.name}
+                            </span>
+                          </td>
+                          <td className="font-arcade glow-cyan" style={{ fontSize: '0.72rem' }}>
+                            {p.stats.powerLevel}
+                          </td>
+                          <td style={{ fontSize: '0.78rem' }}>
+                            <span className="glow-green">{p.goalsCompleted}✓</span>
+                            <span style={{ color: '#94a3b8', marginLeft: 6 }}>🔥{p.streak}</span>
+                          </td>
+                          <td style={{ fontSize: '0.78rem' }}>
+                            <span className="glow-gold">{p.pvpWins}W</span> - <span style={{ color: '#fca5a5' }}>{p.pvpLosses}L</span>
+                          </td>
+                          <td className="font-arcade glow-gold" style={{ fontSize: '0.76rem' }}>
+                            {p.kombatScore}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {!isMe && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-arcade btn-sm"
+                                    onClick={() => {
+                                      sfx.click();
+                                      setComparing(p);
+                                    }}
+                                  >
+                                    {t.vsCompareBtn}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-arcade btn-pink btn-sm"
+                                    onClick={() => {
+                                      sfx.fightGong();
+                                      onChallengeRival(p);
+                                    }}
+                                  >
+                                    {t.challengeBtn}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </div>
 

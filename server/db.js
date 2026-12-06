@@ -197,6 +197,17 @@ const SQLITE_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_goals_user_status ON goals(user_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_events_user ON events_log(user_id, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS event_reactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    reaction TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(event_id, user_id),
+    FOREIGN KEY (event_id) REFERENCES events_log(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reactions_event ON event_reactions(event_id)`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -266,6 +277,15 @@ const POSTGRES_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_goals_user_status ON goals(user_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_events_user ON events_log(user_id, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS event_reactions (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events_log(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reaction TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
+    UNIQUE(event_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reactions_event ON event_reactions(event_id)`,
 ];
 
 let initialized = false;

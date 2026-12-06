@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   GOAL_CATEGORIES,
   GOAL_DIFFICULTIES,
@@ -9,6 +9,7 @@ import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
+import HoldFinishButton from './HoldFinishButton.jsx';
 
 function formatCountdown(isoDate, t) {
   const diffMs = new Date(isoDate).getTime() - Date.now();
@@ -22,7 +23,15 @@ function formatCountdown(isoDate, t) {
   return t.countdownMins(mins);
 }
 
-export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpdated, onNotify }) {
+export default function DashboardGoals({
+  user,
+  goals,
+  openCreateSignal = 0,
+  onGoalsChanged,
+  onUserUpdated,
+  onNotify,
+  onGoalActionFx,
+}) {
   const {
     t,
     translateError,
@@ -45,6 +54,12 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
   const [busyId, setBusyId] = useState(null);
   const [showCreateSheet, setShowCreateSheet] = useState(false);
 
+  useEffect(() => {
+    if (openCreateSignal > 0 && isMobile) {
+      setShowCreateSheet(true);
+    }
+  }, [openCreateSignal, isMobile]);
+
   const previewReward = useMemo(
     () => calculateGoalRewards(difficulty, timeframe),
     [difficulty, timeframe]
@@ -61,6 +76,15 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
   }, [goals, filterStatus, filterTimeframe]);
 
   const activeCount = goals.filter((g) => g.status === 'active').length;
+
+  const applyPreset = (preset) => {
+    sfx.click();
+    triggerHaptic(12);
+    setTitle(preset.title);
+    setCategory(preset.category);
+    setDifficulty(preset.difficulty);
+    setTimeframe(preset.timeframe);
+  };
 
   const handleCreateGoal = async (e) => {
     e.preventDefault();
@@ -97,19 +121,57 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
     }
   };
 
+  const handleRepeatToday = async (goal) => {
+    setBusyId(goal.id);
+    try {
+      const res = await apiRequest('/goals', {
+        method: 'POST',
+        body: {
+          title: goal.title,
+          description: goal.description || '',
+          category: goal.category,
+          difficulty: goal.difficulty,
+          timeframe: 'today',
+        },
+      });
+      sfx.coin();
+      triggerHaptic(16);
+      setFilterStatus('active');
+      onGoalsChanged([res.goal, ...goals]);
+      onNotify({
+        tone: 'cyan',
+        title: t.goalAcceptedTitle,
+        body: t.goalAcceptedBody(res.goal.title, res.goal.reward_points),
+      });
+    } catch (err) {
+      onNotify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleComplete = async (goal) => {
     setBusyId(goal.id);
     try {
       const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST' });
       sfx.goalComplete();
-      triggerHaptic(24);
+      triggerHaptic(28);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
-      onNotify({
-        tone: 'green',
-        title: t.goalCompletedTitle,
-        body: t.goalCompletedBody(goal.title, res.earnedPoints, res.earnedXp, res.user.streak),
-      });
+      if (onGoalActionFx) {
+        onGoalActionFx({
+          kind: 'complete',
+          banner: t.goalCompletedTitle,
+          deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}`,
+          subText: goal.title,
+        });
+      } else {
+        onNotify({
+          tone: 'green',
+          title: t.goalCompletedTitle,
+          body: t.goalCompletedBody(goal.title, res.earnedPoints, res.earnedXp, res.user.streak),
+        });
+      }
     } catch (err) {
       onNotify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
     } finally {
@@ -125,12 +187,22 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         body: { reason },
       });
       sfx.downgrade();
-      triggerHaptic(35);
+      triggerHaptic(40);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
 
       const rep = res.penaltyReport;
-      if (rep.downgrades.length > 0) {
+      if (onGoalActionFx) {
+        onGoalActionFx({
+          kind: 'fail',
+          banner: rep.downgrades.length > 0 ? t.goalDowngradeTitle : t.goalFailedTitle,
+          deltaText: `-${rep.penaltyPoints} KP`,
+          subText:
+            rep.downgrades.length > 0
+              ? rep.downgrades.map((d) => formatDowngrade(d)).join(', ')
+              : goal.title,
+        });
+      } else if (rep.downgrades.length > 0) {
         onNotify({
           tone: 'red',
           title: t.goalDowngradeTitle,
@@ -188,6 +260,25 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
 
   const renderCreateForm = (compact = false) => (
     <form onSubmit={handleCreateGoal}>
+      {/* 1-Tap Quick Presets Strip */}
+      <div style={{ marginBottom: compact ? 8 : 11 }}>
+        <div style={{ fontSize: '0.6rem', color: 'var(--neon-gold)', marginBottom: 4 }} className="font-arcade">
+          {t.mQuickPresetsLabel}
+        </div>
+        <div className="m-preset-strip">
+          {(t.mQuickPresets || []).map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className="m-preset-chip"
+              onClick={() => applyPreset(preset)}
+            >
+              {preset.icon} {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div style={{ marginBottom: compact ? 7 : 11 }}>
         <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 3 }}>
           {t.goalTitleLabel}
@@ -228,8 +319,8 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         )}
       </div>
 
-      <div style={{ marginBottom: compact ? 9 : 11 }}>
-        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+      <div style={{ marginBottom: compact ? 7 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 4 }}>
           {t.categoryLabel}
         </label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -245,7 +336,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                 }}
                 style={{
                   fontFamily: 'var(--font-pixel)',
-                  fontSize: '0.66rem',
+                  fontSize: '0.64rem',
                   padding: '5px 8px',
                   cursor: 'pointer',
                   background: category === c.id ? `${c.color}28` : '#090514',
@@ -260,8 +351,8 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         </div>
       </div>
 
-      <div style={{ marginBottom: compact ? 9 : 11 }}>
-        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+      <div style={{ marginBottom: compact ? 7 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 4 }}>
           {t.timeframeLabel}
         </label>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(3, 1fr)' : '1fr 1fr', gap: 5 }}>
@@ -277,8 +368,8 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                 }}
                 style={{
                   fontFamily: 'var(--font-pixel)',
-                  fontSize: '0.64rem',
-                  padding: '6px 7px',
+                  fontSize: '0.62rem',
+                  padding: '5px 7px',
                   cursor: 'pointer',
                   textAlign: 'left',
                   background: timeframe === tf.id ? 'rgba(0, 240, 255, 0.16)' : '#090514',
@@ -287,7 +378,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                 }}
               >
                 <div>{tf.label}</div>
-                <div style={{ fontSize: '0.56rem', opacity: 0.8 }}>
+                <div style={{ fontSize: '0.54rem', opacity: 0.8 }}>
                   {tf.multiplier > 1 ? `x${tf.multiplier} KP` : tf.short}
                 </div>
               </button>
@@ -298,7 +389,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
           <input
             type="datetime-local"
             className="arcade-input"
-            style={{ marginTop: 7 }}
+            style={{ marginTop: 6 }}
             value={customDueAt}
             onChange={(e) => setCustomDueAt(e.target.value)}
             required
@@ -306,11 +397,11 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         )}
       </div>
 
-      <div style={{ marginBottom: compact ? 10 : 14 }}>
-        <label style={{ display: 'block', fontSize: '0.66rem', color: '#cbd5e1', marginBottom: 5 }}>
+      <div style={{ marginBottom: compact ? 8 : 14 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 4 }}>
           {t.difficultyLabel}
         </label>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(4, 1fr)' : '1fr 1fr', gap: 5 }}>
           {Object.values(GOAL_DIFFICULTIES).map((rawDiff) => {
             const d = localizeDifficulty(rawDiff);
             return (
@@ -323,8 +414,8 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                 }}
                 style={{
                   fontFamily: 'var(--font-arcade)',
-                  fontSize: '0.56rem',
-                  padding: '8px 6px',
+                  fontSize: compact ? '0.46rem' : '0.56rem',
+                  padding: compact ? '7px 3px' : '8px 6px',
                   cursor: 'pointer',
                   background: difficulty === d.id ? `${d.color}2a` : '#090514',
                   border: `2px solid ${difficulty === d.id ? d.color : '#2f1f54'}`,
@@ -332,7 +423,9 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                 }}
               >
                 {d.label}
-                <div style={{ fontSize: '0.52rem', marginTop: 3, opacity: 0.85 }}>+{d.basePoints} KP</div>
+                <div style={{ fontSize: compact ? '0.44rem' : '0.52rem', marginTop: 3, opacity: 0.85 }}>
+                  +{d.basePoints}
+                </div>
               </button>
             );
           })}
@@ -343,7 +436,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         style={{
           background: '#080412',
           border: '2px solid #36235e',
-          padding: compact ? '7px 9px' : '8px 10px',
+          padding: compact ? '6px 9px' : '8px 10px',
           marginBottom: compact ? 9 : 12,
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
@@ -354,11 +447,11 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
       >
         <div>
           <div className="glow-green">{t.rewardLabel(previewReward.points)}</div>
-          <div style={{ color: '#94a3b8', fontSize: '0.6rem' }}>{t.xpStreakHint(previewReward.xp)}</div>
+          <div style={{ color: '#94a3b8', fontSize: '0.58rem' }}>{t.xpStreakHint(previewReward.xp)}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="glow-red">{t.ifFailLabel(previewReward.penalty)}</div>
-          <div style={{ color: '#fca5a5', fontSize: '0.58rem' }}>
+          <div style={{ color: '#fca5a5', fontSize: '0.56rem' }}>
             {user.points < previewReward.penalty ? t.downgradeRiskWarn : t.coveredByReserve}
           </div>
         </div>
@@ -371,16 +464,15 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
   );
 
   // =========================================================================
-  // MOBILE NATIVE QUEST DECK + FLOATING "+" BOTTOM SHEET
+  // MOBILE NATIVE QUEST DECK + HOLD-TO-FINISH + REPEAT TODAY + "+" SHEET
   // =========================================================================
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
-        {/* Fixed Compact Filter & Deadline Bar */}
         <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr', gap: 6 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ fontSize: '0.66rem', color: '#cbd5e1' }}>
-              <span className="font-arcade glow-gold" style={{ fontSize: '0.58rem' }}>
+            <div style={{ fontSize: '0.64rem', color: '#cbd5e1' }}>
+              <span className="font-arcade glow-gold" style={{ fontSize: '0.56rem' }}>
                 QUESTS ({activeCount})
               </span>{' '}
               • <span className="glow-red">DOWNGRADE &lt; {user.points} KP</span>
@@ -388,7 +480,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
             <button
               type="button"
               className="btn-arcade btn-sm"
-              style={{ padding: '4px 8px', fontSize: '0.5rem' }}
+              style={{ padding: '4px 8px', fontSize: '0.48rem' }}
               onClick={handleCheckExpired}
             >
               ⏱ CHECK
@@ -418,19 +510,18 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
           </div>
         </div>
 
-        {/* Internal Smooth Scroll Quest Deck */}
         <div className="m-scroll-area" style={{ paddingBottom: 74 }}>
           {filteredGoals.length === 0 ? (
             <div
               className="arcade-panel"
               style={{
                 textAlign: 'center',
-                padding: '34px 16px',
+                padding: '30px 14px',
                 borderStyle: 'dashed',
-                marginTop: 14,
+                marginTop: 12,
               }}
             >
-              <div className="font-arcade glow-cyan" style={{ fontSize: '0.66rem', marginBottom: 8 }}>
+              <div className="font-arcade glow-cyan" style={{ fontSize: '0.64rem', marginBottom: 8 }}>
                 {t.noMissionsTitle}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginBottom: 14 }}>
@@ -458,40 +549,40 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
               return (
                 <div key={goal.id} className={`goal-card ${goal.status}`} style={{ padding: 11, marginBottom: 9 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginBottom: 6 }}>
-                    <span className="pixel-badge" style={{ color: cat.color, fontSize: '0.48rem', padding: '2px 6px' }}>
+                    <span className="pixel-badge" style={{ color: cat.color, fontSize: '0.46rem', padding: '2px 6px' }}>
                       {cat.icon} {cat.label}
                     </span>
-                    <span className="pixel-badge" style={{ color: diff.color, fontSize: '0.48rem', padding: '2px 6px' }}>
+                    <span className="pixel-badge" style={{ color: diff.color, fontSize: '0.46rem', padding: '2px 6px' }}>
                       {diff.label}
                     </span>
-                    <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.48rem', padding: '2px 6px' }}>
+                    <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.46rem', padding: '2px 6px' }}>
                       {tf.label}
                     </span>
                     {goal.status === 'active' && (
-                      <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: '#ffd000' }}>
+                      <span style={{ marginLeft: 'auto', fontSize: '0.62rem', color: '#ffd000' }}>
                         ⏱ {formatCountdown(goal.due_at, t)}
                       </span>
                     )}
                     {goal.status === 'completed' && (
-                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#39ff14', fontSize: '0.48rem' }}>
+                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#39ff14', fontSize: '0.46rem' }}>
                         {t.badgeCompleted}
                       </span>
                     )}
                     {(goal.status === 'failed' || goal.status === 'expired') && (
-                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#ff1e3c', fontSize: '0.48rem' }}>
+                      <span className="pixel-badge" style={{ marginLeft: 'auto', color: '#ff1e3c', fontSize: '0.46rem' }}>
                         ✕ {goal.status === 'expired' ? t.badgeExpired : t.badgeFailed}
                       </span>
                     )}
                   </div>
 
-                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#fff', marginBottom: 3 }}>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#fff', marginBottom: 3 }}>
                     {goal.title}
                   </div>
                   {goal.description && (
-                    <div style={{ fontSize: '0.72rem', color: '#c4b5fd', marginBottom: 6 }}>{goal.description}</div>
+                    <div style={{ fontSize: '0.7rem', color: '#c4b5fd', marginBottom: 6 }}>{goal.description}</div>
                   )}
 
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: '0.68rem', marginBottom: goal.status === 'active' ? 9 : 0 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: '0.68rem', marginBottom: 8 }}>
                     <span className="glow-green">+{goal.reward_points} KP</span>
                     <span className="glow-red">-{goal.penalty_points} KP</span>
                     {risksDowngrade && (
@@ -501,27 +592,35 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                     )}
                   </div>
 
-                  {goal.status === 'active' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 7 }}>
-                      <button
-                        type="button"
-                        className="btn-arcade btn-green btn-sm"
-                        style={{ padding: '9px 6px', fontSize: '0.56rem' }}
+                  {goal.status === 'active' ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.7fr 1fr', gap: 7 }}>
+                      <HoldFinishButton
+                        label={t.mHoldToFinish}
+                        chargingLabel={t.mHoldCharging}
                         disabled={isBusy}
-                        onClick={() => handleComplete(goal)}
-                      >
-                        {t.completeBtn}
-                      </button>
+                        onComplete={() => handleComplete(goal)}
+                        style={{ padding: '10px 6px', fontSize: '0.52rem' }}
+                      />
                       <button
                         type="button"
                         className="btn-arcade btn-red btn-sm"
-                        style={{ padding: '9px 6px', fontSize: '0.54rem' }}
+                        style={{ padding: '10px 6px', fontSize: '0.52rem' }}
                         disabled={isBusy}
                         onClick={() => handleFail(goal, 'failed')}
                       >
                         {t.failBtn(goal.penalty_points)}
                       </button>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-arcade btn-sm"
+                      style={{ width: '100%', padding: '7px 8px', fontSize: '0.52rem' }}
+                      disabled={isBusy}
+                      onClick={() => handleRepeatToday(goal)}
+                    >
+                      {t.mRepeatTodayBtn}
+                    </button>
                   )}
                 </div>
               );
@@ -529,7 +628,6 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
           )}
         </div>
 
-        {/* Floating Arcade "+" Button */}
         <button
           type="button"
           className="m-fab"
@@ -542,12 +640,11 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
           {t.mNewGoalFab}
         </button>
 
-        {/* Bottom Sheet Modal to Create a Goal */}
         {showCreateSheet && (
           <div className="modal-backdrop" onClick={() => setShowCreateSheet(false)}>
             <div className="modal-box arcade-panel arcade-panel-cyan" onClick={(e) => e.stopPropagation()}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <div className="font-arcade glow-cyan" style={{ fontSize: '0.7rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <div className="font-arcade glow-cyan" style={{ fontSize: '0.68rem' }}>
                   {t.newGoalTitle}
                 </div>
                 <button
@@ -567,7 +664,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
   }
 
   // =========================================================================
-  // DESKTOP GOALS DASHBOARD (> 860px) — 100% Preserved
+  // DESKTOP GOALS DASHBOARD (> 860px) — 100% Preserved + Presets & Repeat
   // =========================================================================
   return (
     <div className="grid-sidebar">
@@ -575,7 +672,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
         <div className="font-arcade glow-cyan" style={{ fontSize: '0.76rem', marginBottom: 6 }}>
           {t.newGoalTitle}
         </div>
-        <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginBottom: 14 }}>
+        <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginBottom: 12 }}>
           {t.freeModeNote}
         </div>
         {renderCreateForm(false)}
@@ -724,7 +821,7 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                     </div>
                   </div>
 
-                  {goal.status === 'active' && (
+                  {goal.status === 'active' ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 148 }}>
                       <button
                         type="button"
@@ -744,6 +841,15 @@ export default function DashboardGoals({ user, goals, onGoalsChanged, onUserUpda
                         {t.failBtn(goal.penalty_points)}
                       </button>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-arcade btn-sm"
+                      disabled={isBusy}
+                      onClick={() => handleRepeatToday(goal)}
+                    >
+                      {t.mRepeatTodayBtn}
+                    </button>
                   )}
                 </div>
               </div>

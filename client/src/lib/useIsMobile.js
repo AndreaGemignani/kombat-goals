@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const MOBILE_QUERY = '(max-width: 860px)';
+const MOBILE_QUERY = '(max-width: 860px), (max-height: 520px) and (max-width: 960px)';
 
 export function useIsMobile() {
   const [isMobile, setIsMobile] = useState(() => {

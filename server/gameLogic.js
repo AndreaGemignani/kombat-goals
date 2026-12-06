@@ -489,3 +489,92 @@ export async function getLeaderboard(sortBy = 'kombatScore') {
   users.sort(sorters[sortBy] || sorters.kombatScore);
   return users.map((u, idx) => ({ ...u, position: idx + 1 }));
 }
+
+export async function getClanFeed(viewerUserId = null, limit = 30) {
+  const rows = await db.all(
+    `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.created_at,
+            u.username, u.display_name, u.archetype, u.is_bot, u.streak, u.upgrades_json
+     FROM events_log e
+     JOIN users u ON u.id = e.user_id
+     ORDER BY e.id DESC
+     LIMIT ?`,
+    [limit]
+  );
+
+  if (rows.length === 0) return [];
+
+  const reactions = await db.all(
+    `SELECT event_id, user_id, reaction FROM event_reactions`
+  );
+
+  const byEvent = new Map();
+  for (const r of reactions) {
+    const eid = Number(r.event_id);
+    if (!byEvent.has(eid)) {
+      byEvent.set(eid, { respect: 0, shame: 0, myReaction: null });
+    }
+    const bucket = byEvent.get(eid);
+    if (r.reaction === 'respect') bucket.respect += 1;
+    if (r.reaction === 'shame') bucket.shame += 1;
+    if (viewerUserId && Number(r.user_id) === Number(viewerUserId)) {
+      bucket.myReaction = r.reaction;
+    }
+  }
+
+  return rows.map((row) => {
+    const eid = Number(row.id);
+    const counts = byEvent.get(eid) || { respect: 0, shame: 0, myReaction: null };
+    return {
+      id: eid,
+      userId: Number(row.user_id),
+      username: row.username,
+      displayName: row.display_name,
+      archetype: row.archetype,
+      isBot: Boolean(row.is_bot),
+      streak: Number(row.streak || 0),
+      upgrades: parseUpgrades(row.upgrades_json),
+      type: row.type,
+      title: row.title,
+      details: row.details,
+      points_delta: Number(row.points_delta || 0),
+      created_at: row.created_at,
+      respectCount: counts.respect,
+      shameCount: counts.shame,
+      myReaction: counts.myReaction,
+    };
+  });
+}
+
+export async function toggleEventReaction(userId, eventId, reaction) {
+  if (reaction !== 'respect' && reaction !== 'shame') {
+    throw new Error('Reazione non valida.');
+  }
+  const ev = await db.get('SELECT id FROM events_log WHERE id = ?', [eventId]);
+  if (!ev) throw new Error('Evento non trovato.');
+
+  const existing = await db.get(
+    'SELECT id, reaction FROM event_reactions WHERE event_id = ? AND user_id = ?',
+    [eventId, userId]
+  );
+
+  let myReaction = reaction;
+  if (existing) {
+    if (existing.reaction === reaction) {
+      await db.run('DELETE FROM event_reactions WHERE id = ?', [existing.id]);
+      myReaction = null;
+    } else {
+      await db.run('UPDATE event_reactions SET reaction = ? WHERE id = ?', [reaction, existing.id]);
+    }
+  } else {
+    await db.run(
+      'INSERT INTO event_reactions (event_id, user_id, reaction) VALUES (?, ?, ?)',
+      [eventId, userId, reaction]
+    );
+  }
+
+  const allR = await db.all('SELECT reaction FROM event_reactions WHERE event_id = ?', [eventId]);
+  const respectCount = allR.filter((r) => r.reaction === 'respect').length;
+  const shameCount = allR.filter((r) => r.reaction === 'shame').length;
+
+  return { eventId, respectCount, shameCount, myReaction };
+}
