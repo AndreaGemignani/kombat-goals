@@ -147,10 +147,11 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
               archetype={user.archetype}
               upgrades={shownUpgrades}
               stats={shownStats}
-              width={114}
-              height={106}
-              scale={2.15}
+              width={136}
+              height={146}
+              scale={2.75}
               pose={previewResult ? 'victory' : previewPose}
+              heroAura
             />
             <div style={{ fontSize: '0.44rem', color: previewResult ? '#39ff14' : '#94a3b8', marginTop: 1 }} className="font-arcade">
               {previewResult ? `PREVIEW +${d.pwr} PWR` : t.mTapFighterHint}
@@ -459,10 +460,11 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
             archetype={user.archetype}
             upgrades={previewResult?.upgrades || user.upgrades}
             stats={previewResult?.stats || stats}
-            width={220}
-            height={200}
-            scale={3.7}
+            width={290}
+            height={260}
+            scale={4.95}
             pose={previewResult ? 'victory' : previewPose}
+            heroAura
           />
           <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
             {['idle', 'punch', 'kick', 'special', 'victory'].map((p) => (

@@ -62,10 +62,11 @@ export default function GoalActionOverlay({ fx, user, onDone }) {
           archetype={user.archetype}
           upgrades={user.upgrades}
           stats={user.stats}
-          width={160}
-          height={150}
-          scale={3.15}
+          width={196}
+          height={176}
+          scale={3.65}
           pose={isWin ? 'victory' : 'dizzy'}
+          heroAura={isWin}
         />
 
         <div

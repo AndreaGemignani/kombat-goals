@@ -67,11 +67,23 @@ export default function MobileHomeLobby({
     <div className="m-home-hub">
       {/* TOP RANK & NEXT UNLOCK PROGRESS BAR */}
       <div className="m-home-progress-strip">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.52rem', marginBottom: 4 }} className="font-arcade">
-          <span style={{ color: stats.rank.color }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: '0.45rem',
+            marginBottom: 4,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+          }}
+          className="font-arcade"
+        >
+          <span style={{ color: stats.rank.color, flexShrink: 0 }}>
             {stats.rank.badge} {stats.rank.name}
           </span>
-          <span style={{ color: nextRankInfo.isMax ? '#ff2a85' : '#cbd5e1' }}>
+          <span style={{ color: nextRankInfo.isMax ? '#ff2a85' : '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {nextRankInfo.isMax
               ? t.mHomeMaxRank
               : t.mHomeNextRank(nextRankInfo.nextName, nextRankInfo.missing)}
@@ -94,8 +106,21 @@ export default function MobileHomeLobby({
         {/* Synthwave pixel horizon lines behind hero */}
         <div className="m-home-grid-bg" aria-hidden="true" />
 
-        <div style={{ position: 'relative', zIndex: 2, textAlign: 'center', width: '100%' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', marginBottom: 2 }}>
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            textAlign: 'center',
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            padding: '5px 0 4px',
+            minHeight: 0,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', flexShrink: 0 }}>
             <span className="pixel-badge" style={{ color: arch.primaryColor, fontSize: '0.46rem' }}>
               {arch.name}
             </span>
@@ -115,26 +140,31 @@ export default function MobileHomeLobby({
                   onOpenDojo();
                 }}
               >
-                {nextGear.icon} {nextGear.missing === 0 ? 'UNLOCK READY!' : `${user.points}/${nextGear.cost} KP`}
+                <span style={{ fontFamily: 'system-ui, sans-serif', marginRight: 3 }}>{nextGear.icon}</span>
+                {nextGear.missing === 0 ? 'UNLOCK READY!' : `${user.points}/${nextGear.cost} KP`}
               </button>
             ) : (
               <span className="pixel-badge" style={{ color: '#39ff14', fontSize: '0.44rem' }}>
-                👑 MAX GEAR
+                <span style={{ fontFamily: 'system-ui, sans-serif', marginRight: 3 }}>👑</span>MAX GEAR
               </span>
             )}
           </div>
 
-          <FighterPreview
-            archetype={user.archetype}
-            upgrades={user.upgrades}
-            stats={stats}
-            width={200}
-            height={178}
-            scale={3.45}
-            pose={pose}
-          />
+          <div className="m-hero-canvas-wrap">
+            <FighterPreview
+              archetype={user.archetype}
+              upgrades={user.upgrades}
+              stats={stats}
+              width={360}
+              height={340}
+              scale={6.4}
+              pose={pose}
+              heroAura
+              className="m-hero-canvas"
+            />
+          </div>
 
-          <div className="font-arcade" style={{ fontSize: '0.46rem', color: '#9c92c4', marginTop: -2 }}>
+          <div className="font-arcade" style={{ fontSize: '0.44rem', color: '#9c92c4', flexShrink: 0 }}>
             {t.mTapFighterHint} • ⚡ {arch.specialName}
           </div>
         </div>

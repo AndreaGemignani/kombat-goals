@@ -124,6 +124,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                     height={42}
                     scale={0.92}
                     showPedestal={false}
+                    minimalAura
                   />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -384,6 +385,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                         height={46}
                         scale={1.0}
                         showPedestal={false}
+                        minimalAura
                       />
                     </div>
 
@@ -589,6 +591,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
                                   height={54}
                                   scale={1.15}
                                   showPedestal={false}
+                                  minimalAura
                                 />
                               </div>
                               <div>

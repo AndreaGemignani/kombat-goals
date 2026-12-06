@@ -1,13 +1,29 @@
 {
+  "id": "/",
   "name": "KOMBAT GOALS — Neon Arcade",
   "short_name": "KOMBAT GOALS",
   "description": "Complete real-life goals, upgrade your pixel-art warrior, and battle friends in live 90s neon arcade PvP!",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "fullscreen"],
   "background_color": "#07040f",
   "theme_color": "#07040f",
   "orientation": "any",
+  "categories": ["games", "productivity"],
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/apple-touch-icon.png",
       "sizes": "180x180",

@@ -6,6 +6,7 @@ import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 import RulesModal from './RulesModal.jsx';
+import InstallAppBanner from './InstallAppBanner.jsx';
 
 export default function AuthScreen({ onAuthenticated }) {
   const { t, localizeArchetype, translateError } = useI18n();
@@ -101,12 +102,14 @@ export default function AuthScreen({ onAuthenticated }) {
             <div className="neon-title" style={{ fontSize: '1.15rem', lineHeight: 1.15 }}>
               KOMBAT GOALS
             </div>
-            <div className="font-arcade glow-cyan" style={{ fontSize: '0.42rem', marginTop: 2 }}>
+            <div className="font-arcade glow-cyan" style={{ fontSize: '0.38rem', marginTop: 2, whiteSpace: 'nowrap' }}>
               {t.authMarquee}
             </div>
           </div>
           <LangToggleButton onSwitch={() => sfx.click()} />
         </div>
+
+        <InstallAppBanner variant="bar" />
 
         {/* Mode Segmented Bar */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, flexShrink: 0 }}>
@@ -150,37 +153,41 @@ export default function AuthScreen({ onAuthenticated }) {
               {/* Center Interactive Fighter Pedestal */}
               <div
                 style={{
-                  flex: 1,
+                  flex: '1 1 0',
                   minHeight: 0,
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
+                  justifyContent: 'space-between',
+                  gap: 4,
+                  overflow: 'hidden',
                 }}
               >
                 <div
+                  className="m-hero-canvas-wrap"
                   onClick={() => triggerPose(demoPose === 'punch' ? 'kick' : demoPose === 'kick' ? 'special' : 'punch')}
-                  style={{ cursor: 'pointer', textAlign: 'center' }}
+                  style={{ cursor: 'pointer' }}
                 >
                   <FighterPreview
                     archetype={selectedArch.id}
-                    width={165}
-                    height={158}
-                    scale={3.15}
+                    width={300}
+                    height={260}
+                    scale={5.1}
                     pose={demoPose}
+                    heroAura
+                    className="m-hero-canvas"
                   />
                 </div>
 
                 <div
                   className="font-arcade"
-                  style={{ fontSize: '0.88rem', color: selectedArch.primaryColor, textAlign: 'center' }}
+                  style={{ fontSize: '0.84rem', color: selectedArch.primaryColor, textAlign: 'center', flexShrink: 0 }}
                 >
                   {selectedArch.name}
                 </div>
 
                 {/* Compact Pose Demo Buttons */}
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                   {[
                     ['punch', t.posePunch],
                     ['kick', t.poseKick],
@@ -204,15 +211,16 @@ export default function AuthScreen({ onAuthenticated }) {
                     width: '100%',
                     background: '#080412',
                     border: `1.5px solid ${selectedArch.primaryColor}`,
-                    padding: '7px 10px',
+                    padding: '6px 9px',
                     textAlign: 'center',
+                    flexShrink: 0,
                   }}
                 >
-                  <div className="font-arcade" style={{ fontSize: '0.52rem', color: selectedArch.primaryColor }}>
+                  <div className="font-arcade" style={{ fontSize: '0.5rem', color: selectedArch.primaryColor }}>
                     ⚡ {selectedArch.specialName}
                   </div>
-                  <div style={{ fontSize: '0.66rem', color: '#e2e8f0', marginTop: 3 }}>{selectedArch.specialDesc}</div>
-                  <div className="glow-green" style={{ fontSize: '0.62rem', marginTop: 3 }}>
+                  <div style={{ fontSize: '0.62rem', color: '#e2e8f0', marginTop: 2 }}>{selectedArch.specialDesc}</div>
+                  <div className="glow-green" style={{ fontSize: '0.58rem', marginTop: 2 }}>
                     ★ {selectedArch.innateBonus}
                   </div>
                 </div>
@@ -236,6 +244,7 @@ export default function AuthScreen({ onAuthenticated }) {
                           height={54}
                           scale={1.2}
                           showPedestal={false}
+                          minimalAura
                         />
                         <div className="m-char-tile-name" style={{ color: arch.primaryColor }}>
                           {arch.name.split('-')[0]}
@@ -281,6 +290,7 @@ export default function AuthScreen({ onAuthenticated }) {
                     height={46}
                     scale={1.08}
                     showPedestal={false}
+                    minimalAura
                   />
                   <div>
                     <div className="font-arcade" style={{ fontSize: '0.62rem', color: selectedArch.primaryColor }}>
@@ -550,13 +560,14 @@ export default function AuthScreen({ onAuthenticated }) {
           <div className="grid-2" style={{ alignItems: 'center' }}>
             <div className="arcade-panel arcade-panel-cyan" style={{ padding: 16 }}>
               <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ flex: '0 0 150px' }}>
+                <div style={{ flex: '0 0 210px' }}>
                   <FighterPreview
                     archetype={selectedArch.id}
-                    width={150}
-                    height={165}
-                    scale={3.1}
+                    width={220}
+                    height={220}
+                    scale={4.3}
                     pose={demoPose}
+                    heroAura
                   />
                   <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginTop: 8 }}>
                     {['punch', 'kick', 'special'].map((p) => (

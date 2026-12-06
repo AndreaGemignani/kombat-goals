@@ -24,6 +24,58 @@ export function useIsMobile() {
   return isMobile;
 }
 
+// Locks --app-height & --app-width to the REAL visible viewport (fixes Safari/Chrome
+// browser address-bar clipping & jumping so web browser feels 100% identical to native app!)
+export function useSyncMobileViewport() {
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    let raf = 0;
+    const sync = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const vv = window.visualViewport;
+        const h = Math.round(vv?.height || window.innerHeight);
+        const w = Math.round(vv?.width || window.innerWidth);
+        document.documentElement.style.setProperty('--app-height', `${h}px`);
+        document.documentElement.style.setProperty('--app-width', `${w}px`);
+        if (window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+      });
+    };
+
+    const onOrientation = () => {
+      sync();
+      setTimeout(sync, 140);
+      setTimeout(sync, 380);
+    };
+
+    const onFocusOut = () => {
+      setTimeout(() => {
+        window.scrollTo(0, 0);
+        sync();
+      }, 100);
+    };
+
+    sync();
+    window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', onOrientation);
+    window.addEventListener('focusout', onFocusOut);
+    window.visualViewport?.addEventListener('resize', sync);
+    window.visualViewport?.addEventListener('scroll', sync);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', onOrientation);
+      window.removeEventListener('focusout', onFocusOut);
+      window.visualViewport?.removeEventListener('resize', sync);
+      window.visualViewport?.removeEventListener('scroll', sync);
+    };
+  }, []);
+}
+
 export function triggerHaptic(ms = 14) {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {

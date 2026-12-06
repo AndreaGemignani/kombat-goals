@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client';
 import './styles/arcade.css';
 import './styles/mobile.css';
 import { I18nProvider } from './lib/i18n.jsx';
+import { initPwaInstallCapture } from './lib/pwaInstall.js';
 import App from './App.jsx';
+
+initPwaInstallCapture();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api.js';
 import { LangToggleButton, useI18n } from './lib/i18n.jsx';
 import { sfx } from './lib/sound.js';
-import { triggerHaptic, useIsMobile } from './lib/useIsMobile.js';
+import { triggerHaptic, useIsMobile, useSyncMobileViewport } from './lib/useIsMobile.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import MobileHomeLobby from './components/MobileHomeLobby.jsx';
 import DashboardGoals from './components/DashboardGoals.jsx';
@@ -11,6 +11,7 @@ import Leaderboard from './components/Leaderboard.jsx';
 import ArenaPvP from './components/ArenaPvP.jsx';
 import RulesModal from './components/RulesModal.jsx';
 import GoalActionOverlay from './components/GoalActionOverlay.jsx';
+import InstallAppBanner from './components/InstallAppBanner.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
 
 function readInitialRoomParam() {
@@ -26,6 +27,7 @@ function readInitialRoomParam() {
 export default function App() {
   const { t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
+  useSyncMobileViewport();
 
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
@@ -195,7 +197,7 @@ export default function App() {
     return (
       <div
         className={scanlines ? 'crt-scanlines' : ''}
-        style={{ height: isMobile ? '100dvh' : '100vh', display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center' }}
+        style={{ height: isMobile ? 'var(--app-height, 100dvh)' : '100vh', display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center' }}
       >
         <div className="font-arcade glow-cyan blink" style={{ fontSize: isMobile ? '0.72rem' : '0.9rem' }}>
           {t.booting}
@@ -243,7 +245,7 @@ export default function App() {
   // =========================================================================
   if (isMobile) {
     return (
-      <div className={scanlines ? 'crt-scanlines' : ''} style={{ height: '100dvh', overflow: 'hidden' }}>
+      <div className={scanlines ? 'crt-scanlines' : ''} style={{ height: 'var(--app-height, 100dvh)', width: '100%', overflow: 'hidden' }}>
         {toastEl}
         <GoalActionOverlay fx={goalActionFx} user={user} onDone={() => setGoalActionFx(null)} />
 
@@ -252,7 +254,8 @@ export default function App() {
         ) : (
           <div className="m-shell">
             {!inArenaMatch && (
-              <header className="m-topbar">
+              <>
+                <header className="m-topbar">
                 <div className="m-topbar-left" onClick={() => switchTab('home')}>
                   <div
                     className="m-mini-avatar"
@@ -266,6 +269,7 @@ export default function App() {
                       height={36}
                       scale={0.85}
                       showPedestal={false}
+                      minimalAura
                     />
                   </div>
                   <div className="m-topbar-identity">
@@ -312,6 +316,8 @@ export default function App() {
                   </button>
                 </div>
               </header>
+              <InstallAppBanner variant="bar" />
+              </>
             )}
 
             <main className="m-viewport">
@@ -493,6 +499,8 @@ export default function App() {
                   </button>
                 </div>
 
+                <InstallAppBanner variant="button" onAfterAction={() => setShowMobileSettings(false)} />
+
                 <button
                   type="button"
                   className="btn-arcade btn-sm"
@@ -549,6 +557,7 @@ export default function App() {
                   height={54}
                   scale={1.25}
                   showPedestal={false}
+                  minimalAura
                 />
               </div>
               <div>

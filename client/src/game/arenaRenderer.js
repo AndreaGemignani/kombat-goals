@@ -469,9 +469,9 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
     ctx.restore();
   }
 
-  // Draw fighters
+  // Draw fighters (3x high-definition 16-bit sprites, larger & punchier in combat!)
   for (const fighter of match.fighters) {
-    drawPixelFighter(ctx, { ...fighter, scale: 3.3 });
+    drawPixelFighter(ctx, { ...fighter, scale: 4.35 }, { heroAura: Boolean(fighter.stats?.hasAura || fighter.stats?.hasOverdrive) });
   }
 
   // Draw special projectiles
@@ -500,8 +500,11 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
     ctx.restore();
   }
 
-  // Draw Mortal Kombat HUD overlay
-  drawHud(ctx, match, fx, lang);
+  ctx.restore();
 
+  // Draw Mortal Kombat HUD overlay outside camera hit-shake so names/HP bars never clip!
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  drawHud(ctx, match, fx, lang);
   ctx.restore();
 }
