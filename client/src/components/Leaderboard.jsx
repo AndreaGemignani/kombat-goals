@@ -5,12 +5,13 @@ import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
+import GlobalChat from './GlobalChat.jsx';
 
-export default function Leaderboard({ currentUser, onChallengeRival }) {
+export default function Leaderboard({ currentUser, onChallengeRival, onNotify }) {
   const { t, localizeEvent } = useI18n();
   const isMobile = useIsMobile();
 
-  const [viewMode, setViewMode] = useState('rankings'); // rankings | feed
+  const [viewMode, setViewMode] = useState('chat'); // chat | rankings | feed
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
   const [feed, setFeed] = useState([]);
@@ -43,7 +44,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
 
   useEffect(() => {
     if (viewMode === 'rankings') loadLeaderboard(sortBy);
-    else loadFeed();
+    else if (viewMode === 'feed') loadFeed();
   }, [viewMode, sortBy]);
 
   const handleReact = async (eventId, reaction) => {
@@ -287,16 +288,28 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
   );
 
   // =========================================================================
-  // MOBILE CLAN HUB: RANKINGS CARDS + LIVE CLAN FEED WITH REACTIONS
+  // MOBILE CLAN HUB: GLOBAL CHAT (CLASH OF CLANS) + RANKINGS + CLAN FEED
   // =========================================================================
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* Top 2-Tab Switcher: RANKINGS | CLAN FEED */}
-        <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr 1fr' }}>
+        {/* Top 3-Tab Switcher: GLOBAL CHAT | RANKINGS | FEED */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          <button
+            type="button"
+            className={`m-seg-btn ${viewMode === 'chat' ? 'active-cyan' : ''}`}
+            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
+            onClick={() => {
+              sfx.click();
+              setViewMode('chat');
+            }}
+          >
+            {t.mClanTabChat}
+          </button>
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'rankings' ? 'active-gold' : ''}`}
+            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
             onClick={() => {
               sfx.click();
               setViewMode('rankings');
@@ -307,6 +320,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'feed' ? 'active-pink' : ''}`}
+            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
             onClick={() => {
               sfx.click();
               setViewMode('feed');
@@ -316,7 +330,11 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           </button>
         </div>
 
-        {viewMode === 'rankings' && (
+        {viewMode === 'chat' ? (
+          <GlobalChat currentUser={currentUser} onNotify={onNotify} />
+        ) : (
+          <>
+            {viewMode === 'rankings' && (
           <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', paddingTop: 5, paddingBottom: 6 }}>
             {[
               ['kombatScore', t.sortScore],
@@ -472,6 +490,8 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
             })
           )}
         </div>
+          </>
+        )}
 
         {compareModal}
       </div>
@@ -506,6 +526,16 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <button
               type="button"
+              className={`btn-arcade btn-sm ${viewMode === 'chat' ? 'btn-pink' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setViewMode('chat');
+              }}
+            >
+              {t.mClanTabChat}
+            </button>
+            <button
+              type="button"
               className={`btn-arcade btn-sm ${viewMode === 'rankings' ? 'btn-gold' : ''}`}
               onClick={() => {
                 sfx.click();
@@ -516,7 +546,7 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
             </button>
             <button
               type="button"
-              className={`btn-arcade btn-sm ${viewMode === 'feed' ? 'btn-pink' : ''}`}
+              className={`btn-arcade btn-sm ${viewMode === 'feed' ? 'btn-green' : ''}`}
               onClick={() => {
                 sfx.click();
                 setViewMode('feed');
@@ -527,7 +557,9 @@ export default function Leaderboard({ currentUser, onChallengeRival }) {
           </div>
         </div>
 
-        {viewMode === 'feed' ? (
+        {viewMode === 'chat' ? (
+          <GlobalChat currentUser={currentUser} onNotify={onNotify} />
+        ) : viewMode === 'feed' ? (
           renderFeedList()
         ) : (
           <>

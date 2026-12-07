@@ -208,6 +208,19 @@ const SQLITE_SCHEMA = [
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_reactions_event ON event_reactions(event_id)`,
+  `CREATE TABLE IF NOT EXISTS global_chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text',
+    message TEXT NOT NULL,
+    room_code TEXT,
+    stage TEXT,
+    challenge_status TEXT,
+    accepted_by_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_global_chat_id ON global_chat_messages(id DESC)`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -286,6 +299,18 @@ const POSTGRES_SCHEMA = [
     UNIQUE(event_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_reactions_event ON event_reactions(event_id)`,
+  `CREATE TABLE IF NOT EXISTS global_chat_messages (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'text',
+    message TEXT NOT NULL,
+    room_code TEXT,
+    stage TEXT,
+    challenge_status TEXT,
+    accepted_by_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_global_chat_id ON global_chat_messages(id DESC)`,
 ];
 
 let initialized = false;
@@ -431,6 +456,21 @@ export async function initDb() {
         r.pvp_losses,
         JSON.stringify(r.upgrades),
       ]);
+    }
+  }
+
+  // Seed 1 iconic welcome message in Global Chat if completely empty
+  const chatCnt = await db.get('SELECT COUNT(*) as cnt FROM global_chat_messages');
+  if (!chatCnt || Number(chatCnt.cnt) === 0) {
+    const shao = await db.get("SELECT id FROM users WHERE username = 'shao_bot'");
+    if (shao?.id) {
+      await db.run(
+        `INSERT INTO global_chat_messages (user_id, kind, message) VALUES (?, 'text', ?)`,
+        [
+          shao.id,
+          'Benvenuti nella Chat Globale! Parla con tutti i guerrieri e tocca ⚔ SFIDA per lanciare un duello live stile Clash of Clans!',
+        ]
+      );
     }
   }
 

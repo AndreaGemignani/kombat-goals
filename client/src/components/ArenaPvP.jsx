@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ARENA_STAGES, ARCHETYPES } from '@shared/constants.js';
 import { ARENA_H, ARENA_W, computeAiInput, createMatchState, stepMatch } from '@shared/combatCore.js';
-import { apiRequest, getStoredToken } from '../lib/api.js';
+import { apiRequest } from '../lib/api.js';
+import {
+  clearLiveMatchState,
+  sendLiveMessage,
+  subscribeLiveMessages,
+  useLiveSocket,
+} from '../lib/liveSocket.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
@@ -44,15 +50,16 @@ export default function ArenaPvP({
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
 
-  // Online PvP WebSocket state
-  const wsRef = useRef(null);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [lobbyRooms, setLobbyRooms] = useState([]);
-  const [activeRoom, setActiveRoom] = useState(null);
-  const [mySide, setMySide] = useState(null);
+  // Shared persistent Live WebSocket state (synced with Global Chat challenges!)
+  const live = useLiveSocket();
+  const wsConnected = live.connected && live.authed;
+  const lobbyRooms = live.lobbyRooms;
+  const activeRoom = live.activeRoom;
+  const mySide = live.mySide;
   const [joinCode, setJoinCode] = useState(initialRoomCode || '');
   const [wsError, setWsError] = useState('');
   const pendingAutoJoinRef = useRef(initialRoomCode || null);
+  const consumedMatchSeqRef = useRef(0);
 
   // Combat engine refs
   const canvasRef = useRef(null);
@@ -106,84 +113,61 @@ export default function ArenaPvP({
 
   const selectedRival = rivals.find((r) => r.id === Number(selectedRivalId)) || rivals[0] || null;
 
-  // WebSocket lifecycle for Online PvP mode
+  // Auto-join room from shared WhatsApp/Telegram link (?room=MK-XXXX) once live socket is authed
   useEffect(() => {
-    if (arenaMode !== 'pvp_online') {
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-      setWsConnected(false);
-      setActiveRoom(null);
-      setMySide(null);
-      return;
+    if (wsConnected && pendingAutoJoinRef.current) {
+      const code = pendingAutoJoinRef.current;
+      pendingAutoJoinRef.current = null;
+      sendLiveMessage({ type: 'join_room', code });
     }
+  }, [wsConnected, initialRoomCode]);
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setWsConnected(true);
+  // Instant transition when a live match starts (from Global Chat 1-Tap Challenge OR Arena Lobby!)
+  useEffect(() => {
+    const lm = live.liveMatch;
+    if (lm && lm.seq !== consumedMatchSeqRef.current) {
+      consumedMatchSeqRef.current = lm.seq;
+      sfx.fightGong();
+      triggerHaptic(30);
+      fxRef.current = new ArenaFxState();
+      onlineStateRef.current = lm.state;
+      setArenaMode('pvp_online');
+      setMatchResult(null);
       setWsError('');
-      ws.send(JSON.stringify({ type: 'auth', token: getStoredToken() }));
-    };
+      setInMatch(true);
+    }
+  }, [live.liveMatch]);
 
-    ws.onmessage = (event) => {
-      let msg;
-      try {
-        msg = JSON.parse(event.data);
-      } catch {
-        return;
-      }
+  // Refresh open rooms whenever entering Online PvP lobby
+  useEffect(() => {
+    if (arenaMode === 'pvp_online' && wsConnected) {
+      sendLiveMessage({ type: 'list_rooms' });
+    }
+  }, [arenaMode, wsConnected]);
 
-      if (msg.type === 'authed') {
-        setLobbyRooms(msg.rooms || []);
-        // Auto-join room from shared WhatsApp link (?room=MK-XXXX)!
-        if (pendingAutoJoinRef.current) {
-          const code = pendingAutoJoinRef.current;
-          pendingAutoJoinRef.current = null;
-          ws.send(JSON.stringify({ type: 'join_room', code }));
-        }
-      } else if (msg.type === 'lobby_rooms') {
-        setLobbyRooms(msg.rooms || []);
-      } else if (msg.type === 'room_joined') {
+  // Subscribe to real-time combat ticks & events over shared liveSocket
+  useEffect(() => {
+    return subscribeLiveMessages((msg) => {
+      if (msg.type === 'room_joined') {
         sfx.coin();
-        setActiveRoom(msg.room);
-        setMySide(msg.side);
         setWsError('');
-      } else if (msg.type === 'room_updated') {
-        setActiveRoom(msg.room);
       } else if (msg.type === 'room_left') {
-        setActiveRoom(null);
-        setMySide(null);
         setInMatch(false);
         onlineStateRef.current = null;
       } else if (msg.type === 'opponent_left') {
-        setActiveRoom(msg.room);
-        setMySide(1);
         setInMatch(false);
         onlineStateRef.current = null;
-        onNotify({
+        onNotify?.({
           tone: 'red',
           title: tRef.current.opponentLeftTitle,
           body: tRef.current.opponentLeftBody,
         });
-      } else if (msg.type === 'match_start') {
-        sfx.fightGong();
-        triggerHaptic(30);
-        fxRef.current = new ArenaFxState();
-        onlineStateRef.current = msg.state;
-        setActiveRoom(msg.room);
-        setMatchResult(null);
-        setInMatch(true);
       } else if (msg.type === 'match_state') {
         onlineStateRef.current = msg.state;
         if (msg.events?.length) {
           fxRef.current.processEvents(msg.events, sfx);
         }
       } else if (msg.type === 'match_finished') {
-        setActiveRoom(msg.room);
         const st = onlineStateRef.current;
         if (st) {
           const winner = st.fighters[msg.winnerSide - 1];
@@ -199,17 +183,8 @@ export default function ArenaPvP({
         sfx.downgrade();
         setWsError(msg.message);
       }
-    };
-
-    ws.onclose = () => {
-      setWsConnected(false);
-    };
-
-    return () => {
-      ws.close();
-      wsRef.current = null;
-    };
-  }, [arenaMode]);
+    });
+  }, [onMatchRecorded, onNotify]);
 
   // Keyboard bindings during active match
   useEffect(() => {
@@ -219,7 +194,7 @@ export default function ArenaPvP({
     }
 
     const sendOnlineInput = () => {
-      if (arenaMode !== 'pvp_online' || !wsRef.current || wsRef.current.readyState !== 1) return;
+      if (arenaMode !== 'pvp_online') return;
       const k = keysRef.current;
       const e1 = edgeP1Ref.current;
       const input = {
@@ -235,7 +210,7 @@ export default function ArenaPvP({
       e1.punch = false;
       e1.kick = false;
       e1.special = false;
-      wsRef.current.send(JSON.stringify({ type: 'input', input }));
+      sendLiveMessage({ type: 'input', input });
     };
 
     const onKeyDown = (e) => {
@@ -426,19 +401,17 @@ export default function ArenaPvP({
     setPressedPad((prev) => ({ ...prev, [action]: true }));
     setTimeout(() => setPressedPad((prev) => ({ ...prev, [action]: false })), 110);
 
-    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
+    if (arenaMode === 'pvp_online') {
       const k = keysRef.current;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'input',
-          input: {
-            left: Boolean(k.KeyA || k.ArrowLeft),
-            right: Boolean(k.KeyD || k.ArrowRight),
-            block: Boolean(k.KeyS || k.ArrowDown),
-            [action]: true,
-          },
-        })
-      );
+      sendLiveMessage({
+        type: 'input',
+        input: {
+          left: Boolean(k.KeyA || k.ArrowLeft),
+          right: Boolean(k.KeyD || k.ArrowRight),
+          block: Boolean(k.KeyS || k.ArrowDown),
+          [action]: true,
+        },
+      });
       edgeP1Ref.current[action] = false;
     }
   };
@@ -449,34 +422,30 @@ export default function ArenaPvP({
     keysRef.current.KeyD = Boolean(right);
     keysRef.current.KeyS = Boolean(block);
 
-    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'input',
-          input: {
-            left: Boolean(left),
-            right: Boolean(right),
-            block: Boolean(block),
-          },
-        })
-      );
+    if (arenaMode === 'pvp_online') {
+      sendLiveMessage({
+        type: 'input',
+        input: {
+          left: Boolean(left),
+          right: Boolean(right),
+          block: Boolean(block),
+        },
+      });
     }
   };
 
   const holdTouchMove = (keyCode, pressed) => {
     keysRef.current[keyCode] = pressed;
-    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
+    if (arenaMode === 'pvp_online') {
       const k = keysRef.current;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'input',
-          input: {
-            left: Boolean(k.KeyA),
-            right: Boolean(k.KeyD),
-            block: Boolean(k.KeyS),
-          },
-        })
-      );
+      sendLiveMessage({
+        type: 'input',
+        input: {
+          left: Boolean(k.KeyA),
+          right: Boolean(k.KeyD),
+          block: Boolean(k.KeyS),
+        },
+      });
     }
   };
 
@@ -520,14 +489,15 @@ export default function ArenaPvP({
     sfx.click();
     setInMatch(false);
     setMatchResult(null);
+    clearLiveMatchState();
     try {
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
       window.screen?.orientation?.unlock?.();
     } catch {}
-    if (arenaMode === 'pvp_online' && wsRef.current?.readyState === 1) {
-      wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
+    if (arenaMode === 'pvp_online') {
+      sendLiveMessage({ type: 'leave_room' });
     }
   };
 
@@ -794,7 +764,7 @@ export default function ArenaPvP({
                       className="btn-arcade btn-pink"
                       style={{ width: '100%' }}
                       disabled={!wsConnected}
-                      onClick={() => wsRef.current?.send(JSON.stringify({ type: 'create_room', stage }))}
+                      onClick={() => sendLiveMessage({ type: 'create_room', stage })}
                     >
                       {t.createRoomBtn}
                     </button>
@@ -816,7 +786,7 @@ export default function ArenaPvP({
                         type="button"
                         className="btn-arcade btn-gold btn-sm"
                         disabled={!wsConnected || !joinCode.trim()}
-                        onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: joinCode }))}
+                        onClick={() => sendLiveMessage({ type: 'join_room', code: joinCode })}
                       >
                         {t.joinBtn}
                       </button>
@@ -847,7 +817,7 @@ export default function ArenaPvP({
                             <button
                               type="button"
                               className="btn-arcade btn-green btn-sm"
-                              onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: r.code }))}
+                              onClick={() => sendLiveMessage({ type: 'join_room', code: r.code })}
                             >
                               {t.challengeRoomBtn}
                             </button>
@@ -870,7 +840,7 @@ export default function ArenaPvP({
                       type="button"
                       className="btn-arcade btn-red btn-sm"
                       style={{ padding: '6px 9px', fontSize: '0.5rem' }}
-                      onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
+                      onClick={() => sendLiveMessage({ type: 'leave_room' })}
                     >
                       {t.leaveBtn}
                     </button>
@@ -942,7 +912,7 @@ export default function ArenaPvP({
                     type="button"
                     className={`btn-arcade ${mySlot?.ready ? 'btn-red' : 'btn-green'}`}
                     disabled={!bothPresent}
-                    onClick={() => wsRef.current?.send(JSON.stringify({ type: 'ready', ready: !mySlot?.ready }))}
+                    onClick={() => sendLiveMessage({ type: 'ready', ready: !mySlot?.ready })}
                     style={{ width: '100%', padding: '13px 10px' }}
                   >
                     {!bothPresent ? t.waitOpponentBtn : mySlot?.ready ? t.cancelReadyBtn : t.readyFightBtn}
@@ -1346,7 +1316,7 @@ export default function ArenaPvP({
                   className="btn-arcade btn-pink"
                   style={{ width: '100%' }}
                   disabled={!wsConnected}
-                  onClick={() => wsRef.current?.send(JSON.stringify({ type: 'create_room', stage }))}
+                  onClick={() => sendLiveMessage({ type: 'create_room', stage })}
                 >
                   {t.createRoomBtn}
                 </button>
@@ -1367,7 +1337,7 @@ export default function ArenaPvP({
                     type="button"
                     className="btn-arcade btn-gold"
                     disabled={!wsConnected || !joinCode.trim()}
-                    onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: joinCode }))}
+                    onClick={() => sendLiveMessage({ type: 'join_room', code: joinCode })}
                   >
                     {t.joinBtn}
                   </button>
@@ -1399,7 +1369,7 @@ export default function ArenaPvP({
                         <button
                           type="button"
                           className="btn-arcade btn-green btn-sm"
-                          onClick={() => wsRef.current?.send(JSON.stringify({ type: 'join_room', code: r.code }))}
+                          onClick={() => sendLiveMessage({ type: 'join_room', code: r.code })}
                         >
                           {t.challengeRoomBtn}
                         </button>
@@ -1441,7 +1411,7 @@ export default function ArenaPvP({
                   <button
                     type="button"
                     className="btn-arcade btn-red btn-sm"
-                    onClick={() => wsRef.current?.send(JSON.stringify({ type: 'leave_room' }))}
+                    onClick={() => sendLiveMessage({ type: 'leave_room' })}
                   >
                     {t.leaveBtn}
                   </button>
@@ -1510,7 +1480,7 @@ export default function ArenaPvP({
                   type="button"
                   className={`btn-arcade ${mySlot?.ready ? 'btn-red' : 'btn-green'}`}
                   disabled={!bothPresent}
-                  onClick={() => wsRef.current?.send(JSON.stringify({ type: 'ready', ready: !mySlot?.ready }))}
+                  onClick={() => sendLiveMessage({ type: 'ready', ready: !mySlot?.ready })}
                   style={{ minWidth: 260, padding: '14px 20px' }}
                 >
                   {!bothPresent ? t.waitOpponentBtn : mySlot?.ready ? t.cancelReadyBtn : t.readyFightBtn}

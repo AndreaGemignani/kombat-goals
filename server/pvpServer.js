@@ -1,10 +1,12 @@
 import { WebSocketServer } from 'ws';
+import { db } from './db.js';
 import { verifyToken } from './auth.js';
-import { getUserById, recordMatchResult } from './gameLogic.js';
+import { getUserById, recordMatchResult, serializeUser } from './gameLogic.js';
 import { ARENA_STAGES } from '../shared/constants.js';
 import { createMatchState, stepMatch } from '../shared/combatCore.js';
 
 const rooms = new Map();
+let activeWss = null;
 
 function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -21,11 +23,40 @@ function safeSend(ws, payload) {
   }
 }
 
+export function getOnlinePlayerCount() {
+  if (!activeWss) return 0;
+  const ids = new Set();
+  for (const client of activeWss.clients) {
+    if (client.readyState === 1 && client.user?.id) {
+      ids.add(client.user.id);
+    }
+  }
+  return ids.size;
+}
+
+function broadcastToAllAuthed(wss, payload) {
+  if (!wss) return;
+  const raw = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    if (client.readyState === 1 && client.user) {
+      client.send(raw);
+    }
+  }
+}
+
+function broadcastPresence(wss) {
+  broadcastToAllAuthed(wss, {
+    type: 'chat_presence',
+    onlineCount: getOnlinePlayerCount(),
+  });
+}
+
 function serializeRoom(room) {
   return {
     code: room.code,
     stage: room.stage,
     status: room.status,
+    fromChat: Boolean(room.fromChat),
     players: [1, 2].map((side) => {
       const slot = room.slots[side];
       if (!slot) return null;
@@ -41,6 +72,107 @@ function serializeRoom(room) {
       };
     }),
   };
+}
+
+function serializeChatRow(row) {
+  const userObj = serializeUser({
+    id: row.user_id,
+    username: row.username,
+    display_name: row.display_name,
+    archetype: row.archetype,
+    points: row.points,
+    total_points_earned: row.total_points_earned,
+    total_points_lost: row.total_points_lost,
+    xp: row.xp,
+    streak: row.streak,
+    best_streak: row.best_streak,
+    goals_completed: row.goals_completed,
+    goals_failed: row.goals_failed,
+    downgrade_count: row.downgrade_count,
+    pvp_wins: row.pvp_wins,
+    pvp_losses: row.pvp_losses,
+    upgrades_json: row.upgrades_json,
+    is_bot: row.is_bot,
+    created_at: row.user_created_at || row.created_at,
+  });
+
+  let challengeStatus = row.challenge_status || null;
+  if (row.kind === 'challenge' && row.room_code) {
+    const liveRoom = rooms.get(row.room_code);
+    if (challengeStatus === 'open' && (!liveRoom || liveRoom.status !== 'waiting')) {
+      challengeStatus = liveRoom?.status === 'active' ? 'active' : 'expired';
+    } else if (challengeStatus === 'active' && (!liveRoom || liveRoom.status !== 'active')) {
+      challengeStatus = liveRoom?.status === 'finished' ? 'finished' : 'expired';
+    }
+  }
+
+  return {
+    id: Number(row.id),
+    userId: Number(row.user_id),
+    username: userObj.username,
+    displayName: userObj.displayName,
+    archetype: userObj.archetype,
+    isBot: userObj.isBot,
+    streak: userObj.streak,
+    upgrades: userObj.upgrades,
+    stats: userObj.stats,
+    kind: row.kind || 'text',
+    message: row.message || '',
+    roomCode: row.room_code || null,
+    stage: row.stage || 'neon_pit',
+    challengeStatus,
+    acceptedByName: row.accepted_by_name || null,
+    createdAt: row.created_at,
+  };
+}
+
+async function getChatMessageById(id) {
+  const row = await db.get(
+    `SELECT m.*, u.username, u.display_name, u.archetype, u.points, u.total_points_earned,
+            u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
+            u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
+            u.is_bot, u.created_at AS user_created_at
+     FROM global_chat_messages m
+     JOIN users u ON u.id = m.user_id
+     WHERE m.id = ?`,
+    [id]
+  );
+  return row ? serializeChatRow(row) : null;
+}
+
+export async function getRecentChatMessages(limit = 50) {
+  const rows = await db.all(
+    `SELECT m.*, u.username, u.display_name, u.archetype, u.points, u.total_points_earned,
+            u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
+            u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
+            u.is_bot, u.created_at AS user_created_at
+     FROM global_chat_messages m
+     JOIN users u ON u.id = m.user_id
+     ORDER BY m.id DESC
+     LIMIT ?`,
+    [limit]
+  );
+  return rows.reverse().map(serializeChatRow);
+}
+
+async function updateChatChallengeStatus(chatMessageId, status, acceptedByName, wss) {
+  if (!chatMessageId) return;
+  try {
+    if (acceptedByName !== undefined) {
+      await db.run(
+        `UPDATE global_chat_messages SET challenge_status = ?, accepted_by_name = ? WHERE id = ?`,
+        [status, acceptedByName, chatMessageId]
+      );
+    } else {
+      await db.run(`UPDATE global_chat_messages SET challenge_status = ? WHERE id = ?`, [status, chatMessageId]);
+    }
+    const updated = await getChatMessageById(chatMessageId);
+    if (updated) {
+      broadcastToAllAuthed(wss, { type: 'chat_message_updated', message: updated });
+    }
+  } catch (err) {
+    console.error('[CHAT] Failed to update challenge status:', err.message);
+  }
 }
 
 function broadcastRoomList(wss) {
@@ -59,11 +191,10 @@ function broadcastRoomList(wss) {
 }
 
 function broadcastToRoom(room, payload) {
-  const raw = JSON.stringify(payload);
   for (const side of [1, 2]) {
     const slot = room.slots[side];
     if (slot?.ws && slot.ws.readyState === 1) {
-      slot.ws.send(raw);
+      slot.ws.send(JSON.stringify({ ...payload, yourSide: side }));
     }
   }
 }
@@ -86,6 +217,10 @@ async function startRoomMatch(room, wss) {
   room.slots[2].input = {};
 
   room.match = createMatchState(p1, p2, room.stage);
+  if (room.chatMessageId) {
+    await updateChatChallengeStatus(room.chatMessageId, 'active', p2.displayName, wss);
+  }
+
   broadcastToRoom(room, {
     type: 'match_start',
     room: serializeRoom(room),
@@ -137,6 +272,8 @@ async function startRoomMatch(room, wss) {
       room.status = 'finished';
       const f1 = room.match.fighters[0];
       const f2 = room.match.fighters[1];
+      const winnerName = room.match.winnerSide === 1 ? f1.name : f2.name;
+
       recordMatchResult({
         mode: 'pvp_online',
         stage: room.stage,
@@ -151,6 +288,10 @@ async function startRoomMatch(room, wss) {
         p2Rounds: f2.roundsWon,
         fatality: room.match.fatalityExecuted,
       }).catch((err) => console.error('[PvP] Failed to record match:', err.message));
+
+      if (room.chatMessageId) {
+        updateChatChallengeStatus(room.chatMessageId, 'finished', winnerName, wss).catch(() => {});
+      }
 
       if (room.slots[1]) room.slots[1].ready = false;
       if (room.slots[2]) room.slots[2].ready = false;
@@ -181,8 +322,14 @@ function leaveCurrentRoom(ws, wss) {
   stopRoomLoop(room);
   const remainingSide = room.slots[1] ? 1 : room.slots[2] ? 2 : null;
   if (!remainingSide) {
+    if (room.chatMessageId && room.status !== 'finished') {
+      updateChatChallengeStatus(room.chatMessageId, 'expired', undefined, wss).catch(() => {});
+    }
     rooms.delete(code);
   } else {
+    if (room.chatMessageId && room.status === 'active') {
+      updateChatChallengeStatus(room.chatMessageId, 'expired', undefined, wss).catch(() => {});
+    }
     room.status = 'waiting';
     room.match = null;
     room.slots[remainingSide].ready = false;
@@ -201,11 +348,14 @@ function leaveCurrentRoom(ws, wss) {
 
 export function attachPvpServer(httpServer) {
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  activeWss = wss;
 
   wss.on('connection', (ws) => {
     ws.user = null;
     ws.roomCode = null;
     ws.side = null;
+    ws.lastChatAt = 0;
+    ws.lastChallengeAt = 0;
 
     ws.on('message', async (rawData) => {
       let msg;
@@ -230,13 +380,140 @@ export function attachPvpServer(httpServer) {
           for (const r of rooms.values()) {
             if (r.status === 'waiting') openRooms.push(serializeRoom(r));
           }
-          return safeSend(ws, { type: 'authed', user, rooms: openRooms });
+          const chatMessages = await getRecentChatMessages(50);
+          safeSend(ws, {
+            type: 'authed',
+            user,
+            rooms: openRooms,
+            chatMessages,
+            onlineCount: getOnlinePlayerCount(),
+          });
+          broadcastPresence(wss);
+          return;
         }
 
         if (!ws.user) {
           return safeSend(ws, { type: 'error', message: 'Autenticazione richiesta prima di entrare in Arena.' });
         }
 
+        // =====================================================================
+        // GLOBAL CLASH-OF-CLANS CHAT & 1-TAP LIVE CHALLENGES
+        // =====================================================================
+        if (msg.type === 'chat_history') {
+          const chatMessages = await getRecentChatMessages(50);
+          return safeSend(ws, {
+            type: 'chat_history',
+            messages: chatMessages,
+            onlineCount: getOnlinePlayerCount(),
+          });
+        }
+
+        if (msg.type === 'chat_send') {
+          const now = Date.now();
+          if (now - ws.lastChatAt < 350) return;
+          ws.lastChatAt = now;
+
+          const text = String(msg.message || '').trim().slice(0, 220);
+          if (!text) return;
+
+          const info = await db.run(
+            `INSERT INTO global_chat_messages (user_id, kind, message) VALUES (?, 'text', ?)`,
+            [ws.user.id, text]
+          );
+          const created = await getChatMessageById(info.lastInsertRowid);
+          if (created) {
+            broadcastToAllAuthed(wss, { type: 'chat_message', message: created });
+          }
+          return;
+        }
+
+        if (msg.type === 'chat_challenge_create') {
+          const now = Date.now();
+          if (now - ws.lastChallengeAt < 500) return;
+          ws.lastChallengeAt = now;
+
+          leaveCurrentRoom(ws, wss);
+          const freshUser = (await getUserById(ws.user.id)) || ws.user;
+          ws.user = freshUser;
+
+          const stageExists = ARENA_STAGES.some((s) => s.id === msg.stage);
+          const stageId = stageExists ? msg.stage : 'neon_pit';
+          const taunt = String(msg.message || '').trim().slice(0, 120) || 'Chi accetta la mia sfida? ⚔';
+          const code = generateRoomCode();
+
+          const info = await db.run(
+            `INSERT INTO global_chat_messages (user_id, kind, message, room_code, stage, challenge_status)
+             VALUES (?, 'challenge', ?, ?, ?, 'open')`,
+            [freshUser.id, taunt, code, stageId]
+          );
+
+          const room = {
+            code,
+            stage: stageId,
+            status: 'waiting',
+            fromChat: true,
+            chatMessageId: info.lastInsertRowid,
+            slots: {
+              1: { ws, user: freshUser, ready: true, input: {} },
+              2: null,
+            },
+            match: null,
+            interval: null,
+          };
+          rooms.set(code, room);
+          ws.roomCode = code;
+          ws.side = 1;
+
+          const card = await getChatMessageById(info.lastInsertRowid);
+          safeSend(ws, { type: 'room_joined', side: 1, room: serializeRoom(room) });
+          if (card) {
+            broadcastToAllAuthed(wss, { type: 'chat_message', message: card });
+          }
+          broadcastRoomList(wss);
+          return;
+        }
+
+        if (msg.type === 'chat_challenge_cancel') {
+          leaveCurrentRoom(ws, wss);
+          return safeSend(ws, { type: 'room_left' });
+        }
+
+        if (msg.type === 'chat_challenge_accept') {
+          const code = String(msg.roomCode || '').trim().toUpperCase();
+          const room = rooms.get(code);
+          if (!room || room.status !== 'waiting' || room.slots[2]) {
+            const staleRow = await db.get(
+              `SELECT id FROM global_chat_messages WHERE room_code = ? AND kind = 'challenge' ORDER BY id DESC LIMIT 1`,
+              [code]
+            );
+            if (staleRow?.id) {
+              await updateChatChallengeStatus(staleRow.id, 'expired', undefined, wss);
+            }
+            return safeSend(ws, { type: 'error', message: 'Sfida già accettata o scaduta!' });
+          }
+
+          if (room.slots[1]?.user?.id === ws.user.id) {
+            return safeSend(ws, { type: 'error', message: 'Non puoi accettare la tua stessa sfida!' });
+          }
+
+          leaveCurrentRoom(ws, wss);
+          const freshUser = (await getUserById(ws.user.id)) || ws.user;
+          ws.user = freshUser;
+
+          room.slots[1].ready = true;
+          room.slots[2] = { ws, user: freshUser, ready: true, input: {} };
+          ws.roomCode = code;
+          ws.side = 2;
+
+          safeSend(ws, { type: 'room_joined', side: 2, room: serializeRoom(room) });
+          // Instant Clash-of-Clans Friendly Challenge launch: BOTH players jump straight into live match!
+          await startRoomMatch(room, wss);
+          return;
+        }
+
+        // =====================================================================
+        // CLASSIC ARENA PVP ROOMS
+        // =====================================================================
         if (msg.type === 'list_rooms') {
           const openRooms = [];
           for (const r of rooms.values()) {
@@ -255,6 +532,8 @@ export function attachPvpServer(httpServer) {
             code,
             stage: stageExists ? msg.stage : 'neon_pit',
             status: 'waiting',
+            fromChat: false,
+            chatMessageId: null,
             slots: {
               1: { ws, user: freshUser, ready: false, input: {} },
               2: null,
@@ -346,6 +625,7 @@ export function attachPvpServer(httpServer) {
 
     ws.on('close', () => {
       leaveCurrentRoom(ws, wss);
+      broadcastPresence(wss);
     });
   });
 

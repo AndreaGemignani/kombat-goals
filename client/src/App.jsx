@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api.js';
+import {
+  connectLiveSocket,
+  disconnectLiveSocket,
+  sendLiveMessage,
+  subscribeLiveMessages,
+  useLiveSocket,
+} from './lib/liveSocket.js';
 import { LangToggleButton, useI18n } from './lib/i18n.jsx';
 import { sfx } from './lib/sound.js';
 import { triggerHaptic, useIsMobile, useSyncMobileViewport } from './lib/useIsMobile.js';
@@ -57,6 +64,7 @@ export default function App() {
   const [showMobileSettings, setShowMobileSettings] = useState(false);
   const [inArenaMatch, setInArenaMatch] = useState(false);
   const [toast, setToast] = useState(null);
+  const live = useLiveSocket();
 
   const notify = useCallback((payload) => {
     setToast({ id: Date.now(), ...payload });
@@ -174,8 +182,32 @@ export default function App() {
     }
   };
 
+  // Maintain one persistent authenticated WebSocket for Global Chat + Instant Challenges + Live PvP
+  useEffect(() => {
+    if (user) {
+      connectLiveSocket(getStoredToken());
+    } else {
+      disconnectLiveSocket();
+    }
+  }, [user]);
+
+  // If ANY live PvP match starts (e.g. someone accepted our Clash-of-Clans challenge in Global Chat!),
+  // immediately switch to Arena so BOTH fighters jump straight into 60fps combat!
+  useEffect(() => {
+    if (!user) return undefined;
+    return subscribeLiveMessages((msg) => {
+      if (msg.type === 'match_start') {
+        setActiveTab('arena');
+      } else if (msg.type === 'error' && activeTab !== 'arena') {
+        sfx.downgrade();
+        notify({ tone: 'red', title: t.errorTitle, body: translateError(msg.message) });
+      }
+    });
+  }, [user, activeTab, notify, t, translateError]);
+
   const handleLogout = () => {
     sfx.click();
+    disconnectLiveSocket();
     setShowMobileSettings(false);
     setInArenaMatch(false);
     setStoredToken(null);
@@ -198,6 +230,39 @@ export default function App() {
   };
 
   const activeGoalCount = goals.filter((g) => g.status === 'active').length;
+  const openChatChallenge =
+    live.activeRoom && live.activeRoom.fromChat && live.activeRoom.status === 'waiting'
+      ? live.activeRoom
+      : null;
+
+  const openChallengeBar = openChatChallenge && activeTab !== 'leaderboard' && !inArenaMatch && (
+    <div className="m-challenge-wait-bar">
+      <span className="font-arcade glow-gold" style={{ fontSize: '0.48rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        ⏳ {t.mChatWaitingBanner(openChatChallenge.code)}
+      </span>
+      <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+        <button
+          type="button"
+          className="btn-arcade btn-sm"
+          style={{ padding: '4px 7px', fontSize: '0.44rem' }}
+          onClick={() => switchTab('leaderboard')}
+        >
+          💬 CHAT
+        </button>
+        <button
+          type="button"
+          className="btn-arcade btn-red btn-sm"
+          style={{ padding: '4px 7px', fontSize: '0.44rem' }}
+          onClick={() => {
+            sfx.click();
+            sendLiveMessage({ type: 'chat_challenge_cancel' });
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
 
   const switchTab = (tab) => {
     sfx.click();
@@ -330,6 +395,7 @@ export default function App() {
                 </div>
               </header>
               <InstallAppBanner variant="bar" />
+              {openChallengeBar}
               </>
             )}
 
@@ -396,7 +462,7 @@ export default function App() {
               )}
 
               {activeTab === 'leaderboard' && (
-                <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} />
+                <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} onNotify={notify} />
               )}
             </main>
 
@@ -668,6 +734,8 @@ export default function App() {
             </button>
           </nav>
 
+          {openChallengeBar && <div style={{ marginBottom: 12 }}>{openChallengeBar}</div>}
+
           <main>
             {activeTab === 'goals' && (
               <DashboardGoals
@@ -710,7 +778,7 @@ export default function App() {
             )}
 
             {activeTab === 'leaderboard' && (
-              <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} />
+              <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} onNotify={notify} />
             )}
           </main>
         </div>

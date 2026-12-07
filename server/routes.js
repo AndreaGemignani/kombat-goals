@@ -18,6 +18,7 @@ import {
 } from './gameLogic.js';
 import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
 import { getTelegramBotStatus } from './telegramBot.js';
+import { getOnlinePlayerCount, getRecentChatMessages } from './pvpServer.js';
 
 export const router = express.Router();
 
@@ -243,6 +244,16 @@ router.get('/leaderboard', async (req, res) => {
     const sortBy = String(req.query.sort || 'kombatScore');
     const players = await getLeaderboard(sortBy);
     res.json({ players });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Global Clash-of-Clans Chat history + live online count
+router.get('/chat', async (_req, res) => {
+  try {
+    const messages = await getRecentChatMessages(50);
+    res.json({ messages, onlineCount: getOnlinePlayerCount() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -196,6 +196,128 @@
   }
 }
 
+/* =========================================================================
+   CLASH-OF-CLANS GLOBAL CHAT + LIVE 1-TAP CHALLENGE CARDS (MOBILE & DESKTOP)
+   ========================================================================= */
+.m-challenge-wait-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  background: linear-gradient(90deg, rgba(46, 26, 4, 0.96), rgba(38, 8, 28, 0.96));
+  border-bottom: 1.5px solid var(--neon-gold);
+  z-index: 24;
+}
+
+.m-chat-shell {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.d-chat-shell {
+  height: 540px;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid #36235e;
+  background: #070311;
+  overflow: hidden;
+}
+
+.m-chat-header-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(10, 5, 22, 0.96);
+  border-bottom: 1px solid #2b1a4f;
+}
+
+.m-online-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px currentColor;
+  flex-shrink: 0;
+}
+
+.m-chat-challenge-drawer {
+  flex: 0 0 auto;
+  padding: 9px 10px;
+  background: linear-gradient(180deg, rgba(36, 12, 54, 0.98), rgba(14, 7, 28, 0.98));
+  border-bottom: 2px solid var(--neon-gold);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+}
+
+.m-chat-stream {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-chat-bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  background: rgba(14, 8, 30, 0.92);
+  border: 1.5px solid #2c1c52;
+}
+
+.m-chat-bubble.is-me {
+  background: rgba(34, 12, 42, 0.92);
+  border-color: rgba(255, 42, 133, 0.55);
+}
+
+.m-chat-challenge-card {
+  padding: 9px 10px;
+  background: linear-gradient(180deg, rgba(28, 12, 48, 0.96), rgba(11, 5, 24, 0.98));
+  border: 2px solid var(--neon-gold);
+  box-shadow: 0 0 18px rgba(255, 208, 0, 0.22);
+}
+
+.m-chat-challenge-card.state-open {
+  border-color: var(--neon-gold);
+  box-shadow: 0 0 20px rgba(255, 208, 0, 0.35), inset 0 0 12px rgba(255, 42, 133, 0.16);
+}
+
+.m-chat-challenge-card.state-active {
+  border-color: var(--neon-pink);
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.35);
+}
+
+.m-chat-challenge-card.state-finished {
+  border-color: rgba(57, 255, 20, 0.55);
+  opacity: 0.92;
+}
+
+.m-chat-challenge-card.state-expired {
+  border-color: #36235e;
+  opacity: 0.62;
+  box-shadow: none;
+}
+
+.m-chat-composer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  background: rgba(11, 6, 24, 0.98);
+  border-top: 2px solid #2f1f54;
+}
+
 /* Responsive Hero Canvas Stage Wrapper (zero clipping in Safari/Chrome browser bars!) */
 .m-hero-canvas-wrap {
   flex: 1 1 0;

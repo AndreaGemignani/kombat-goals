@@ -309,6 +309,51 @@ try {
   ws1.close();
   ws2.close();
 
+  console.log('9b. Global Clash-of-Clans Chat & 1-Tap Instant Challenge Match via WebSocket...');
+  const cws1 = await connectWs();
+  const cws2 = await connectWs();
+  const ca1 = waitForMsg(cws1, 'authed');
+  const ca2 = waitForMsg(cws2, 'authed');
+  cws1.send(JSON.stringify({ type: 'auth', token: token1 }));
+  cws2.send(JSON.stringify({ type: 'auth', token: token2 }));
+  const [authed1, authed2] = await Promise.all([ca1, ca2]);
+  assert.ok(Array.isArray(authed1.chatMessages), 'Authed payload must include Global Chat history');
+  assert.ok(authed2.onlineCount >= 2, 'Online presence count must reflect connected fighters');
+
+  const chatRecvP = waitForMsg(cws2, 'chat_message');
+  cws1.send(JSON.stringify({ type: 'chat_send', message: 'Chi vuole combattere ora?' }));
+  const chatRecv = await chatRecvP;
+  assert.equal(chatRecv.message.kind, 'text');
+  assert.equal(chatRecv.message.message, 'Chi vuole combattere ora?');
+
+  // Verify REST /api/chat returns persisted Global Chat history
+  const restChat = await api('/api/chat');
+  assert.equal(restChat.status, 200);
+  assert.ok(restChat.data.messages.some((m) => m.message === 'Chi vuole combattere ora?'));
+
+  // Player 1 posts a Clash-of-Clans Friendly Challenge card in Global Chat
+  const chalRecvP = waitForMsg(cws2, 'chat_message');
+  cws1.send(JSON.stringify({ type: 'chat_challenge_create', stage: 'cyber_dojo', message: '1v1 subito!' }));
+  const chalRecv = await chalRecvP;
+  assert.equal(chalRecv.message.kind, 'challenge');
+  assert.equal(chalRecv.message.challengeStatus, 'open');
+  const chatRoomCode = chalRecv.message.roomCode;
+  assert.ok(chatRoomCode && chatRoomCode.startsWith('MK-'));
+
+  // Player 2 taps Accept -> BOTH Player 1 and Player 2 IMMEDIATELY receive match_start!
+  const instantStart1P = waitForMsg(cws1, 'match_start');
+  const instantStart2P = waitForMsg(cws2, 'match_start');
+  const cardActiveP = waitForMsg(cws1, 'chat_message_updated');
+  cws2.send(JSON.stringify({ type: 'chat_challenge_accept', roomCode: chatRoomCode }));
+  const [inst1, inst2, cardActive] = await Promise.all([instantStart1P, instantStart2P, cardActiveP]);
+  assert.equal(inst1.yourSide, 1);
+  assert.equal(inst2.yourSide, 2);
+  assert.equal(inst1.room.stage, 'cyber_dojo');
+  assert.equal(cardActive.message.challengeStatus, 'active');
+
+  cws1.close();
+  cws2.close();
+
   console.log('10. Telegram Bot commands (/play, /rank, /feed, /sfida, /install, /rules, group mode & webhook security)...');
   const { processTelegramUpdate, getTelegramWebhookSecret } = await import('../server/telegramBot.js');
   const sentCalls = [];
