@@ -77,6 +77,66 @@ export function useSyncMobileViewport() {
   }, []);
 }
 
+export function useIsPortraitViewport() {
+  const [isPortrait, setIsPortrait] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return window.innerHeight > window.innerWidth;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const check = () => {
+      const vv = window.visualViewport;
+      const w = vv?.width || window.innerWidth;
+      const h = vv?.height || window.innerHeight;
+      setIsPortrait(h > w);
+    };
+    check();
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    window.visualViewport?.addEventListener('resize', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+      window.visualViewport?.removeEventListener('resize', check);
+    };
+  }, []);
+
+  return isPortrait;
+}
+
+export async function enterBattleLandscape() {
+  if (typeof window === 'undefined') return;
+  try {
+    const isTg = Boolean(window.Telegram?.WebApp?.initData);
+    if (!isTg && !document.fullscreenElement && document.documentElement?.requestFullscreen) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+    }
+  } catch {}
+  try {
+    if (window.screen?.orientation?.lock) {
+      await window.screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch {}
+}
+
+export async function exitBattleLandscape() {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.screen?.orientation?.lock) {
+      await window.screen.orientation.lock('portrait').catch(() => {});
+    }
+  } catch {}
+  try {
+    window.screen?.orientation?.unlock?.();
+  } catch {}
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen().catch(() => {});
+    }
+  } catch {}
+}
+
 export function triggerHaptic(ms = 14) {
   // Real iPhone Taptic Engine & Android haptics when running inside Telegram Mini App!
   if (triggerTelegramHaptic(ms >= 24 ? 'heavy' : ms >= 15 ? 'medium' : 'light')) {

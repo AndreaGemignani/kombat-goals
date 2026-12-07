@@ -3,7 +3,7 @@ import { triggerHaptic } from '../lib/useIsMobile.js';
 
 // Smooth continuous sliding thumb pad for mobile fighting (slide left <-> right seamlessly,
 // slide UP to jump, slide DOWN to block — never lose control while thumb stays down!)
-export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLIDE' }) {
+export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLIDE', rotated90 = false }) {
   const baseRef = useRef(null);
   const pointerIdRef = useRef(null);
   const jumpArmedRef = useRef(true);
@@ -29,8 +29,11 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    let dx = clientX - cx;
-    let dy = clientY - cy;
+    const rawX = clientX - cx;
+    const rawY = clientY - cy;
+    // Exact inverse 90deg clockwise rotation when Virtual Landscape CSS transform is active on portrait iPhone!
+    let dx = rotated90 ? rawY : rawX;
+    let dy = rotated90 ? -rawX : rawY;
 
     const dist = Math.hypot(dx, dy);
     if (dist > MAX_RADIUS) {

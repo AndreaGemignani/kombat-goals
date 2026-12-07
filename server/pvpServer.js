@@ -65,6 +65,7 @@ function serializeRoom(room) {
         userId: slot.user.id,
         username: slot.user.username,
         displayName: slot.user.displayName,
+        playerTag: slot.user.playerTag,
         archetype: slot.user.archetype,
         stats: slot.user.stats,
         upgrades: slot.user.upgrades,
@@ -79,6 +80,7 @@ function serializeChatRow(row) {
     id: row.user_id,
     username: row.username,
     display_name: row.display_name,
+    player_tag: row.player_tag,
     archetype: row.archetype,
     points: row.points,
     total_points_earned: row.total_points_earned,
@@ -111,6 +113,7 @@ function serializeChatRow(row) {
     userId: Number(row.user_id),
     username: userObj.username,
     displayName: userObj.displayName,
+    playerTag: userObj.playerTag,
     archetype: userObj.archetype,
     isBot: userObj.isBot,
     streak: userObj.streak,
@@ -128,7 +131,7 @@ function serializeChatRow(row) {
 
 async function getChatMessageById(id) {
   const row = await db.get(
-    `SELECT m.*, u.username, u.display_name, u.archetype, u.points, u.total_points_earned,
+    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.points, u.total_points_earned,
             u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
             u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
             u.is_bot, u.created_at AS user_created_at
@@ -142,7 +145,7 @@ async function getChatMessageById(id) {
 
 export async function getRecentChatMessages(limit = 50) {
   const rows = await db.all(
-    `SELECT m.*, u.username, u.display_name, u.archetype, u.points, u.total_points_earned,
+    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.points, u.total_points_earned,
             u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
             u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
             u.is_bot, u.created_at AS user_created_at

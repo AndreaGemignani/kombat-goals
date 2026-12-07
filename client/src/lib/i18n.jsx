@@ -428,6 +428,14 @@ export const TRANSLATIONS = {
     mChatSendBtn: '➤ INVIA',
     mChatEmpty: 'Nessun messaggio ancora. Scrivi o lancia la prima sfida!',
     mChatOfflineErr: 'Connessione Chat in corso... riprova tra 1 secondo.',
+    mProfileTitle: '🪪 PROFILO GUERRIERO',
+    mProfileTagCopied: 'CODICE TAG COPIATO!',
+    mProfileCopyTagHint: 'Tocca per copiare il codice univoco',
+    mProfileTapHint: 'Tocca per vedere profilo e codice #TAG',
+    mProfileGoalsLabel: 'OBIETTIVI',
+    mGlobalRankHint: 'CLASSIFICA GLOBALE (tocca per #TAG)',
+    mRotateLandBtn: '↻ ORIZZ.',
+    mRotateVertBtn: '📱 VERT.',
   },
 
   en: {
@@ -842,6 +850,14 @@ export const TRANSLATIONS = {
     mChatSendBtn: '➤ SEND',
     mChatEmpty: 'No messages yet. Say hi or drop the first challenge!',
     mChatOfflineErr: 'Connecting to Global Chat... try again in a second.',
+    mProfileTitle: '🪪 FIGHTER PROFILE',
+    mProfileTagCopied: 'PLAYER TAG COPIED!',
+    mProfileCopyTagHint: 'Tap to copy unique tag',
+    mProfileTapHint: 'Tap to inspect profile & #TAG',
+    mProfileGoalsLabel: 'GOALS',
+    mGlobalRankHint: 'GLOBAL RANKING (tap for #TAG)',
+    mRotateLandBtn: '↻ LAND.',
+    mRotateVertBtn: '📱 VERT.',
   },
 };
 

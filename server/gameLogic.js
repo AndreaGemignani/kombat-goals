@@ -35,6 +35,7 @@ export function serializeUser(row) {
     id: Number(row.id),
     username: row.username,
     displayName: row.display_name,
+    playerTag: row.player_tag || `#KG${String(row.id || 0).padStart(4, '0')}`,
     archetype: row.archetype,
     archetypeInfo,
     points: Number(row.points),
@@ -493,7 +494,7 @@ export async function getLeaderboard(sortBy = 'kombatScore') {
 export async function getClanFeed(viewerUserId = null, limit = 30) {
   const rows = await db.all(
     `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.created_at,
-            u.username, u.display_name, u.archetype, u.is_bot, u.streak, u.upgrades_json
+            u.username, u.display_name, u.player_tag, u.archetype, u.is_bot, u.streak, u.upgrades_json
      FROM events_log e
      JOIN users u ON u.id = e.user_id
      ORDER BY e.id DESC
@@ -529,6 +530,7 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
       userId: Number(row.user_id),
       username: row.username,
       displayName: row.display_name,
+      playerTag: row.player_tag || `#KG${String(row.user_id || 0).padStart(4, '0')}`,
       archetype: row.archetype,
       isBot: Boolean(row.is_bot),
       streak: Number(row.streak || 0),

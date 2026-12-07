@@ -86,6 +86,7 @@ try {
   assert.equal(reg1.status, 201);
   assert.equal(reg1.data.user.points, 100);
   assert.equal(reg1.data.user.archetype, 'scorch_wraith');
+  assert.match(reg1.data.user.playerTag, /^#KG[A-Z0-9]{4}$/, 'Player must receive unique #KGXXXX tag');
   const token1 = reg1.data.token;
 
   const reg2 = await api('/api/auth/register', {

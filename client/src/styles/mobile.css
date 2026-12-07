@@ -318,6 +318,83 @@
   border-top: 2px solid #2f1f54;
 }
 
+.m-chat-name-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline dotted rgba(255, 255, 255, 0.25);
+  text-underline-offset: 2px;
+}
+
+/* Ultra-Light Clash-of-Clans Single-Line Global Ranking */
+.m-rank-slim-list {
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 5, 22, 0.92);
+  border: 1.5px solid #2a1a4e;
+}
+
+.m-rank-slim-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 8px;
+  font-family: var(--font-arcade);
+  font-size: 0.4rem;
+  color: #94a3b8;
+  background: rgba(7, 4, 15, 0.96);
+  border-bottom: 1px solid #2b1a4f;
+}
+
+.m-rank-slim-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(47, 31, 84, 0.55);
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.m-rank-slim-row:last-child {
+  border-bottom: none;
+}
+
+.m-rank-slim-row:active {
+  background: rgba(0, 240, 255, 0.08);
+}
+
+.m-rank-slim-row.is-me {
+  background: rgba(255, 42, 133, 0.11);
+  border-left: 2px solid var(--neon-pink);
+}
+
+/* Clash-of-Clans Hidden #TAG Profile Pill & Stat Boxes */
+.m-player-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid var(--neon-cyan);
+  color: var(--neon-cyan);
+  font-family: var(--font-arcade);
+  font-size: 0.46rem;
+  cursor: pointer;
+}
+
+.m-profile-stat-box {
+  background: #090514;
+  border: 1px solid #2f1f54;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 /* Responsive Hero Canvas Stage Wrapper (zero clipping in Safari/Chrome browser bars!) */
 .m-hero-canvas-wrap {
   flex: 1 1 0;
@@ -1351,4 +1428,89 @@
     grid-template-rows: clamp(50px, 15vh, 60px) clamp(40px, 12vh, 46px);
     gap: 6px;
   }
+}
+
+/* AUTO-LANDSCAPE VIRTUAL HANDHELD MODE (works on iPhone Safari/Web App where OS blocks orientation.lock!) */
+.m-fight-screen.m-virtual-landscape {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: var(--app-height, 100dvh);
+  height: var(--app-width, 100vw);
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-bottom, 0px);
+}
+
+.m-fight-screen.m-virtual-landscape .m-fight-topbar {
+  position: static;
+  flex: 0 0 28px;
+  height: 28px;
+  padding: 2px 10px;
+  background: #070311;
+  border-bottom: 1px solid rgba(255, 42, 133, 0.5);
+}
+
+.m-fight-screen.m-virtual-landscape .m-fight-bezel-strip {
+  display: none;
+}
+
+.m-fight-screen.m-virtual-landscape .m-fight-canvas-stage {
+  padding: 0;
+  justify-content: center;
+}
+
+.m-fight-screen.m-virtual-landscape .m-fight-canvas-frame {
+  height: 100%;
+  border: none;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-fight-screen.m-virtual-landscape .m-fight-canvas-stage .arena-canvas {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+}
+
+.m-fight-screen.m-virtual-landscape .m-fightstick-deck {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: auto;
+  background: transparent;
+  border-top: none;
+  padding: 6px 18px 10px;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.m-fight-screen.m-virtual-landscape .m-slide-pad,
+.m-fight-screen.m-virtual-landscape .m-action-cluster {
+  pointer-events: auto;
+  opacity: 0.86;
+}
+
+.m-fight-screen.m-virtual-landscape .m-slide-pad {
+  width: 122px;
+  height: 122px;
+}
+
+.m-fight-screen.m-virtual-landscape .m-slide-knob {
+  width: 48px;
+  height: 48px;
+}
+
+.m-fight-screen.m-virtual-landscape .m-action-cluster {
+  grid-template-columns: 62px 62px;
+  grid-template-rows: 56px 44px;
+  gap: 6px;
 }

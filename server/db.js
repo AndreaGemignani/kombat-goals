@@ -133,6 +133,7 @@ const SQLITE_SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
     display_name TEXT NOT NULL,
+    player_tag TEXT UNIQUE,
     password_hash TEXT NOT NULL,
     archetype TEXT NOT NULL,
     points INTEGER NOT NULL DEFAULT 100,
@@ -228,6 +229,7 @@ const POSTGRES_SCHEMA = [
     id SERIAL PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
     display_name TEXT NOT NULL,
+    player_tag TEXT UNIQUE,
     password_hash TEXT NOT NULL,
     archetype TEXT NOT NULL,
     points INTEGER NOT NULL DEFAULT 100,
@@ -313,6 +315,21 @@ const POSTGRES_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_global_chat_id ON global_chat_messages(id DESC)`,
 ];
 
+const TAG_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export async function generateUniquePlayerTag() {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    let suffix = '';
+    for (let i = 0; i < 4; i++) {
+      suffix += TAG_CHARS[Math.floor(Math.random() * TAG_CHARS.length)];
+    }
+    const candidate = `#KG${suffix}`;
+    const existing = await db.get('SELECT id FROM users WHERE player_tag = ?', [candidate]);
+    if (!existing) return candidate;
+  }
+  return `#KG${Date.now().toString(36).slice(-4).toUpperCase()}`;
+}
+
 let initialized = false;
 
 export async function initDb() {
@@ -322,6 +339,17 @@ export async function initDb() {
   for (const stmt of statements) {
     await db.run(stmt);
   }
+
+  // Safe migration for existing SQLite / Neon PostgreSQL databases missing player_tag
+  if (USE_POSTGRES) {
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS player_tag TEXT');
+  } else {
+    const cols = await db.all('PRAGMA table_info(users)');
+    if (!cols.some((c) => c.name === 'player_tag')) {
+      await db.run('ALTER TABLE users ADD COLUMN player_tag TEXT');
+    }
+  }
+  await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_player_tag ON users(player_tag)');
 
   // Seed iconic arcade rivals if database has no bots yet
   const existing = await db.get('SELECT COUNT(*) as cnt FROM users WHERE is_bot = 1');
@@ -457,6 +485,13 @@ export async function initDb() {
         JSON.stringify(r.upgrades),
       ]);
     }
+  }
+
+  // Backfill permanent unique Clash-of-Clans #KGXXXX player_tag for any existing user or bot missing one
+  const untagged = await db.all("SELECT id FROM users WHERE player_tag IS NULL OR player_tag = ''");
+  for (const row of untagged) {
+    const tag = await generateUniquePlayerTag();
+    await db.run('UPDATE users SET player_tag = ? WHERE id = ?', [tag, row.id]);
   }
 
   // Seed 1 iconic welcome message in Global Chat if completely empty

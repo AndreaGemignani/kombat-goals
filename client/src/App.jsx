@@ -537,6 +537,40 @@ export default function App() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 8,
+                    background: '#080412',
+                    border: '1.5px solid var(--neon-cyan)',
+                    padding: '9px 11px',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div className="font-arcade" style={{ fontSize: '0.56rem', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {user.displayName}
+                    </div>
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: 2 }}>@{user.username}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="m-player-tag-pill"
+                    onClick={async () => {
+                      sfx.click();
+                      triggerHaptic(12);
+                      try {
+                        await navigator.clipboard.writeText(user.playerTag || '');
+                        notify({ tone: 'cyan', title: t.mProfileTagCopied, body: `${user.displayName} (${user.playerTag})` });
+                      } catch {}
+                    }}
+                  >
+                    <span>{user.playerTag}</span>
+                    <span>📋</span>
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                     background: '#080412',
                     border: '1px solid #36235e',
                     padding: '10px 12px',

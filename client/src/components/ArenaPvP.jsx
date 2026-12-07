@@ -10,7 +10,13 @@ import {
 } from '../lib/liveSocket.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
-import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
+import {
+  enterBattleLandscape,
+  exitBattleLandscape,
+  triggerHaptic,
+  useIsMobile,
+  useIsPortraitViewport,
+} from '../lib/useIsMobile.js';
 import { ArenaFxState, renderArenaFrame } from '../game/arenaRenderer.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 import SlidingThumbPad from './SlidingThumbPad.jsx';
@@ -28,6 +34,8 @@ export default function ArenaPvP({
 }) {
   const { lang, t, localizeStage, translateError } = useI18n();
   const isMobile = useIsMobile();
+  const isPortraitViewport = useIsPortraitViewport();
+  const [autoLandscape, setAutoLandscape] = useState(true);
 
   const langRef = useRef(lang);
   const tRef = useRef(t);
@@ -86,13 +94,20 @@ export default function ArenaPvP({
     }
   }, [initialRoomCode, initialMode, onClearInitialRoom]);
 
-  // Notify parent App shell when full-screen battle mode is active
+  // Notify parent App shell & auto-rotate to Landscape on match start, restore Portrait on match exit!
   useEffect(() => {
     if (onMatchActiveChange) onMatchActiveChange(inMatch);
+    if (isMobile && inMatch) {
+      setAutoLandscape(true);
+      enterBattleLandscape();
+    } else if (isMobile) {
+      exitBattleLandscape();
+    }
     return () => {
       if (onMatchActiveChange) onMatchActiveChange(false);
+      if (isMobile) exitBattleLandscape();
     };
-  }, [inMatch, onMatchActiveChange]);
+  }, [inMatch, isMobile, onMatchActiveChange]);
 
   // Load rivals from leaderboard
   useEffect(() => {
@@ -490,12 +505,7 @@ export default function ArenaPvP({
     setInMatch(false);
     setMatchResult(null);
     clearLiveMatchState();
-    try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
-      window.screen?.orientation?.unlock?.();
-    } catch {}
+    exitBattleLandscape();
     if (arenaMode === 'pvp_online') {
       sendLiveMessage({ type: 'leave_room' });
     }
@@ -511,9 +521,12 @@ export default function ArenaPvP({
     const isFatality = liveHud.finishHim;
     const isOverdrive = !isFatality && liveHud.meter >= 95;
     const isSpecialReady = !isFatality && liveHud.meter >= 35;
+    // Automatically enters sleek 90deg handheld landscape when phone is still held upright (e.g. iOS Safari)
+    // and smoothly hands off to native landscape if the physical phone is rotated horizontally!
+    const isVirtualLandscape = autoLandscape && isPortraitViewport;
 
     return (
-      <div className="m-fight-screen">
+      <div className={`m-fight-screen ${isVirtualLandscape ? 'm-virtual-landscape' : ''}`}>
         <div className="m-fight-topbar">
           <div className="font-arcade glow-cyan" style={{ fontSize: '0.48rem' }}>
             {arenaMode === 'pvp_online'
@@ -523,10 +536,23 @@ export default function ArenaPvP({
                 : `🤖 IA ${aiDifficulty.toUpperCase()}`}
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
+            {isPortraitViewport && (
+              <button
+                type="button"
+                className="btn-arcade btn-sm"
+                style={{ padding: '4px 7px', fontSize: '0.44rem' }}
+                onClick={() => {
+                  sfx.click();
+                  setAutoLandscape((v) => !v);
+                }}
+              >
+                {autoLandscape ? t.mRotateVertBtn : t.mRotateLandBtn}
+              </button>
+            )}
             <button
               type="button"
               className="btn-arcade btn-sm"
-              style={{ padding: '4px 7px', fontSize: '0.46rem' }}
+              style={{ padding: '4px 7px', fontSize: '0.44rem' }}
               onClick={requestLandscapeFullscreen}
             >
               {t.mFullscreenBtn}
@@ -605,6 +631,7 @@ export default function ArenaPvP({
             onMoveChange={handleSlideMove}
             onJump={() => triggerTouchAction('jump')}
             hintLabel={t.mPadSlideHint}
+            rotated90={isVirtualLandscape}
           />
 
           {/* Right Thumb: Punch, Kick & Reactive Live Charge Special/Fatality Button */}

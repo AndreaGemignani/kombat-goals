@@ -1,5 +1,5 @@
 import express from 'express';
-import { db } from './db.js';
+import { db, generateUniquePlayerTag } from './db.js';
 import { createToken, extractToken, hashPassword, verifyPassword, verifyToken } from './auth.js';
 import {
   applyGoalFailure,
@@ -74,11 +74,12 @@ router.post('/auth/register', async (req, res) => {
 
     const cleanDisplay = String(displayName || cleanUser).trim().slice(0, 24) || cleanUser.toUpperCase();
     const passwordHash = hashPassword(password);
+    const playerTag = await generateUniquePlayerTag();
 
     const info = await db.run(
-      `INSERT INTO users (username, display_name, password_hash, archetype, points, total_points_earned, upgrades_json)
-       VALUES (?, ?, ?, ?, 100, 100, ?)`,
-      [cleanUser, cleanDisplay.toUpperCase(), passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES)]
+      `INSERT INTO users (username, display_name, player_tag, password_hash, archetype, points, total_points_earned, upgrades_json)
+       VALUES (?, ?, ?, ?, ?, 100, 100, ?)`,
+      [cleanUser, cleanDisplay.toUpperCase(), playerTag, passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES)]
     );
 
     const userId = Number(info.lastInsertRowid);

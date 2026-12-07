@@ -23,7 +23,7 @@ function formatClock(isoStr) {
   }
 }
 
-export default function GlobalChat({ currentUser, onNotify }) {
+export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
   const { t, localizeStage } = useI18n();
   const isMobile = useIsMobile();
   const live = useLiveSocket();
@@ -285,6 +285,10 @@ export default function GlobalChat({ currentUser, onNotify }) {
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                     <div
+                      onClick={() => {
+                        sfx.click();
+                        onInspectPlayer?.(m.userId, m);
+                      }}
                       style={{
                         width: 46,
                         height: 48,
@@ -292,7 +296,9 @@ export default function GlobalChat({ currentUser, onNotify }) {
                         border: `2px solid ${arch.primaryColor}`,
                         flexShrink: 0,
                         overflow: 'hidden',
+                        cursor: 'pointer',
                       }}
+                      title={t.mProfileTapHint}
                     >
                       <FighterPreview
                         archetype={m.archetype}
@@ -308,9 +314,17 @@ export default function GlobalChat({ currentUser, onNotify }) {
 
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="font-arcade" style={{ fontSize: '0.58rem', color: arch.primaryColor }}>
+                        <button
+                          type="button"
+                          className="m-chat-name-btn font-arcade"
+                          style={{ fontSize: '0.58rem', color: arch.primaryColor }}
+                          onClick={() => {
+                            sfx.click();
+                            onInspectPlayer?.(m.userId, m);
+                          }}
+                        >
                           {m.displayName}
-                        </span>
+                        </button>
                         <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.42rem', padding: '1px 5px' }}>
                           ⚡{m.stats?.powerLevel || 100}
                         </span>
@@ -382,6 +396,10 @@ export default function GlobalChat({ currentUser, onNotify }) {
             return (
               <div key={m.id} className={`m-chat-bubble ${isMe ? 'is-me' : ''}`}>
                 <div
+                  onClick={() => {
+                    sfx.click();
+                    onInspectPlayer?.(m.userId, m);
+                  }}
                   style={{
                     width: 34,
                     height: 36,
@@ -389,7 +407,9 @@ export default function GlobalChat({ currentUser, onNotify }) {
                     border: `1.5px solid ${arch.primaryColor}`,
                     flexShrink: 0,
                     overflow: 'hidden',
+                    cursor: 'pointer',
                   }}
+                  title={t.mProfileTapHint}
                 >
                   <FighterPreview
                     archetype={m.archetype}
@@ -406,12 +426,17 @@ export default function GlobalChat({ currentUser, onNotify }) {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
-                      <span
-                        className="font-arcade"
+                      <button
+                        type="button"
+                        className="m-chat-name-btn font-arcade"
                         style={{ fontSize: '0.5rem', color: isMe ? '#ff2a85' : arch.primaryColor }}
+                        onClick={() => {
+                          sfx.click();
+                          onInspectPlayer?.(m.userId, m);
+                        }}
                       >
                         {m.displayName}
-                      </span>
+                      </button>
                       <span style={{ fontSize: '0.54rem', color: '#00f0ff' }}>⚡{m.stats?.powerLevel || 100}</span>
                       {m.isBot && (
                         <span className="pixel-badge" style={{ color: '#94a3b8', fontSize: '0.38rem', padding: '1px 4px' }}>
