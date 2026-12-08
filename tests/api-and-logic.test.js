@@ -545,12 +545,16 @@ try {
   assert.equal(start1.state.fighters[0].archetype, 'scorch_wraith');
   assert.equal(start2.state.fighters[1].archetype, 'zero_frost');
 
-  // Send live input and receive live match_state ticks!
+  // Send live input and receive compact ~240B wire match_state ticks!
   const tickP = waitForMsg(ws1, 'match_state');
   ws1.send(JSON.stringify({ type: 'input', input: { right: true, punch: true } }));
   ws2.send(JSON.stringify({ type: 'input', input: { left: true, special: true } }));
   const stateMsg = await tickP;
-  assert.ok(stateMsg.state.tick >= 1);
+  assert.ok(stateMsg.d && stateMsg.d.t >= 1, 'Compact match_state frame must include tick d.t >= 1');
+  assert.ok(
+    JSON.stringify(stateMsg).length < 550,
+    `Compact match_state frame must be <550B (got ${JSON.stringify(stateMsg).length}B)`
+  );
 
   ws1.close();
   ws2.close();
@@ -670,7 +674,56 @@ try {
   const whRes = await api('/api/telegram/webhook', { method: 'POST', body: {} });
   assert.equal(whRes.status, 503);
 
-  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP & TELEGRAM BOT TESTS PASSED!');
+  console.log('11. High-Concurrency Stress Test: 10 simultaneous online warriors (5 parallel live 1v1 PvP matches + chat + HTTP bursts)...');
+  const stressGuests = await Promise.all(
+    Array.from({ length: 10 }, (_, idx) =>
+      api('/api/auth/guest', {
+        method: 'POST',
+        body: { archetype: idx % 2 === 0 ? 'scorch_wraith' : 'zero_frost', displayName: `STRESS-${idx + 1}` },
+      })
+    )
+  );
+  assert.ok(stressGuests.every((g) => g.status === 201));
+
+  const stressSockets = await Promise.all(stressGuests.map(() => connectWs()));
+  await Promise.all(
+    stressSockets.map((sock, idx) => {
+      const p = waitForMsg(sock, 'authed');
+      sock.send(JSON.stringify({ type: 'auth', token: stressGuests[idx].data.token }));
+      return p;
+    })
+  );
+
+  // Pair all 10 players into 5 simultaneous live 1v1 PvP matches via Quick Matchmaking!
+  const startPromises = stressSockets.map((sock) => waitForMsg(sock, 'match_start', 6000));
+  for (let i = 0; i < 10; i++) {
+    stressSockets[i].send(JSON.stringify({ type: 'quick_match', stage: 'neon_pit', balanced: i < 4 }));
+  }
+  const startedMatches = await Promise.all(startPromises);
+  assert.equal(startedMatches.length, 10, 'All 10 players (5 simultaneous 1v1 matches) must enter live combat!');
+
+  // Fire live combat inputs across ALL 5 matches simultaneously + 20 concurrent cached HTTP reads!
+  const framePromises = stressSockets.map((sock) => waitForMsg(sock, 'match_state', 5000));
+  for (let i = 0; i < 10; i++) {
+    stressSockets[i].send(JSON.stringify({ type: 'input', input: { right: i % 2 === 0, left: i % 2 === 1, punch: true } }));
+  }
+  const [frames, httpBurst, healthUnderLoad] = await Promise.all([
+    Promise.all(framePromises),
+    Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        api(i % 2 === 0 ? '/api/leaderboard' : '/api/feed')
+      )
+    ),
+    api('/api/health'),
+  ]);
+  assert.ok(frames.every((f) => f.d && f.d.t >= 1), 'Every concurrent 1v1 match must receive live frames smoothly');
+  assert.ok(httpBurst.every((r) => r.status === 200), 'All 20 concurrent HTTP reads must return 200 cleanly');
+  assert.equal(healthUnderLoad.data.runtime.activeMatches, 5, 'Health telemetry must report 5 active simultaneous matches');
+  assert.ok(healthUnderLoad.data.runtime.onlinePlayers >= 10, 'Health telemetry must report >=10 online players');
+
+  for (const sock of stressSockets) sock.close();
+
+  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1) & TELEGRAM BOT TESTS PASSED!');
 } finally {
   server.close();
   try {

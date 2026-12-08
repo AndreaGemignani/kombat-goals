@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api.js';
 import {
   connectLiveSocket,
@@ -20,17 +20,19 @@ import { triggerHaptic, useIsMobile, useSyncMobileViewport } from './lib/useIsMo
 import AuthScreen from './components/AuthScreen.jsx';
 import MobileHomeLobby from './components/MobileHomeLobby.jsx';
 import DashboardGoals from './components/DashboardGoals.jsx';
-import DojoUpgrades from './components/DojoUpgrades.jsx';
-import Leaderboard from './components/Leaderboard.jsx';
 import { PactInviteModal } from './components/FriendPactsPanel.jsx';
-import FocusModeModal from './components/FocusModeModal.jsx';
-import FirstWinWizard from './components/FirstWinWizard.jsx';
-import ArenaPvP from './components/ArenaPvP.jsx';
-import RulesModal from './components/RulesModal.jsx';
 import GoalActionOverlay from './components/GoalActionOverlay.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
 import InstallAppCoach from './components/InstallAppCoach.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
+
+// Lazy-loaded heavy tabs & modals so initial bundle is tiny and startup is instant!
+const DojoUpgrades = lazy(() => import('./components/DojoUpgrades.jsx'));
+const Leaderboard = lazy(() => import('./components/Leaderboard.jsx'));
+const ArenaPvP = lazy(() => import('./components/ArenaPvP.jsx'));
+const FocusModeModal = lazy(() => import('./components/FocusModeModal.jsx'));
+const FirstWinWizard = lazy(() => import('./components/FirstWinWizard.jsx'));
+const RulesModal = lazy(() => import('./components/RulesModal.jsx'));
 
 function readInitialRoomParam() {
   try {
@@ -97,7 +99,10 @@ export default function App() {
   const [showMobileSettings, setShowMobileSettings] = useState(false);
   const [inArenaMatch, setInArenaMatch] = useState(false);
   const [toast, setToast] = useState(null);
-  const live = useLiveSocket();
+  // SELECTIVE subscription: App NEVER re-renders on chat messages, presence ticks, or lobby updates!
+  const openChatChallenge = useLiveSocket((s) =>
+    s.activeRoom && s.activeRoom.fromChat && s.activeRoom.status === 'waiting' ? s.activeRoom : null
+  );
 
   const notify = useCallback((payload) => {
     setToast({ id: Date.now(), ...payload });
@@ -227,7 +232,6 @@ export default function App() {
         deltaText: `+${res.earnedPoints} KP${focusTag}${shieldTag} • 🔥 STREAK ${res.user.streak}`,
         subText: goal.title,
       });
-      loadSessionData();
     } catch (err) {
       notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
     } finally {
@@ -367,10 +371,12 @@ export default function App() {
   };
 
   const activeGoalCount = goals.filter((g) => g.status === 'active').length;
-  const openChatChallenge =
-    live.activeRoom && live.activeRoom.fromChat && live.activeRoom.status === 'waiting'
-      ? live.activeRoom
-      : null;
+
+  const tabFallback = (
+    <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 38, fontSize: '0.62rem' }}>
+      {t.loadingText}
+    </div>
+  );
 
   const openChallengeBar = openChatChallenge && activeTab !== 'leaderboard' && !inArenaMatch && (
     <div className="m-challenge-wait-bar">
@@ -668,53 +674,52 @@ export default function App() {
                   goals={goals}
                   openCreateSignal={openCreateSignal}
                   onGoalsChanged={setGoals}
-                  onUserUpdated={(u) => {
-                    setUser(u);
-                    loadSessionData();
-                  }}
+                  onUserUpdated={(u) => setUser(u)}
                   onNotify={notify}
                   onGoalActionFx={setGoalActionFx}
                   onStartFocus={(g) => setFocusGoal(g)}
                 />
               )}
 
-              {activeTab === 'dojo' && (
-                <DojoUpgrades
-                  user={user}
-                  events={events}
-                  onUserUpdated={setUser}
-                  onRefreshAll={loadSessionData}
-                  onNotify={notify}
-                />
-              )}
+              <Suspense fallback={tabFallback}>
+                {activeTab === 'dojo' && (
+                  <DojoUpgrades
+                    user={user}
+                    events={events}
+                    onUserUpdated={setUser}
+                    onRefreshAll={loadSessionData}
+                    onNotify={notify}
+                  />
+                )}
 
-              {activeTab === 'arena' && (
-                <ArenaPvP
-                  currentUser={user}
-                  initialRival={pendingRival}
-                  initialRoomCode={pendingRoomCode}
-                  initialMode={pendingArenaMode}
-                  onClearInitialRival={() => setPendingRival(null)}
-                  onClearInitialRoom={() => {
-                    setPendingRoomCode(null);
-                    setPendingArenaMode(null);
-                  }}
-                  onMatchRecorded={loadSessionData}
-                  onNotify={notify}
-                  onMatchActiveChange={setInArenaMatch}
-                />
-              )}
+                {activeTab === 'arena' && (
+                  <ArenaPvP
+                    currentUser={user}
+                    initialRival={pendingRival}
+                    initialRoomCode={pendingRoomCode}
+                    initialMode={pendingArenaMode}
+                    onClearInitialRival={() => setPendingRival(null)}
+                    onClearInitialRoom={() => {
+                      setPendingRoomCode(null);
+                      setPendingArenaMode(null);
+                    }}
+                    onMatchRecorded={loadSessionData}
+                    onNotify={notify}
+                    onMatchActiveChange={setInArenaMatch}
+                  />
+                )}
 
-              {activeTab === 'leaderboard' && (
-                <Leaderboard
-                  currentUser={user}
-                  initialViewMode={pendingClanView}
-                  onClearInitialViewMode={() => setPendingClanView(null)}
-                  onChallengeRival={handleChallengeRival}
-                  onNotify={notify}
-                  onRefreshUser={loadSessionData}
-                />
-              )}
+                {activeTab === 'leaderboard' && (
+                  <Leaderboard
+                    currentUser={user}
+                    initialViewMode={pendingClanView}
+                    onClearInitialViewMode={() => setPendingClanView(null)}
+                    onChallengeRival={handleChallengeRival}
+                    onNotify={notify}
+                    onRefreshUser={loadSessionData}
+                  />
+                )}
+              </Suspense>
             </main>
 
             {/* 5-Tab Native Game Bottom Dock */}
@@ -938,30 +943,32 @@ export default function App() {
           </div>
         )}
 
-        {firstWinEl}
-        {claimModalEl}
-        {focusGoal && user && (
-          <FocusModeModal
-            user={user}
-            goal={focusGoal}
-            onCompleteGoal={handleCompleteFromHome}
-            onClose={() => setFocusGoal(null)}
-          />
-        )}
-        {pendingPactCode && user && (
-          <PactInviteModal
-            code={pendingPactCode}
-            currentUser={user}
-            onAccepted={() => {
-              setPendingClanView('pacts');
-              setActiveTab('leaderboard');
-              loadSessionData();
-            }}
-            onClose={() => setPendingPactCode(null)}
-            onNotify={notify}
-          />
-        )}
-        {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+        <Suspense fallback={null}>
+          {firstWinEl}
+          {claimModalEl}
+          {focusGoal && user && (
+            <FocusModeModal
+              user={user}
+              goal={focusGoal}
+              onCompleteGoal={handleCompleteFromHome}
+              onClose={() => setFocusGoal(null)}
+            />
+          )}
+          {pendingPactCode && user && (
+            <PactInviteModal
+              code={pendingPactCode}
+              currentUser={user}
+              onAccepted={() => {
+                setPendingClanView('pacts');
+                setActiveTab('leaderboard');
+                loadSessionData();
+              }}
+              onClose={() => setPendingPactCode(null)}
+              onNotify={notify}
+            />
+          )}
+          {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+        </Suspense>
         <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings || Boolean(focusGoal) || Boolean(firstWinEl)} />
       </div>
     );
@@ -1142,79 +1149,80 @@ export default function App() {
                 user={user}
                 goals={goals}
                 onGoalsChanged={setGoals}
-                onUserUpdated={(u) => {
-                  setUser(u);
-                  loadSessionData();
-                }}
+                onUserUpdated={(u) => setUser(u)}
                 onNotify={notify}
                 onStartFocus={(g) => setFocusGoal(g)}
               />
             )}
 
-            {activeTab === 'dojo' && (
-              <DojoUpgrades
-                user={user}
-                events={events}
-                onUserUpdated={setUser}
-                onRefreshAll={loadSessionData}
-                onNotify={notify}
-              />
-            )}
+            <Suspense fallback={tabFallback}>
+              {activeTab === 'dojo' && (
+                <DojoUpgrades
+                  user={user}
+                  events={events}
+                  onUserUpdated={setUser}
+                  onRefreshAll={loadSessionData}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeTab === 'arena' && (
-              <ArenaPvP
-                currentUser={user}
-                initialRival={pendingRival}
-                initialRoomCode={pendingRoomCode}
-                initialMode={pendingArenaMode}
-                onClearInitialRival={() => setPendingRival(null)}
-                onClearInitialRoom={() => {
-                  setPendingRoomCode(null);
-                  setPendingArenaMode(null);
-                }}
-                onMatchRecorded={loadSessionData}
-                onNotify={notify}
-                onMatchActiveChange={setInArenaMatch}
-              />
-            )}
+              {activeTab === 'arena' && (
+                <ArenaPvP
+                  currentUser={user}
+                  initialRival={pendingRival}
+                  initialRoomCode={pendingRoomCode}
+                  initialMode={pendingArenaMode}
+                  onClearInitialRival={() => setPendingRival(null)}
+                  onClearInitialRoom={() => {
+                    setPendingRoomCode(null);
+                    setPendingArenaMode(null);
+                  }}
+                  onMatchRecorded={loadSessionData}
+                  onNotify={notify}
+                  onMatchActiveChange={setInArenaMatch}
+                />
+              )}
 
-            {activeTab === 'leaderboard' && (
-              <Leaderboard
-                currentUser={user}
-                initialViewMode={pendingClanView}
-                onClearInitialViewMode={() => setPendingClanView(null)}
-                onChallengeRival={handleChallengeRival}
-                onNotify={notify}
-                onRefreshUser={loadSessionData}
-              />
-            )}
+              {activeTab === 'leaderboard' && (
+                <Leaderboard
+                  currentUser={user}
+                  initialViewMode={pendingClanView}
+                  onClearInitialViewMode={() => setPendingClanView(null)}
+                  onChallengeRival={handleChallengeRival}
+                  onNotify={notify}
+                  onRefreshUser={loadSessionData}
+                />
+              )}
+            </Suspense>
           </main>
         </div>
       )}
-      {firstWinEl}
-      {claimModalEl}
-      {focusGoal && user && (
-        <FocusModeModal
-          user={user}
-          goal={focusGoal}
-          onCompleteGoal={handleCompleteFromHome}
-          onClose={() => setFocusGoal(null)}
-        />
-      )}
-      {pendingPactCode && user && (
-        <PactInviteModal
-          code={pendingPactCode}
-          currentUser={user}
-          onAccepted={() => {
-            setPendingClanView('pacts');
-            setActiveTab('leaderboard');
-            loadSessionData();
-          }}
-          onClose={() => setPendingPactCode(null)}
-          onNotify={notify}
-        />
-      )}
-      {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      <Suspense fallback={null}>
+        {firstWinEl}
+        {claimModalEl}
+        {focusGoal && user && (
+          <FocusModeModal
+            user={user}
+            goal={focusGoal}
+            onCompleteGoal={handleCompleteFromHome}
+            onClose={() => setFocusGoal(null)}
+          />
+        )}
+        {pendingPactCode && user && (
+          <PactInviteModal
+            code={pendingPactCode}
+            currentUser={user}
+            onAccepted={() => {
+              setPendingClanView('pacts');
+              setActiveTab('leaderboard');
+              loadSessionData();
+            }}
+            onClose={() => setPendingPactCode(null)}
+            onNotify={notify}
+          />
+        )}
+        {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      </Suspense>
     </div>
   );
 }

@@ -65,8 +65,15 @@ export default function ArenaPvP({
   const [quickSearching, setQuickSearching] = useState(false);
   const quickTimerRef = useRef(null);
 
-  // Shared persistent Live WebSocket state (synced with Global Chat challenges!)
-  const live = useLiveSocket();
+  // Shared persistent Live WebSocket state — SELECTIVE subscription so Global Chat traffic NEVER re-renders Arena during a 1v1 fight!
+  const live = useLiveSocket((s) => ({
+    connected: s.connected,
+    authed: s.authed,
+    lobbyRooms: s.lobbyRooms,
+    activeRoom: s.activeRoom,
+    mySide: s.mySide,
+    liveMatch: s.liveMatch,
+  }));
   const wsConnected = live.connected && live.authed;
   const lobbyRooms = live.lobbyRooms;
   const activeRoom = live.activeRoom;
@@ -86,6 +93,8 @@ export default function ArenaPvP({
   const lastTapRef = useRef({ p1Dir: 0, p1Time: 0, p2Dir: 0, p2Time: 0 });
   const matchSavedRef = useRef(false);
   const onlineStateRef = useRef(null);
+  const onlineRenderRef = useRef(null);
+  const lastOnlineInputKeyRef = useRef('');
   const mySideRef = useRef(null);
   mySideRef.current = mySide;
 
@@ -224,6 +233,13 @@ export default function ArenaPvP({
       triggerHaptic(30);
       fxRef.current = new ArenaFxState();
       onlineStateRef.current = lm.state;
+      onlineRenderRef.current = lm.state
+        ? {
+            ...lm.state,
+            fighters: lm.state.fighters.map((f) => ({ ...f })),
+          }
+        : null;
+      lastOnlineInputKeyRef.current = '';
       setArenaMode('pvp_online');
       setMatchResult(null);
       setWsError('');
@@ -247,9 +263,11 @@ export default function ArenaPvP({
       } else if (msg.type === 'room_left') {
         setInMatch(false);
         onlineStateRef.current = null;
+        onlineRenderRef.current = null;
       } else if (msg.type === 'opponent_left') {
         setInMatch(false);
         onlineStateRef.current = null;
+        onlineRenderRef.current = null;
         onNotify?.({
           tone: 'red',
           title: tRef.current.opponentLeftTitle,
@@ -407,12 +425,64 @@ export default function ArenaPvP({
       if (arenaMode === 'pvp_online') {
         while (accumulator >= STEP) {
           fxRef.current.step();
+          // Smooth 60 FPS client-side interpolation + gentle dead-reckoning between 20Hz server frames!
+          const target = onlineStateRef.current;
+          if (target) {
+            if (!onlineRenderRef.current || onlineRenderRef.current.round !== target.round) {
+              onlineRenderRef.current = {
+                ...target,
+                fighters: target.fighters.map((f) => ({ ...f })),
+              };
+            } else {
+              const ren = onlineRenderRef.current;
+              const blend = 0.36;
+              ren.tick = target.tick;
+              ren.round = target.round;
+              ren.phase = target.phase;
+              ren.roundTimer = target.roundTimer;
+              ren.bannerText = target.bannerText;
+              ren.subBannerText = target.subBannerText;
+              ren.fatalityExecuted = target.fatalityExecuted;
+              ren.fatalityVictimSide = target.fatalityVictimSide;
+              ren.winnerSide = target.winnerSide;
+              ren.projectiles = target.projectiles;
+              ren.cameraX =
+                Math.abs((target.cameraX || 0) - (ren.cameraX || 0)) > 160
+                  ? target.cameraX
+                  : ren.cameraX + ((target.cameraX || 0) - (ren.cameraX || 0)) * 0.32;
+
+              for (let i = 0; i < 2; i++) {
+                const tf = target.fighters[i];
+                const rf = ren.fighters[i];
+                if (!tf || !rf) continue;
+                const snapX = Math.abs(tf.x - rf.x) > 150;
+                const snapY = Math.abs(tf.y - rf.y) > 150;
+                rf.x = snapX ? tf.x : rf.x + (tf.x - rf.x) * blend + (tf.vx || 0) * 0.14;
+                rf.y = snapY ? tf.y : rf.y + (tf.y - rf.y) * blend;
+                rf.vx = tf.vx;
+                rf.vy = tf.vy;
+                rf.facing = tf.facing;
+                rf.onGround = tf.onGround;
+                rf.hp = tf.hp;
+                rf.superMeter = tf.superMeter;
+                rf.state = tf.state;
+                rf.stateTimer = tf.stateTimer;
+                rf.comboCount = tf.comboCount;
+                rf.freezeTimer = tf.freezeTimer;
+                rf.burnTimer = tf.burnTimer;
+                rf.flashTimer = tf.flashTimer;
+                rf.roundsWon = tf.roundsWon;
+                rf.animTick = (rf.animTick || 0) + 1;
+              }
+            }
+          }
           accumulator -= STEP;
         }
         const canvas = canvasRef.current;
-        if (canvas && onlineStateRef.current) {
-          renderArenaFrame(canvas.getContext('2d'), onlineStateRef.current, fxRef.current, langRef.current);
-          syncReactiveHud(onlineStateRef.current, now);
+        const drawState = onlineRenderRef.current || onlineStateRef.current;
+        if (canvas && drawState) {
+          renderArenaFrame(canvas.getContext('2d'), drawState, fxRef.current, langRef.current);
+          syncReactiveHud(drawState, now);
         }
       } else {
         while (accumulator >= STEP && matchRef.current) {
@@ -613,21 +683,23 @@ export default function ArenaPvP({
     }
   };
 
-  // Continuous sliding thumb pad handler (zero gap between left <-> right <-> block/down!)
+  // Continuous sliding thumb pad handler (zero gap + deduplicated network frames!)
   const handleSlideMove = ({ left, right, block, down }) => {
-    keysRef.current.KeyA = Boolean(left);
-    keysRef.current.KeyD = Boolean(right);
-    keysRef.current.KeyS = Boolean(block || down);
+    const l = Boolean(left);
+    const r = Boolean(right);
+    const b = Boolean(block);
+    const d = Boolean(down || block);
+    keysRef.current.KeyA = l;
+    keysRef.current.KeyD = r;
+    keysRef.current.KeyS = d;
 
     if (arenaMode === 'pvp_online') {
+      const key = `${l ? 1 : 0}${r ? 1 : 0}${b ? 1 : 0}${d ? 1 : 0}`;
+      if (key === lastOnlineInputKeyRef.current) return;
+      lastOnlineInputKeyRef.current = key;
       sendLiveMessage({
         type: 'input',
-        input: {
-          left: Boolean(left),
-          right: Boolean(right),
-          block: Boolean(block),
-          down: Boolean(down || block),
-        },
+        input: { left: l, right: r, block: b, down: d },
       });
     }
   };

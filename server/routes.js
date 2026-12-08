@@ -35,8 +35,9 @@ import {
   sendPushToUser,
 } from './webPush.js';
 import { ARCHETYPES, DEFAULT_UPGRADES, getCurrentSeasonInfo } from '../shared/constants.js';
+import { cacheInvalidatePrefix, shouldRunUserMaintenance } from './cache.js';
 import { getTelegramBotStatus } from './telegramBot.js';
-import { getOnlinePlayerCount, getRecentChatMessages } from './pvpServer.js';
+import { getOnlinePlayerCount, getPvpServerStats, getRecentChatMessages } from './pvpServer.js';
 
 export const router = express.Router();
 
@@ -58,14 +59,20 @@ async function requireAuth(req, res, next) {
   }
 }
 
-// Health check
+// Health check + live runtime telemetry (RAM, active PvP matches, online players)
 router.get('/health', (_req, res) => {
+  const mem = process.memoryUsage();
   res.json({
     ok: true,
     game: 'KOMBAT GOALS',
     dbMode: db.mode,
     dbProvider: db.provider,
     telegramBot: getTelegramBotStatus(),
+    runtime: {
+      rssMb: Math.round(mem.rss / (1024 * 1024)),
+      heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+      ...getPvpServerStats(),
+    },
     timestamp: new Date().toISOString(),
   });
 });
@@ -300,20 +307,22 @@ router.post('/auth/login', async (req, res) => {
   }
 });
 
-// Current authenticated profile + automatic expiration & recurring habit renewal
+// Current authenticated profile + debounced expiration & recurring habit renewal (avoids Neon DB storms!)
 router.get('/me', requireAuth, async (req, res) => {
   try {
-    const expiredReports = await processExpiredGoals(req.userId);
-    await spawnRecurringHabitsForUser(req.userId).catch(() => {});
-    const user = await getUserById(req.userId);
-    const events = await db.all(
-      'SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25',
-      [req.userId]
-    );
-    const recentMatches = await db.all(
-      'SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 12',
-      [req.userId, req.userId]
-    );
+    let expiredReports = [];
+    if (shouldRunUserMaintenance(req.userId, 30000)) {
+      expiredReports = await processExpiredGoals(req.userId);
+      await spawnRecurringHabitsForUser(req.userId).catch(() => {});
+    }
+    const [user, events, recentMatches] = await Promise.all([
+      getUserById(req.userId),
+      db.all('SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25', [req.userId]),
+      db.all('SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 12', [
+        req.userId,
+        req.userId,
+      ]),
+    ]);
 
     res.json({ user, expiredReports, events, recentMatches });
   } catch (err) {
@@ -321,17 +330,23 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
-// List user's goals (auto-expires overdue ones & spawns recurring habits first)
+// List user's goals (debounced expiry & recurring habits + parallel DB reads)
 router.get('/goals', requireAuth, async (req, res) => {
   try {
-    const expiredReports = await processExpiredGoals(req.userId);
-    await spawnRecurringHabitsForUser(req.userId).catch(() => {});
-    const goals = await db.all(
-      `SELECT * FROM goals WHERE user_id = ?
-       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`,
-      [req.userId]
-    );
-    const user = await getUserById(req.userId);
+    let expiredReports = [];
+    if (shouldRunUserMaintenance(req.userId, 30000)) {
+      expiredReports = await processExpiredGoals(req.userId);
+      await spawnRecurringHabitsForUser(req.userId).catch(() => {});
+    }
+    const [goals, user] = await Promise.all([
+      db.all(
+        `SELECT * FROM goals WHERE user_id = ?
+         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC
+         LIMIT 120`,
+        [req.userId]
+      ),
+      getUserById(req.userId),
+    ]);
     res.json({ goals, expiredReports, user });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -588,6 +603,7 @@ router.get('/feed', async (req, res) => {
 router.post('/feed/:id/react', requireAuth, async (req, res) => {
   try {
     const result = await toggleEventReaction(req.userId, Number(req.params.id), req.body?.reaction);
+    cacheInvalidatePrefix('feed:');
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });

@@ -20,7 +20,10 @@ export class ArenaFxState {
   }
 
   spawnHitParticles(x, y, color, count = 14, speed = 5.5) {
-    for (let i = 0; i < count; i++) {
+    // Hard particle cap (<= 85) keeps mobile GPUs locked at 60 FPS even during Fatalities!
+    const room = Math.max(0, 85 - this.particles.length);
+    const n = Math.min(count, room);
+    for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 1.5 + Math.random() * speed;
       this.particles.push({
@@ -341,16 +344,18 @@ function drawProjectiles(ctx, projectiles, tick) {
         ctx.fillRect(p.x - 16, GROUND_Y - 12, 32, 12);
         ctx.fillRect(p.x - 2, 70, 4, GROUND_Y - 70);
       } else {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = p.overdrive ? 10 : 6;
-        ctx.shadowColor = '#00f0ff';
-        ctx.shadowBlur = 16;
+        // Pure layered pixel strokes (avoids slow mobile shadowBlur software rasterization!)
         ctx.beginPath();
         ctx.moveTo(p.x, 40);
         for (let y = 70; y <= GROUND_Y; y += 34) {
           const jitter = Math.sin(tick * 2.1 + y) * 18;
           ctx.lineTo(p.x + jitter, y);
         }
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
+        ctx.lineWidth = p.overdrive ? 20 : 14;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = p.overdrive ? 8 : 5;
         ctx.stroke();
         ctx.fillStyle = '#00f0ff';
         ctx.fillRect(p.x - p.radius, GROUND_Y - 18, p.radius * 2, 18);

@@ -26,7 +26,13 @@ function formatClock(isoStr) {
 export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
   const { t, localizeStage } = useI18n();
   const isMobile = useIsMobile();
-  const live = useLiveSocket();
+  const live = useLiveSocket((s) => ({
+    connected: s.connected,
+    authed: s.authed,
+    onlineCount: s.onlineCount,
+    chatMessages: s.chatMessages,
+    activeRoom: s.activeRoom,
+  }));
 
   const [draft, setDraft] = useState('');
   const [showChallengeComposer, setShowChallengeComposer] = useState(false);
@@ -37,8 +43,9 @@ export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
   const listRef = useRef(null);
   const prevCountRef = useRef(0);
 
-  // Instant REST bootstrap + live WebSocket sync
+  // Only fetch REST /api/chat if WebSocket `authed` hasn't already populated chatMessages!
   useEffect(() => {
+    if ((live.chatMessages || []).length > 0) return;
     apiRequest('/chat')
       .then((res) => {
         if (res?.messages) {
@@ -46,13 +53,8 @@ export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
         }
       })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (live.connected && live.authed) {
-      sendLiveMessage({ type: 'chat_history' });
-    }
-  }, [live.connected, live.authed]);
 
   // Smooth auto-scroll when new messages arrive
   useEffect(() => {
@@ -302,6 +304,7 @@ export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
                     >
                       <FighterPreview
                         archetype={m.archetype}
+                        skin={m.activeSkin || 'default'}
                         upgrades={m.upgrades}
                         stats={m.stats}
                         width={46}
@@ -413,6 +416,7 @@ export default function GlobalChat({ currentUser, onNotify, onInspectPlayer }) {
                 >
                   <FighterPreview
                     archetype={m.archetype}
+                    skin={m.activeSkin || 'default'}
                     upgrades={m.upgrades}
                     stats={m.stats}
                     width={34}

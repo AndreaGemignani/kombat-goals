@@ -1,4 +1,5 @@
 import { db } from './db.js';
+import { cacheGet, cacheInvalidatePrefix, cacheSet } from './cache.js';
 import { sendPushToUser } from './webPush.js';
 import {
   ARCHETYPES,
@@ -116,6 +117,9 @@ export async function logEvent(userId, type, title, details, pointsDelta = 0) {
     'INSERT INTO events_log (user_id, type, title, details, points_delta) VALUES (?, ?, ?, ?, ?)',
     [userId, type, title, details, pointsDelta]
   );
+  cacheInvalidatePrefix('feed:');
+  cacheInvalidatePrefix('lb:');
+  cacheInvalidatePrefix('rivals:');
 }
 
 export function computeDueDate(timeframe, customDueAt, tzOffsetMin = null) {
@@ -712,9 +716,14 @@ export async function recordMatchResult({
   }
 }
 
-// Global Leaderboard: ONLY real human players (no CPU bots!) + bounded LIMIT 100
+// Global Leaderboard: ONLY real human players (no CPU bots!) + bounded LIMIT 100 + 8s RAM TTL cache
 export async function getLeaderboard(sortBy = 'kombatScore', limit = 100) {
-  const rows = await db.all('SELECT * FROM users WHERE is_bot = 0');
+  const safeSort = String(sortBy || 'kombatScore');
+  const cacheKey = `lb:${safeSort}:${limit}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+
+  const rows = await db.all('SELECT * FROM users WHERE is_bot = 0 ORDER BY total_points_earned DESC LIMIT 250');
   const users = rows.map(serializeUser);
 
   const sorters = {
@@ -724,39 +733,50 @@ export async function getLeaderboard(sortBy = 'kombatScore', limit = 100) {
     goalsCompleted: (a, b) => b.goalsCompleted - a.goalsCompleted || b.streak - a.streak,
   };
 
-  users.sort(sorters[sortBy] || sorters.kombatScore);
-  return users.slice(0, limit).map((u, idx) => ({ ...u, position: idx + 1 }));
+  users.sort(sorters[safeSort] || sorters.kombatScore);
+  const result = users.slice(0, limit).map((u, idx) => ({ ...u, position: idx + 1 }));
+  return cacheSet(cacheKey, result, 8000);
 }
 
-// Arena VS IA sparring list: includes real human ghosts + the 4 arcade CPU sparring bots
+// Arena VS IA sparring list: includes real human ghosts + the 4 arcade CPU sparring bots (15s RAM cache)
 export async function getArenaRivals(excludeUserId = null) {
-  const rows = await db.all('SELECT * FROM users ORDER BY is_bot ASC, total_points_earned DESC LIMIT 60');
-  return rows
-    .map(serializeUser)
-    .filter((u) => !excludeUserId || u.id !== Number(excludeUserId));
+  let allRivals = cacheGet('rivals:all');
+  if (!allRivals) {
+    const rows = await db.all('SELECT * FROM users ORDER BY is_bot ASC, total_points_earned DESC LIMIT 60');
+    allRivals = cacheSet('rivals:all', rows.map(serializeUser), 15000);
+  }
+  return allRivals.filter((u) => !excludeUserId || u.id !== Number(excludeUserId));
 }
 
 export async function getClanFeed(viewerUserId = null, limit = 30) {
-  const rows = await db.all(
-    `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.created_at,
-            u.username, u.display_name, u.player_tag, u.archetype, u.is_bot, u.streak, u.upgrades_json
-     FROM events_log e
-     JOIN users u ON u.id = e.user_id
-     WHERE u.is_bot = 0
-     ORDER BY e.id DESC
-     LIMIT ?`,
-    [limit]
-  );
+  let baseData = cacheGet(`feed:base:${limit}`);
+  if (!baseData) {
+    const rows = await db.all(
+      `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.created_at,
+              u.username, u.display_name, u.player_tag, u.archetype, u.active_skin, u.is_bot, u.streak, u.upgrades_json
+       FROM events_log e
+       JOIN users u ON u.id = e.user_id
+       WHERE u.is_bot = 0
+       ORDER BY e.id DESC
+       LIMIT ?`,
+      [limit]
+    );
 
+    if (rows.length === 0) {
+      baseData = cacheSet(`feed:base:${limit}`, { rows: [], reactions: [] }, 6000);
+    } else {
+      const eventIds = rows.map((r) => Number(r.id));
+      const placeholders = eventIds.map(() => '?').join(', ');
+      const reactions = await db.all(
+        `SELECT event_id, user_id, reaction FROM event_reactions WHERE event_id IN (${placeholders})`,
+        eventIds
+      );
+      baseData = cacheSet(`feed:base:${limit}`, { rows, reactions }, 6000);
+    }
+  }
+
+  const { rows, reactions } = baseData;
   if (rows.length === 0) return [];
-
-  // Indexed scoped query (eliminates full table scan on event_reactions!)
-  const eventIds = rows.map((r) => Number(r.id));
-  const placeholders = eventIds.map(() => '?').join(', ');
-  const reactions = await db.all(
-    `SELECT event_id, user_id, reaction FROM event_reactions WHERE event_id IN (${placeholders})`,
-    eventIds
-  );
 
   const byEvent = new Map();
   for (const r of reactions) {
@@ -782,6 +802,7 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
       displayName: row.display_name,
       playerTag: row.player_tag || `#KG${String(row.user_id || 0).padStart(4, '0')}`,
       archetype: row.archetype,
+      activeSkin: row.active_skin || 'default',
       isBot: Boolean(row.is_bot),
       streak: Number(row.streak || 0),
       upgrades: parseUpgrades(row.upgrades_json),

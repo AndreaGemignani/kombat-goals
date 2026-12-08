@@ -24,9 +24,16 @@ if (USE_POSTGRES) {
   pgPool = new Pool({
     connectionString: DATABASE_URL,
     ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
-    max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 15000,
+    max: 15,
+    idleTimeoutMillis: 20000,
+    connectionTimeoutMillis: 12000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    allowExitOnIdle: true,
+  });
+  // CRITICAL: Prevent unhandled pool client errors from crashing Node when Neon closes idle serverless connections!
+  pgPool.on('error', (err) => {
+    console.error('[DB POOL] Idle PostgreSQL client error (auto-recovered):', err?.message || err);
   });
 } else {
   const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
@@ -81,13 +88,38 @@ function normalizeRow(row) {
   return out;
 }
 
+function isTransientPgError(err) {
+  const msg = String(err?.message || '');
+  const code = String(err?.code || '');
+  return (
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03' ||
+    code === '08006' ||
+    code === '08003' ||
+    code === 'ECONNRESET' ||
+    /Connection terminated|terminating connection|Client has encountered a connection error/i.test(msg)
+  );
+}
+
+async function pgQueryWithRetry(sql, args, allowRetry = true) {
+  try {
+    return await pgPool.query(sql, args);
+  } catch (err) {
+    if (allowRetry && isTransientPgError(err)) {
+      return await pgPool.query(sql, args);
+    }
+    throw err;
+  }
+}
+
 export const db = {
   mode: USE_POSTGRES ? 'postgres' : 'local_sqlite',
   provider: USE_POSTGRES ? (/\.neon\.tech/i.test(DATABASE_URL) ? 'neon' : 'postgres') : 'local_sqlite',
 
   async get(sql, args = []) {
     if (USE_POSTGRES) {
-      const res = await pgPool.query(toPgSql(sql, false), args);
+      const res = await pgQueryWithRetry(toPgSql(sql, false), args, true);
       return res.rows.length > 0 ? normalizeRow(res.rows[0]) : null;
     }
     const row = localSqlite.prepare(sql).get(...args);
@@ -96,7 +128,7 @@ export const db = {
 
   async all(sql, args = []) {
     if (USE_POSTGRES) {
-      const res = await pgPool.query(toPgSql(sql, false), args);
+      const res = await pgQueryWithRetry(toPgSql(sql, false), args, true);
       return res.rows.map(normalizeRow);
     }
     const rows = localSqlite.prepare(sql).all(...args);
@@ -106,7 +138,7 @@ export const db = {
   async run(sql, args = []) {
     if (USE_POSTGRES) {
       const isInsert = /^\s*INSERT\s+INTO\s+/i.test(sql);
-      const res = await pgPool.query(toPgSql(sql, isInsert), args);
+      const res = await pgQueryWithRetry(toPgSql(sql, isInsert), args, false);
       const insertedId = res.rows && res.rows[0] && res.rows[0].id !== undefined ? Number(res.rows[0].id) : 0;
       return {
         lastInsertRowid: insertedId,
@@ -484,6 +516,12 @@ export async function initDb() {
   }
   await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_player_tag ON users(player_tag)');
   await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_id ON users(telegram_id)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_goals_status_due ON goals(status, due_at)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_users_isbot_pts ON users(is_bot, total_points_earned DESC)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_matches_p1 ON matches(p1_id, id DESC)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_matches_p2 ON matches(p2_id, id DESC)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_pacts_creator ON friend_pacts(creator_id, status)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_pacts_challenger ON friend_pacts(challenger_id, status)');
 
   // Seed iconic arcade rivals if database has no bots yet
   const existing = await db.get('SELECT COUNT(*) as cnt FROM users WHERE is_bot = 1');

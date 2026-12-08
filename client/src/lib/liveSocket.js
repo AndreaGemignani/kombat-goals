@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getStoredToken } from './api.js';
 
 // ============================================================================
-// KOMBAT GOALS — PERSISTENT LIVE WEBSOCKET MANAGER (Global Chat + Live PvP)
-// One authenticated `/ws` connection for the whole session so players can chat,
-// send Clash-of-Clans challenges, and transition INSTANTLY into live 2D Arena
-// combat without ever dropping rooms across tab switches!
+// KOMBAT GOALS — HIGH-PERFORMANCE LIVE WEBSOCKET MANAGER
+// - Selective `useLiveSocket(selector)` eliminates full-app re-renders during PvP!
+// - Unpacks ultra-compact ~240B 20Hz wire frames into full renderable state
+// - Exponential backoff reconnect + 25s mobile NAT keep-alive ping
 // ============================================================================
 
 let ws = null;
 let currentToken = null;
 let reconnectTimer = null;
+let keepAliveTimer = null;
+let reconnectAttempt = 0;
 let matchSeq = 0;
 
 let state = {
@@ -28,11 +30,23 @@ let state = {
 const stateListeners = new Set();
 const messageListeners = new Set();
 
+function shallowEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i];
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  return true;
+}
+
 function emitState() {
-  const snap = { ...state };
   stateListeners.forEach((fn) => {
     try {
-      fn(snap);
+      fn(state);
     } catch {}
   });
 }
@@ -54,11 +68,73 @@ function upsertChatMessage(list, incoming) {
     return next;
   }
   const next = [...list, incoming];
-  return next.length > 80 ? next.slice(next.length - 80) : next;
+  return next.length > 60 ? next.slice(next.length - 60) : next;
+}
+
+// Reconstruct full match state object from compact ~240B server wire frame `msg.d`
+export function unpackCompactMatchState(baseState, d) {
+  if (!baseState || !d) return baseState;
+  const mergeFighter = (baseF, arr) => ({
+    ...baseF,
+    x: arr[0],
+    y: arr[1],
+    vx: arr[2],
+    vy: arr[3],
+    facing: arr[4],
+    onGround: arr[5] === 1,
+    hp: arr[6],
+    superMeter: arr[7],
+    state: arr[8],
+    stateTimer: arr[9],
+    comboCount: arr[10],
+    freezeTimer: arr[11],
+    burnTimer: arr[12],
+    flashTimer: arr[13],
+    roundsWon: arr[14],
+    animTick: arr[15],
+  });
+
+  const projectiles = Array.isArray(d.p)
+    ? d.p.map((p, idx) => ({
+        id: `${d.t}_${idx}`,
+        ownerSide: p[0],
+        subtype: p[1],
+        x: p[2],
+        y: p[3],
+        originX: p[4],
+        radius: p[5],
+        color: p[6],
+        accent: p[7],
+        delay: p[8],
+        overdrive: p[9] === 1,
+      }))
+    : [];
+
+  return {
+    ...baseState,
+    tick: d.t,
+    round: d.r,
+    phase: d.ph,
+    roundTimer: d.rt,
+    cameraX: d.cx,
+    bannerText: d.bt,
+    subBannerText: d.sbt,
+    fatalityExecuted: d.fe === 1,
+    fatalityVictimSide: d.fv || null,
+    winnerSide: d.ws || null,
+    fighters: [
+      mergeFighter(baseState.fighters[0], d.f[0]),
+      mergeFighter(baseState.fighters[1], d.f[1]),
+    ],
+    projectiles,
+  };
 }
 
 function handleIncoming(msg) {
+  if (msg.type === 'pong') return;
+
   if (msg.type === 'authed') {
+    reconnectAttempt = 0;
     state = {
       ...state,
       connected: true,
@@ -70,8 +146,11 @@ function handleIncoming(msg) {
     };
     emitState();
   } else if (msg.type === 'chat_presence') {
-    state = { ...state, onlineCount: Number(msg.onlineCount || 0) };
-    emitState();
+    const nextCount = Number(msg.onlineCount || 0);
+    if (nextCount !== state.onlineCount) {
+      state = { ...state, onlineCount: nextCount };
+      emitState();
+    }
   } else if (msg.type === 'chat_history') {
     state = {
       ...state,
@@ -132,9 +211,13 @@ function handleIncoming(msg) {
     };
     emitState();
   } else if (msg.type === 'match_state') {
-    // High-frequency 30Hz combat frame: mutate liveMatch.state in-place (zero React re-render overhead!)
+    // High-frequency 20Hz combat frame: unpack in-place (ZERO React re-render overhead!)
     if (state.liveMatch) {
-      state.liveMatch.state = msg.state;
+      const nextState = msg.d
+        ? unpackCompactMatchState(state.liveMatch.state, msg.d)
+        : msg.state;
+      state.liveMatch.state = nextState;
+      msg.state = nextState;
     }
   } else if (msg.type === 'match_finished') {
     state = {
@@ -150,6 +233,13 @@ function handleIncoming(msg) {
   emitRawMessage(msg);
 }
 
+function stopKeepAlive() {
+  if (keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
 function openConnection() {
   if (typeof window === 'undefined' || !currentToken) return;
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
@@ -162,6 +252,14 @@ function openConnection() {
     state = { ...state, connected: true, lastError: '' };
     emitState();
     socket.send(JSON.stringify({ type: 'auth', token: currentToken }));
+    stopKeepAlive();
+    keepAliveTimer = setInterval(() => {
+      if (ws === socket && socket.readyState === 1) {
+        try {
+          socket.send('{"type":"ping"}');
+        } catch {}
+      }
+    }, 25000);
   };
 
   socket.onmessage = (event) => {
@@ -177,14 +275,18 @@ function openConnection() {
   socket.onclose = () => {
     if (ws === socket) {
       ws = null;
+      stopKeepAlive();
     }
     state = { ...state, connected: false, authed: false };
     emitState();
     if (currentToken) {
       clearTimeout(reconnectTimer);
+      // Exponential backoff + random jitter prevents thundering-herd reconnect storms!
+      const delay = Math.min(10000, 1400 * Math.pow(1.7, reconnectAttempt)) + Math.round(Math.random() * 600);
+      reconnectAttempt = Math.min(reconnectAttempt + 1, 6);
       reconnectTimer = setTimeout(() => {
         if (currentToken) openConnection();
-      }, 2200);
+      }, delay);
     }
   };
 }
@@ -193,13 +295,16 @@ export function connectLiveSocket(token = getStoredToken()) {
   if (!token) return;
   if (currentToken === token && ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   currentToken = token;
+  reconnectAttempt = 0;
   clearTimeout(reconnectTimer);
   openConnection();
 }
 
 export function disconnectLiveSocket() {
   currentToken = null;
+  reconnectAttempt = 0;
   clearTimeout(reconnectTimer);
+  stopKeepAlive();
   if (ws) {
     try {
       ws.close();
@@ -253,12 +358,28 @@ export function subscribeLiveMessages(fn) {
   return () => messageListeners.delete(fn);
 }
 
-export function useLiveSocket() {
-  const [snap, setSnap] = useState(() => ({ ...state }));
+// Selector-enabled hook: prevents unrelated WebSocket events (e.g. chat messages)
+// from re-rendering <App /> or <ArenaPvP /> during active 1v1 live combat!
+export function useLiveSocket(selector = null) {
+  const selectorRef = useRef(selector);
+  selectorRef.current = selector;
+
+  const [slice, setSlice] = useState(() => (selector ? selector(state) : { ...state }));
+  const sliceRef = useRef(slice);
+  sliceRef.current = slice;
+
   useEffect(() => {
-    setSnap({ ...state });
-    stateListeners.add(setSnap);
-    return () => stateListeners.delete(setSnap);
+    const listener = (nextFull) => {
+      const nextSlice = selectorRef.current ? selectorRef.current(nextFull) : { ...nextFull };
+      if (!shallowEqual(sliceRef.current, nextSlice)) {
+        sliceRef.current = nextSlice;
+        setSlice(nextSlice);
+      }
+    };
+    listener(state);
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
   }, []);
-  return snap;
+
+  return slice;
 }
