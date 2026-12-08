@@ -450,3 +450,156 @@ export const ARENA_STAGES = [
     gridColor: '#ffd000',
   },
 ];
+
+// Recurring Habit Schedules
+export const GOAL_RECURRENCES = {
+  none: { id: 'none', label: 'UNA VOLTA', short: '1×', enLabel: 'ONE-TIME' },
+  daily: { id: 'daily', label: 'OGNI GIORNO', short: '🔁 1G', enLabel: 'DAILY' },
+  weekdays: { id: 'weekdays', label: 'LUN–VEN', short: '🔁 L-V', enLabel: 'MON–FRI' },
+  weekly: { id: 'weekly', label: 'SETTIMANALE', short: '🔁 7G', enLabel: 'WEEKLY' },
+};
+
+// Unlockable Chromatic Skins (Endgame Dojo Customization — applied on EVERY sprite, Arena & Story Card!)
+export const FIGHTER_SKINS = {
+  default: {
+    id: 'default',
+    name: 'CLAN ORIGINALE',
+    enName: 'ORIGINAL CLAN',
+    icon: '⚔',
+    cost: 0,
+    badgeColor: '#00f0ff',
+    palette: null, // uses archetype's native colors
+  },
+  blood_moon: {
+    id: 'blood_moon',
+    name: 'BLOOD MOON',
+    enName: 'BLOOD MOON',
+    icon: '🌙',
+    cost: 220,
+    badgeColor: '#ff1e3c',
+    palette: {
+      primaryColor: '#ff1e3c',
+      secondaryColor: '#991b1b',
+      accentColor: '#ff6d00',
+      darkColor: '#1b040b',
+    },
+  },
+  emerald_ghost: {
+    id: 'emerald_ghost',
+    name: 'EMERALD GHOST',
+    enName: 'EMERALD GHOST',
+    icon: '💚',
+    cost: 260,
+    badgeColor: '#39ff14',
+    palette: {
+      primaryColor: '#39ff14',
+      secondaryColor: '#059669',
+      accentColor: '#a7f3d0',
+      darkColor: '#041a0d',
+    },
+  },
+  cyber_gold: {
+    id: 'cyber_gold',
+    name: 'CYBER GOLD',
+    enName: 'CYBER GOLD',
+    icon: '👑',
+    cost: 300,
+    badgeColor: '#ffd000',
+    palette: {
+      primaryColor: '#ffd000',
+      secondaryColor: '#d97706',
+      accentColor: '#fffbeb',
+      darkColor: '#1c1304',
+    },
+  },
+  shadow_neon: {
+    id: 'shadow_neon',
+    name: 'SHADOW NEON',
+    enName: 'SHADOW NEON',
+    icon: '🌑',
+    cost: 340,
+    badgeColor: '#c084fc',
+    palette: {
+      primaryColor: '#c084fc',
+      secondaryColor: '#6d28d9',
+      accentColor: '#00f0ff',
+      darkColor: '#0b041c',
+    },
+  },
+};
+
+export const FIGHTER_SKIN_LIST = Object.values(FIGHTER_SKINS);
+export const ARCHETYPE_SWITCH_COST = 100;
+export const ARCHETYPE_FREE_SWITCH_DAYS = 7;
+
+export function getEffectiveArchetypePalette(archetypeId, skinId = 'default') {
+  const arch = ARCHETYPES[archetypeId] || ARCHETYPES.scorch_wraith;
+  const skin = FIGHTER_SKINS[skinId];
+  if (!skin || !skin.palette) return arch;
+  return { ...arch, ...skin.palette };
+}
+
+// Equalized tournament stats for "⚖ SKILL MATCH" balanced battles (keeps unique Clan Specials & visual style!)
+export function computeBalancedStats(archetypeId, upgradesObj = {}) {
+  const real = computeFighterStats(archetypeId, upgradesObj);
+  return {
+    ...real,
+    hp: 220,
+    atk: 26,
+    def: 20,
+    spd: 20,
+    spc: 24,
+    critChance: 0.14,
+    damageReduction: 0.16,
+    moveSpeed: 5.7,
+    specialPower: 1.55,
+    powerLevel: 650,
+    balanced: true,
+  };
+}
+
+// Monthly Arcade Seasons (auto-rotating every calendar month!)
+const MONTH_NAMES_IT = [
+  'GENNAIO', 'FEBBRAIO', 'MARZO', 'APRILE', 'MAGGIO', 'GIUGNO',
+  'LUGLIO', 'AGOSTO', 'SETTEMBRE', 'OTTOBRE', 'NOVEMBRE', 'DICEMBRE',
+];
+const MONTH_NAMES_EN = [
+  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+  'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+];
+
+export function getCurrentSeasonInfo(now = new Date()) {
+  const year = now.getUTCFullYear();
+  const monthIdx = now.getUTCMonth(); // 0-11
+  // Season 1 launched in Dec 2026 (base offset so Season number grows monthly cleanly)
+  const seasonNumber = Math.max(1, (year - 2026) * 12 + (monthIdx - 11) + 1);
+  const nextMonthStart = new Date(Date.UTC(year, monthIdx + 1, 1, 0, 0, 0));
+  const daysLeft = Math.max(1, Math.ceil((nextMonthStart.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)));
+  return {
+    number: seasonNumber,
+    monthIt: MONTH_NAMES_IT[monthIdx],
+    monthEn: MONTH_NAMES_EN[monthIdx],
+    daysLeft,
+  };
+}
+
+// Deterministic Collection Badges shown on Fighter Profile & Dojo!
+export function computeUserBadges(user) {
+  if (!user) return [];
+  const badges = [];
+  const goals = Number(user.goalsCompleted || 0);
+  const bestStreak = Number(user.bestStreak || user.streak || 0);
+  const pvpWins = Number(user.pvpWins || 0);
+  const power = Number(user.stats?.powerLevel || 0);
+  const shields = Number(user.streakShields || 0);
+  const skins = Array.isArray(user.unlockedSkins) ? user.unlockedSkins.length : 1;
+
+  if (goals >= 1) badges.push({ id: 'first_blood', icon: '🎯', labelIt: 'PRIMA MISSIONE', labelEn: 'FIRST GOAL', color: '#39ff14' });
+  if (goals >= 10) badges.push({ id: 'veteran', icon: '💪', labelIt: 'VETERANO 10+', labelEn: 'VETERAN 10+', color: '#00f0ff' });
+  if (bestStreak >= 7) badges.push({ id: 'streak7', icon: '🔥', labelIt: 'STREAK 7GG', labelEn: '7D STREAK', color: '#ff6d00' });
+  if (pvpWins >= 1) badges.push({ id: 'gladiator', icon: '⚔', labelIt: 'VINCITORE PVP', labelEn: 'PVP WINNER', color: '#ff2a85' });
+  if (power >= 780) badges.push({ id: 'master', icon: '👑', labelIt: 'MASTER RANK', labelEn: 'MASTER RANK', color: '#ffd000' });
+  if (skins >= 2) badges.push({ id: 'stylist', icon: '🎨', labelIt: 'SKIN HUNTER', labelEn: 'SKIN HUNTER', color: '#c084fc' });
+  if (shields > 0) badges.push({ id: 'shielded', icon: '🛡', labelIt: `SCUDO ×${shields}`, labelEn: `SHIELD ×${shields}`, color: '#38bdf8' });
+  return badges;
+}

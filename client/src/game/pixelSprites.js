@@ -1,4 +1,4 @@
-import { ARCHETYPES } from '@shared/constants.js';
+import { getEffectiveArchetypePalette } from '@shared/constants.js';
 
 // ============================================================================
 // KOMBAT GOALS — TRUE 16-BIT HIGH-DEFINITION PIXEL FIGHTER & 100x AURA ENGINE
@@ -119,6 +119,8 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     state = 'idle',
     animTick = 0,
     archetype = 'scorch_wraith',
+    skin = 'default',
+    activeSkin = null,
     stats = {},
     upgrades = {},
     freezeTimer = 0,
@@ -126,7 +128,7 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     flashTimer = 0,
   } = fighter;
 
-  const arch = ARCHETYPES[archetype] || ARCHETYPES.scorch_wraith;
+  const arch = getEffectiveArchetypePalette(archetype, activeSkin || skin || 'default');
   // 3x HIGH-DEFINITION MICRO-PIXEL GRID
   const u = scale / 3;
   const { rect, block, tapered, bolt } = makePixelPen(ctx, u);

@@ -1,4 +1,4 @@
-import { ARENA_STAGES, ARCHETYPES } from '@shared/constants.js';
+import { ARENA_STAGES, ARCHETYPES, getEffectiveArchetypePalette } from '@shared/constants.js';
 import {
   ARENA_H,
   ARENA_W,
@@ -412,7 +412,7 @@ function drawHud(ctx, match, fx, lang = 'it') {
 
   const drawFighterBar = (fighter, pct, drainPct, isLeft) => {
     const x = isLeft ? 28 : ARENA_W - 28 - barW;
-    const arch = ARCHETYPES[fighter.archetype] || ARCHETYPES.scorch_wraith;
+    const arch = getEffectiveArchetypePalette(fighter.archetype, fighter.skin);
 
     ctx.font = 'bold 12px "Press Start 2P", monospace';
     ctx.textAlign = isLeft ? 'left' : 'right';
@@ -513,6 +513,13 @@ function drawHud(ctx, match, fx, lang = 'it') {
   ctx.fillRect(p1Dot, radY, 6, 5);
   ctx.fillStyle = '#ff2a85';
   ctx.fillRect(p2Dot, radY, 6, 5);
+
+  if (match.balanced) {
+    ctx.font = 'bold 8px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillText('⚖ SKILL MATCH', ARENA_W / 2, 78);
+  }
 
   // Center Arcade Banners (ROUND 1 / FIGHT! / FINISH HIM! / FATALITY!)
   if (match.bannerText) {

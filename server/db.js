@@ -63,6 +63,7 @@ export function toPgSql(sql, appendReturningId = false) {
   if (
     appendReturningId &&
     /^\s*INSERT\s+INTO\s+/i.test(out) &&
+    !/^\s*INSERT\s+INTO\s+app_settings\b/i.test(out) &&
     !/\bRETURNING\b/i.test(out)
   ) {
     out = `${out.trim().replace(/;$/, '')} RETURNING id`;
@@ -149,6 +150,13 @@ const SQLITE_SCHEMA = [
     pvp_losses INTEGER NOT NULL DEFAULT 0,
     cpu_wins INTEGER NOT NULL DEFAULT 0,
     cpu_losses INTEGER NOT NULL DEFAULT 0,
+    is_guest INTEGER NOT NULL DEFAULT 0,
+    telegram_id TEXT,
+    last_goal_day TEXT,
+    streak_shields INTEGER NOT NULL DEFAULT 0,
+    active_skin TEXT NOT NULL DEFAULT 'default',
+    unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
+    last_archetype_switch_at TEXT,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -166,6 +174,8 @@ const SQLITE_SCHEMA = [
     penalty_points INTEGER NOT NULL,
     due_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    recurrence TEXT NOT NULL DEFAULT 'none',
+    tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
@@ -219,6 +229,7 @@ const SQLITE_SCHEMA = [
     message TEXT NOT NULL,
     room_code TEXT,
     stage TEXT,
+    balanced_mode INTEGER NOT NULL DEFAULT 0,
     challenge_status TEXT,
     accepted_by_name TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -282,6 +293,13 @@ const POSTGRES_SCHEMA = [
     pvp_losses INTEGER NOT NULL DEFAULT 0,
     cpu_wins INTEGER NOT NULL DEFAULT 0,
     cpu_losses INTEGER NOT NULL DEFAULT 0,
+    is_guest INTEGER NOT NULL DEFAULT 0,
+    telegram_id TEXT,
+    last_goal_day TEXT,
+    streak_shields INTEGER NOT NULL DEFAULT 0,
+    active_skin TEXT NOT NULL DEFAULT 'default',
+    unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
+    last_archetype_switch_at TEXT,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -299,6 +317,8 @@ const POSTGRES_SCHEMA = [
     penalty_points INTEGER NOT NULL,
     due_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    recurrence TEXT NOT NULL DEFAULT 'none',
+    tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
@@ -348,6 +368,7 @@ const POSTGRES_SCHEMA = [
     message TEXT NOT NULL,
     room_code TEXT,
     stage TEXT,
+    balanced_mode INTEGER NOT NULL DEFAULT 0,
     challenge_status TEXT,
     accepted_by_name TEXT,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -416,24 +437,53 @@ export async function initDb() {
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS player_tag TEXT');
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS cpu_wins INTEGER NOT NULL DEFAULT 0');
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS cpu_losses INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_id TEXT');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_goal_day TEXT');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS streak_shields INTEGER NOT NULL DEFAULT 0');
+    await db.run("ALTER TABLE users ADD COLUMN IF NOT EXISTS active_skin TEXT NOT NULL DEFAULT 'default'");
+    await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]'`);
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_archetype_switch_at TEXT');
+    await db.run("ALTER TABLE goals ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'");
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tz_offset_min INTEGER');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS notified_expiring INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE global_chat_messages ADD COLUMN IF NOT EXISTS balanced_mode INTEGER NOT NULL DEFAULT 0');
   } else {
     const userCols = await db.all('PRAGMA table_info(users)');
-    if (!userCols.some((c) => c.name === 'player_tag')) {
-      await db.run('ALTER TABLE users ADD COLUMN player_tag TEXT');
-    }
-    if (!userCols.some((c) => c.name === 'cpu_wins')) {
-      await db.run('ALTER TABLE users ADD COLUMN cpu_wins INTEGER NOT NULL DEFAULT 0');
-    }
-    if (!userCols.some((c) => c.name === 'cpu_losses')) {
-      await db.run('ALTER TABLE users ADD COLUMN cpu_losses INTEGER NOT NULL DEFAULT 0');
-    }
+    const addUserCol = async (name, def) => {
+      if (!userCols.some((c) => c.name === name)) {
+        await db.run(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+      }
+    };
+    await addUserCol('player_tag', 'TEXT');
+    await addUserCol('cpu_wins', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('cpu_losses', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('is_guest', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('telegram_id', 'TEXT');
+    await addUserCol('last_goal_day', 'TEXT');
+    await addUserCol('streak_shields', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('active_skin', "TEXT NOT NULL DEFAULT 'default'");
+    await addUserCol('unlocked_skins_json', `TEXT NOT NULL DEFAULT '["default"]'`);
+    await addUserCol('last_archetype_switch_at', 'TEXT');
+
     const goalCols = await db.all('PRAGMA table_info(goals)');
+    if (!goalCols.some((c) => c.name === 'recurrence')) {
+      await db.run("ALTER TABLE goals ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none'");
+    }
+    if (!goalCols.some((c) => c.name === 'tz_offset_min')) {
+      await db.run('ALTER TABLE goals ADD COLUMN tz_offset_min INTEGER');
+    }
     if (!goalCols.some((c) => c.name === 'notified_expiring')) {
       await db.run('ALTER TABLE goals ADD COLUMN notified_expiring INTEGER NOT NULL DEFAULT 0');
     }
+
+    const chatCols = await db.all('PRAGMA table_info(global_chat_messages)');
+    if (!chatCols.some((c) => c.name === 'balanced_mode')) {
+      await db.run('ALTER TABLE global_chat_messages ADD COLUMN balanced_mode INTEGER NOT NULL DEFAULT 0');
+    }
   }
   await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_player_tag ON users(player_tag)');
+  await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_id ON users(telegram_id)');
 
   // Seed iconic arcade rivals if database has no bots yet
   const existing = await db.get('SELECT COUNT(*) as cnt FROM users WHERE is_bot = 1');

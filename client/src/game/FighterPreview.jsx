@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { ARCHETYPES } from '@shared/constants.js';
+import { getEffectiveArchetypePalette } from '@shared/constants.js';
 import { drawPixelFighter } from './pixelSprites.js';
 
 export default function FighterPreview({
   archetype = 'scorch_wraith',
+  skin = 'default',
   upgrades = {},
   stats = {},
   pose = 'idle',
@@ -31,7 +32,7 @@ export default function FighterPreview({
       ctx.clearRect(0, 0, width, height);
       ctx.imageSmoothingEnabled = false;
 
-      const arch = ARCHETYPES[archetype] || ARCHETYPES.scorch_wraith;
+      const arch = getEffectiveArchetypePalette(archetype, skin);
 
       // Subtle radial glow behind fighter (boosted dramatically on Hero Stage!)
       const cx = width / 2;
@@ -76,6 +77,7 @@ export default function FighterPreview({
           state: pose,
           animTick: tick,
           archetype,
+          skin,
           upgrades,
           stats,
         },
@@ -87,7 +89,7 @@ export default function FighterPreview({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [archetype, upgrades, stats, pose, width, height, scale, facing, showPedestal, heroAura, minimalAura]);
+  }, [archetype, skin, upgrades, stats, pose, width, height, scale, facing, showPedestal, heroAura, minimalAura]);
 
   return (
     <canvas

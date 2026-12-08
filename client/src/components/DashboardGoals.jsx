@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   GOAL_CATEGORIES,
   GOAL_DIFFICULTIES,
+  GOAL_RECURRENCES,
   GOAL_TIMEFRAMES,
   calculateGoalRewards,
 } from '@shared/constants.js';
@@ -59,6 +60,7 @@ export default function DashboardGoals({
   const [category, setCategory] = useState('studio');
   const [difficulty, setDifficulty] = useState('medium');
   const [timeframe, setTimeframe] = useState('today');
+  const [recurrence, setRecurrence] = useState('none');
   const [customDueAt, setCustomDueAt] = useState('');
   const [filterStatus, setFilterStatus] = useState('active');
   const [filterTimeframe, setFilterTimeframe] = useState('all');
@@ -111,6 +113,7 @@ export default function DashboardGoals({
           category,
           difficulty,
           timeframe,
+          recurrence,
           customDueAt: timeframe === 'custom' ? customDueAt : null,
           tzOffsetMin: new Date().getTimezoneOffset(),
         },
@@ -119,6 +122,7 @@ export default function DashboardGoals({
       triggerHaptic(18);
       setTitle('');
       setDescription('');
+      setRecurrence('none');
       setShowCreateSheet(false);
       onGoalsChanged([res.goal, ...goals]);
       onNotify({
@@ -167,16 +171,20 @@ export default function DashboardGoals({
   const handleComplete = async (goal) => {
     setBusyId(goal.id);
     try {
-      const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST' });
+      const res = await apiRequest(`/goals/${goal.id}/complete`, {
+        method: 'POST',
+        body: { tzOffsetMin: new Date().getTimezoneOffset() },
+      });
       sfx.goalComplete();
       triggerHaptic(28);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
+      const shieldTag = res.shieldEarned ? ` • ${t.mShieldEarnedNote}` : '';
       if (onGoalActionFx) {
         onGoalActionFx({
           kind: 'complete',
           banner: t.goalCompletedTitle,
-          deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}`,
+          deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}${shieldTag}`,
           subText: goal.title,
         });
       } else {
@@ -451,6 +459,35 @@ export default function DashboardGoals({
         )}
       </div>
 
+      <div style={{ marginBottom: compact ? 7 : 11 }}>
+        <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 4 }}>
+          {t.mRecurrenceLabel}
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+          {Object.values(GOAL_RECURRENCES).map((rec) => (
+            <button
+              key={rec.id}
+              type="button"
+              onClick={() => {
+                sfx.click();
+                setRecurrence(rec.id);
+              }}
+              style={{
+                fontFamily: 'var(--font-pixel)',
+                fontSize: compact ? '0.5rem' : '0.58rem',
+                padding: '5px 4px',
+                cursor: 'pointer',
+                background: recurrence === rec.id ? 'rgba(57, 255, 20, 0.16)' : '#090514',
+                border: `2px solid ${recurrence === rec.id ? '#39ff14' : '#2f1f54'}`,
+                color: recurrence === rec.id ? '#39ff14' : '#94a3b8',
+              }}
+            >
+              {lang === 'en' ? rec.enLabel : rec.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div style={{ marginBottom: compact ? 8 : 14 }}>
         <label style={{ display: 'block', fontSize: '0.64rem', color: '#cbd5e1', marginBottom: 4 }}>
           {t.difficultyLabel}
@@ -613,6 +650,11 @@ export default function DashboardGoals({
                     <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.46rem', padding: '2px 6px' }}>
                       {tf.label}
                     </span>
+                    {goal.recurrence && goal.recurrence !== 'none' && (
+                      <span className="pixel-badge" style={{ color: '#39ff14', fontSize: '0.44rem', padding: '2px 5px' }}>
+                        {GOAL_RECURRENCES[goal.recurrence]?.short || '🔁'}
+                      </span>
+                    )}
                     {goal.status === 'active' && graceMins === 0 && (
                       <span className="pixel-badge" style={{ color: '#c084fc', fontSize: '0.42rem', padding: '2px 5px' }}>
                         {t.mGoalLockBadge}
@@ -886,6 +928,11 @@ export default function DashboardGoals({
                       <span className="pixel-badge" style={{ color: '#00f0ff' }}>
                         {tf.label}
                       </span>
+                      {goal.recurrence && goal.recurrence !== 'none' && (
+                        <span className="pixel-badge" style={{ color: '#39ff14' }}>
+                          {GOAL_RECURRENCES[goal.recurrence]?.short || '🔁'}
+                        </span>
+                      )}
                       {goal.status === 'completed' && (
                         <span className="pixel-badge" style={{ color: '#39ff14' }}>
                           {t.badgeCompleted}

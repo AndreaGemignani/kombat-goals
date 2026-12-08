@@ -136,6 +136,7 @@ export default function FocusModeModal({ user, goal, onCompleteGoal, onClose }) 
             </div>
             <FighterPreview
               archetype={user.archetype}
+              skin={user.activeSkin || 'default'}
               upgrades={user.upgrades}
               stats={user.stats}
               pose="meditate"

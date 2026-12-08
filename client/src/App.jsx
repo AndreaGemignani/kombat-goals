@@ -24,6 +24,7 @@ import DojoUpgrades from './components/DojoUpgrades.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
 import { PactInviteModal } from './components/FriendPactsPanel.jsx';
 import FocusModeModal from './components/FocusModeModal.jsx';
+import FirstWinWizard from './components/FirstWinWizard.jsx';
 import ArenaPvP from './components/ArenaPvP.jsx';
 import RulesModal from './components/RulesModal.jsx';
 import GoalActionOverlay from './components/GoalActionOverlay.jsx';
@@ -79,6 +80,13 @@ export default function App() {
   const [openCreateSignal, setOpenCreateSignal] = useState(0);
   const [busyHomeGoalId, setBusyHomeGoalId] = useState(null);
   const [focusGoal, setFocusGoal] = useState(null);
+  const [firstWinDismissed, setFirstWinDismissed] = useState(false);
+  const [showClaimModal, setShowClaimModal] = useState(false);
+  const [claimUser, setClaimUser] = useState('');
+  const [claimDisplay, setClaimDisplay] = useState('');
+  const [claimPass, setClaimPass] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimErr, setClaimErr] = useState('');
   const [goalActionFx, setGoalActionFx] = useState(null);
   const [scanlines, setScanlines] = useState(true);
   const [muted, setMuted] = useState(false);
@@ -203,16 +211,20 @@ export default function App() {
   const handleCompleteFromHome = async (goal, extraBody = {}) => {
     setBusyHomeGoalId(goal.id);
     try {
-      const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST', body: extraBody });
+      const res = await apiRequest(`/goals/${goal.id}/complete`, {
+        method: 'POST',
+        body: { ...extraBody, tzOffsetMin: new Date().getTimezoneOffset() },
+      });
       sfx.goalComplete();
       triggerHaptic(28);
       setUser(res.user);
       setGoals((prev) => prev.map((g) => (g.id === goal.id ? res.goal : g)));
       const focusTag = res.focusBonus > 0 ? ` • 📖 +${res.focusBonus} FOCUS!` : '';
+      const shieldTag = res.shieldEarned ? ` • ${t.mShieldEarnedNote}` : '';
       setGoalActionFx({
         kind: 'complete',
         banner: t.goalCompletedTitle,
-        deltaText: `+${res.earnedPoints} KP${focusTag} • 🔥 STREAK ${res.user.streak}`,
+        deltaText: `+${res.earnedPoints} KP${focusTag}${shieldTag} • 🔥 STREAK ${res.user.streak}`,
         subText: goal.title,
       });
       loadSessionData();
@@ -220,6 +232,30 @@ export default function App() {
       notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
     } finally {
       setBusyHomeGoalId(null);
+    }
+  };
+
+  const handleClaimGuest = async (e) => {
+    e.preventDefault();
+    setClaimErr('');
+    setClaimBusy(true);
+    try {
+      const res = await apiRequest('/auth/claim', {
+        method: 'POST',
+        body: { username: claimUser, displayName: claimDisplay || user?.displayName, password: claimPass },
+      });
+      sfx.goalComplete();
+      setStoredToken(res.token);
+      setUser(res.user);
+      setShowClaimModal(false);
+      setClaimUser('');
+      setClaimPass('');
+      notify({ tone: 'green', title: t.mGuestClaimDoneTitle, body: t.mGuestClaimDoneBody });
+    } catch (err) {
+      sfx.downgrade();
+      setClaimErr(translateError(err.message));
+    } finally {
+      setClaimBusy(false);
     }
   };
 
@@ -419,6 +455,80 @@ export default function App() {
     </div>
   );
 
+  const firstWinEl =
+    !firstWinDismissed &&
+    user &&
+    !booting &&
+    goals.length === 0 &&
+    user.goalsCompleted === 0 &&
+    !pendingRoomCode &&
+    !pendingPactCode ? (
+      <FirstWinWizard
+        user={user}
+        onGoalCreated={(g) => {
+          setGoals([g]);
+          setFirstWinDismissed(true);
+          notify({ tone: 'cyan', title: t.goalAcceptedTitle, body: t.goalAcceptedBody(g.title, g.reward_points) });
+        }}
+        onDismiss={() => setFirstWinDismissed(true)}
+      />
+    ) : null;
+
+  const claimModalEl = showClaimModal ? (
+    <div className="modal-backdrop" style={{ zIndex: 3350 }} onClick={() => setShowClaimModal(false)}>
+      <form
+        onSubmit={handleClaimGuest}
+        className="modal-box arcade-panel arcade-panel-gold"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <div className="font-arcade glow-gold" style={{ fontSize: '0.68rem' }}>
+            {t.mGuestClaimTitle}
+          </div>
+          <button type="button" className="btn-arcade btn-red btn-sm" onClick={() => setShowClaimModal(false)}>
+            {t.close}
+          </button>
+        </div>
+        <div style={{ fontSize: '0.7rem', color: '#cbd5e1', marginBottom: 10 }}>{t.mGuestClaimSub}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input
+            className="arcade-input"
+            value={claimUser}
+            onChange={(e) => setClaimUser(e.target.value)}
+            placeholder={t.usernamePlaceholder}
+            required
+            minLength={3}
+            maxLength={20}
+          />
+          <input
+            className="arcade-input"
+            value={claimDisplay}
+            onChange={(e) => setClaimDisplay(e.target.value)}
+            placeholder={t.fighterNamePlaceholder}
+            maxLength={24}
+          />
+          <input
+            type="password"
+            className="arcade-input"
+            value={claimPass}
+            onChange={(e) => setClaimPass(e.target.value)}
+            placeholder={t.passwordMinPlaceholder}
+            required
+            minLength={4}
+          />
+          {claimErr && (
+            <div className="arcade-panel-red" style={{ padding: 7, fontSize: '0.66rem', color: '#fecdd3' }}>
+              ⚠ {claimErr}
+            </div>
+          )}
+          <button type="submit" className="btn-arcade btn-green" disabled={claimBusy}>
+            {claimBusy ? t.savingBtn : t.mGuestSaveBtn}
+          </button>
+        </div>
+      </form>
+    </div>
+  ) : null;
+
   // =========================================================================
   // NATIVE MOBILE GAME SHELL (<= 860px) — 100dvh locked, 5-tab Hero Dock
   // =========================================================================
@@ -442,6 +552,7 @@ export default function App() {
                   >
                     <FighterPreview
                       archetype={user.archetype}
+                      skin={user.activeSkin || 'default'}
                       upgrades={user.upgrades}
                       stats={user.stats}
                       width={36}
@@ -467,7 +578,7 @@ export default function App() {
                     ⚡{user.stats.powerLevel}
                   </div>
                   <div className="m-hud-chip glow-green" style={{ borderColor: 'var(--neon-green)' }}>
-                    🔥{user.streak}
+                    🔥{user.streak}{user.streakShields > 0 ? ` 🛡${user.streakShields}` : ''}
                   </div>
                   <button
                     type="button"
@@ -496,6 +607,35 @@ export default function App() {
                 </div>
               </header>
               <InstallAppBanner variant="bar" />
+              {user.isGuest && (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '4px 10px',
+                    background: 'rgba(255, 208, 0, 0.12)',
+                    borderBottom: '1px solid rgba(255, 208, 0, 0.4)',
+                  }}
+                >
+                  <span className="font-arcade glow-gold" style={{ fontSize: '0.42rem' }}>
+                    {t.mGuestBannerTitle}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-arcade btn-gold btn-sm"
+                    style={{ padding: '3px 7px', fontSize: '0.42rem' }}
+                    onClick={() => {
+                      sfx.click();
+                      setClaimDisplay(user.displayName || '');
+                      setShowClaimModal(true);
+                    }}
+                  >
+                    {t.mGuestSaveBtn}
+                  </button>
+                </div>
+              )}
               {openChallengeBar}
               </>
             )}
@@ -798,6 +938,8 @@ export default function App() {
           </div>
         )}
 
+        {firstWinEl}
+        {claimModalEl}
         {focusGoal && user && (
           <FocusModeModal
             user={user}
@@ -820,7 +962,7 @@ export default function App() {
           />
         )}
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
-        <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings || Boolean(focusGoal)} />
+        <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings || Boolean(focusGoal) || Boolean(firstWinEl)} />
       </div>
     );
   }
@@ -850,6 +992,7 @@ export default function App() {
               >
                 <FighterPreview
                   archetype={user.archetype}
+                  skin={user.activeSkin || 'default'}
                   upgrades={user.upgrades}
                   stats={user.stats}
                   width={54}
@@ -885,9 +1028,22 @@ export default function App() {
               </div>
               <div className="hud-pill" style={{ borderColor: 'var(--neon-green)' }}>
                 <span className="glow-green" style={{ fontSize: '0.74rem' }}>
-                  🔥 STREAK {user.streak}
+                  🔥 STREAK {user.streak}{user.streakShields > 0 ? ` • 🛡×${user.streakShields}` : ''}
                 </span>
               </div>
+              {user.isGuest && (
+                <button
+                  type="button"
+                  className="btn-arcade btn-gold btn-sm"
+                  onClick={() => {
+                    sfx.click();
+                    setClaimDisplay(user.displayName || '');
+                    setShowClaimModal(true);
+                  }}
+                >
+                  {t.mGuestSaveBtn}
+                </button>
+              )}
               <LangToggleButton onSwitch={() => sfx.click()} />
               <button
                 type="button"
@@ -1035,6 +1191,8 @@ export default function App() {
           </main>
         </div>
       )}
+      {firstWinEl}
+      {claimModalEl}
       {focusGoal && user && (
         <FocusModeModal
           user={user}

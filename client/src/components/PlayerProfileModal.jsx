@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ARCHETYPES } from '@shared/constants.js';
+import { ARCHETYPES, computeUserBadges, getEffectiveArchetypePalette } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
@@ -17,7 +17,7 @@ export default function PlayerProfileModal({
   onCompare,
   onNotify,
 }) {
-  const { t, localizeArchetype } = useI18n();
+  const { lang, t, localizeArchetype } = useI18n();
   const [fullPlayer, setFullPlayer] = useState(previewPlayer);
   const [copied, setCopied] = useState(false);
 
@@ -38,7 +38,8 @@ export default function PlayerProfileModal({
   if (!fullPlayer) return null;
 
   const isMe = currentUser && Number(fullPlayer.id || fullPlayer.userId) === Number(currentUser.id);
-  const arch = localizeArchetype(ARCHETYPES[fullPlayer.archetype] || ARCHETYPES.scorch_wraith);
+  const arch = localizeArchetype(getEffectiveArchetypePalette(fullPlayer.archetype, fullPlayer.activeSkin));
+  const badges = Array.isArray(fullPlayer.badges) ? fullPlayer.badges : computeUserBadges(fullPlayer);
   const tag = fullPlayer.playerTag || `#KG${String(fullPlayer.id || fullPlayer.userId || 0).padStart(4, '0')}`;
   const stats = fullPlayer.stats || { powerLevel: 100, rank: { badge: 'I', name: 'INITIATE', color: '#94a3b8' } };
 
@@ -84,6 +85,7 @@ export default function PlayerProfileModal({
           <div style={{ width: 92, flexShrink: 0, textAlign: 'center' }}>
             <FighterPreview
               archetype={fullPlayer.archetype}
+              skin={fullPlayer.activeSkin || 'default'}
               upgrades={fullPlayer.upgrades}
               stats={stats}
               width={92}
@@ -160,6 +162,22 @@ export default function PlayerProfileModal({
             </span>
           </div>
         </div>
+
+        {/* Collection Badges */}
+        {badges.length > 0 && (
+          <div style={{ marginBottom: 12 }}>
+            <div className="font-arcade" style={{ fontSize: '0.48rem', color: '#ffd000', marginBottom: 5 }}>
+              {t.mBadgesTitle}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {badges.map((b) => (
+                <span key={b.id} className="pixel-badge" style={{ color: b.color, fontSize: '0.42rem', padding: '3px 6px' }}>
+                  {b.icon} {lang === 'en' ? b.labelEn : b.labelIt}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Actions for Rival Profiles */}
         {!isMe && fullPlayer.stats && (

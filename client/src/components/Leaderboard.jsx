@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ARCHETYPES } from '@shared/constants.js';
+import { ARCHETYPES, getCurrentSeasonInfo } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { sfx } from '../lib/sound.js';
@@ -17,12 +17,13 @@ export default function Leaderboard({
   onNotify,
   onRefreshUser,
 }) {
-  const { t, localizeEvent } = useI18n();
+  const { lang, t, localizeEvent } = useI18n();
   const isMobile = useIsMobile();
 
   const [viewMode, setViewMode] = useState(initialViewMode || 'chat'); // chat | pacts | rankings | feed
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
+  const [season, setSeason] = useState(() => getCurrentSeasonInfo());
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [comparing, setComparing] = useState(null);
@@ -37,6 +38,7 @@ export default function Leaderboard({
     try {
       const res = await apiRequest(`/leaderboard?sort=${encodeURIComponent(sort)}`);
       setPlayers(res.players || []);
+      if (res.season) setSeason(res.season);
     } catch {
       setPlayers([]);
     } finally {
@@ -416,6 +418,19 @@ export default function Leaderboard({
                 </div>
               ) : (
                 <div className="m-rank-slim-list">
+                  <div
+                    className="font-arcade glow-gold"
+                    style={{
+                      fontSize: '0.44rem',
+                      textAlign: 'center',
+                      background: 'rgba(255, 208, 0, 0.1)',
+                      border: '1px solid rgba(255, 208, 0, 0.45)',
+                      padding: '5px 8px',
+                      marginBottom: 4,
+                    }}
+                  >
+                    {t.mSeasonBanner(season.number, lang === 'en' ? season.monthEn : season.monthIt, season.daysLeft)}
+                  </div>
                   <div className="m-rank-slim-head">
                     <span>{t.mGlobalRankHint}</span>
                     <span>SCORE</span>
@@ -461,6 +476,7 @@ export default function Leaderboard({
                         >
                           <FighterPreview
                             archetype={p.archetype}
+                            skin={p.activeSkin || 'default'}
                             upgrades={p.upgrades}
                             stats={p.stats}
                             width={26}
@@ -604,6 +620,19 @@ export default function Leaderboard({
           renderFeedList()
         ) : (
           <>
+            <div
+              className="font-arcade glow-gold"
+              style={{
+                fontSize: '0.58rem',
+                background: 'rgba(255, 208, 0, 0.1)',
+                border: '1px solid rgba(255, 208, 0, 0.45)',
+                padding: '7px 12px',
+                marginBottom: 12,
+                display: 'inline-block',
+              }}
+            >
+              {t.mSeasonBanner(season.number, lang === 'en' ? season.monthEn : season.monthIt, season.daysLeft)}
+            </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
               {[
                 ['kombatScore', t.sortScore],
@@ -665,6 +694,7 @@ export default function Leaderboard({
                               <div style={{ width: 34, flexShrink: 0 }}>
                                 <FighterPreview
                                   archetype={p.archetype}
+                                  skin={p.activeSkin || 'default'}
                                   upgrades={p.upgrades}
                                   stats={p.stats}
                                   width={34}

@@ -7,6 +7,7 @@ import { ARENA_STAGES } from '../shared/constants.js';
 import { createMatchState, stepMatch } from '../shared/combatCore.js';
 
 const rooms = new Map();
+const quickMatchQueue = []; // { ws, balanced, stage }
 let activeWss = null;
 
 function generateRoomCode() {
@@ -56,6 +57,7 @@ function serializeRoom(room) {
   return {
     code: room.code,
     stage: room.stage,
+    balanced: Boolean(room.balanced),
     status: room.status,
     fromChat: Boolean(room.fromChat),
     players: [1, 2].map((side) => {
@@ -68,6 +70,7 @@ function serializeRoom(room) {
         displayName: slot.user.displayName,
         playerTag: slot.user.playerTag,
         archetype: slot.user.archetype,
+        activeSkin: slot.user.activeSkin || 'default',
         stats: slot.user.stats,
         upgrades: slot.user.upgrades,
         ready: slot.ready,
@@ -94,6 +97,8 @@ function serializeChatRow(row) {
     downgrade_count: row.downgrade_count,
     pvp_wins: row.pvp_wins,
     pvp_losses: row.pvp_losses,
+    active_skin: row.active_skin,
+    unlocked_skins_json: row.unlocked_skins_json,
     upgrades_json: row.upgrades_json,
     is_bot: row.is_bot,
     created_at: row.user_created_at || row.created_at,
@@ -116,6 +121,7 @@ function serializeChatRow(row) {
     displayName: userObj.displayName,
     playerTag: userObj.playerTag,
     archetype: userObj.archetype,
+    activeSkin: userObj.activeSkin,
     isBot: userObj.isBot,
     streak: userObj.streak,
     upgrades: userObj.upgrades,
@@ -124,6 +130,7 @@ function serializeChatRow(row) {
     message: row.message || '',
     roomCode: row.room_code || null,
     stage: row.stage || 'neon_pit',
+    balanced: Boolean(row.balanced_mode),
     challengeStatus,
     acceptedByName: row.accepted_by_name || null,
     createdAt: row.created_at,
@@ -132,7 +139,8 @@ function serializeChatRow(row) {
 
 async function getChatMessageById(id) {
   const row = await db.get(
-    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.points, u.total_points_earned,
+    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.active_skin, u.unlocked_skins_json,
+            u.points, u.total_points_earned,
             u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
             u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
             u.is_bot, u.created_at AS user_created_at
@@ -146,7 +154,8 @@ async function getChatMessageById(id) {
 
 export async function getRecentChatMessages(limit = 50) {
   const rows = await db.all(
-    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.points, u.total_points_earned,
+    `SELECT m.*, u.username, u.display_name, u.player_tag, u.archetype, u.active_skin, u.unlocked_skins_json,
+            u.points, u.total_points_earned,
             u.total_points_lost, u.xp, u.streak, u.best_streak, u.goals_completed,
             u.goals_failed, u.downgrade_count, u.pvp_wins, u.pvp_losses, u.upgrades_json,
             u.is_bot, u.created_at AS user_created_at
@@ -220,7 +229,7 @@ async function startRoomMatch(room, wss) {
   room.slots[1].input = {};
   room.slots[2].input = {};
 
-  room.match = createMatchState(p1, p2, room.stage);
+  room.match = createMatchState(p1, p2, room.stage, { balanced: Boolean(room.balanced) });
   if (room.chatMessageId) {
     await updateChatChallengeStatus(room.chatMessageId, 'active', p2.displayName, wss);
   }
@@ -313,7 +322,16 @@ async function startRoomMatch(room, wss) {
   }, Math.round(1000 / 60));
 }
 
+function removeFromQuickQueue(ws) {
+  for (let i = quickMatchQueue.length - 1; i >= 0; i--) {
+    if (quickMatchQueue[i].ws === ws || quickMatchQueue[i].ws.readyState !== 1) {
+      quickMatchQueue.splice(i, 1);
+    }
+  }
+}
+
 function leaveCurrentRoom(ws, wss) {
+  removeFromQuickQueue(ws);
   const code = ws.roomCode;
   if (!code) return;
   const room = rooms.get(code);
@@ -445,18 +463,20 @@ export function attachPvpServer(httpServer) {
 
           const stageExists = ARENA_STAGES.some((s) => s.id === msg.stage);
           const stageId = stageExists ? msg.stage : 'neon_pit';
+          const balanced = Boolean(msg.balanced);
           const taunt = String(msg.message || '').trim().slice(0, 120) || 'Chi accetta la mia sfida? ⚔';
           const code = generateRoomCode();
 
           const info = await db.run(
-            `INSERT INTO global_chat_messages (user_id, kind, message, room_code, stage, challenge_status)
-             VALUES (?, 'challenge', ?, ?, ?, 'open')`,
-            [freshUser.id, taunt, code, stageId]
+            `INSERT INTO global_chat_messages (user_id, kind, message, room_code, stage, balanced_mode, challenge_status)
+             VALUES (?, 'challenge', ?, ?, ?, ?, 'open')`,
+            [freshUser.id, taunt, code, stageId, balanced ? 1 : 0]
           );
 
           const room = {
             code,
             stage: stageId,
+            balanced,
             status: 'waiting',
             fromChat: true,
             chatMessageId: info.lastInsertRowid,
@@ -547,6 +567,7 @@ export function attachPvpServer(httpServer) {
           const room = {
             code,
             stage: stageExists ? msg.stage : 'neon_pit',
+            balanced: Boolean(msg.balanced),
             status: 'waiting',
             fromChat: false,
             chatMessageId: null,
@@ -563,6 +584,56 @@ export function attachPvpServer(httpServer) {
 
           safeSend(ws, { type: 'room_joined', side: 1, room: serializeRoom(room) });
           broadcastRoomList(wss);
+          return;
+        }
+
+        // 1-Tap Quick Matchmaking (pairs two online players immediately, or queues cleanly)
+        if (msg.type === 'quick_match') {
+          leaveCurrentRoom(ws, wss);
+          const freshUser = (await getUserById(ws.user.id)) || ws.user;
+          ws.user = freshUser;
+          const balanced = Boolean(msg.balanced);
+          const stageId = ARENA_STAGES.some((s) => s.id === msg.stage) ? msg.stage : 'neon_pit';
+
+          const partnerIdx = quickMatchQueue.findIndex(
+            (q) => q.ws.readyState === 1 && q.ws !== ws && q.ws.user?.id !== freshUser.id && q.balanced === balanced
+          );
+          if (partnerIdx >= 0) {
+            const [partner] = quickMatchQueue.splice(partnerIdx, 1);
+            const code = generateRoomCode();
+            const room = {
+              code,
+              stage: partner.stage || stageId,
+              balanced,
+              status: 'waiting',
+              fromChat: false,
+              chatMessageId: null,
+              slots: {
+                1: { ws: partner.ws, user: partner.ws.user, ready: true, input: {} },
+                2: { ws, user: freshUser, ready: true, input: {} },
+              },
+              match: null,
+              interval: null,
+            };
+            rooms.set(code, room);
+            partner.ws.roomCode = code;
+            partner.ws.side = 1;
+            ws.roomCode = code;
+            ws.side = 2;
+            safeSend(partner.ws, { type: 'room_joined', side: 1, room: serializeRoom(room) });
+            safeSend(ws, { type: 'room_joined', side: 2, room: serializeRoom(room) });
+            await startRoomMatch(room, wss);
+            return;
+          }
+
+          quickMatchQueue.push({ ws, balanced, stage: stageId });
+          safeSend(ws, { type: 'quick_match_queued', balanced });
+          return;
+        }
+
+        if (msg.type === 'quick_match_cancel') {
+          removeFromQuickQueue(ws);
+          safeSend(ws, { type: 'quick_match_cancelled' });
           return;
         }
 

@@ -188,6 +188,7 @@ export default function MobileHomeLobby({
           <div className="m-hero-canvas-wrap">
             <FighterPreview
               archetype={user.archetype}
+              skin={user.activeSkin || 'default'}
               upgrades={user.upgrades}
               stats={stats}
               width={360}

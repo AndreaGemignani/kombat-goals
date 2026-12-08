@@ -2,14 +2,19 @@ import { db } from './db.js';
 import { sendPushToUser } from './webPush.js';
 import {
   ARCHETYPES,
+  ARCHETYPE_FREE_SWITCH_DAYS,
+  ARCHETYPE_SWITCH_COST,
   DEFAULT_UPGRADES,
+  FIGHTER_SKINS,
   GEAR_UPGRADES,
   GOAL_CATEGORIES,
   GOAL_DIFFICULTIES,
+  GOAL_RECURRENCES,
   GOAL_TIMEFRAMES,
   STAT_UPGRADES,
   calculateGoalRewards,
   computeFighterStats,
+  computeUserBadges,
   getStatUpgradeCost,
   getUpgradeRefundValue,
 } from '../shared/constants.js';
@@ -24,23 +29,60 @@ export function parseUpgrades(jsonStr) {
   }
 }
 
+export function parseUnlockedSkins(jsonStr) {
+  try {
+    const parsed = JSON.parse(jsonStr || '["default"]');
+    if (Array.isArray(parsed)) {
+      const clean = parsed.filter((s) => Boolean(FIGHTER_SKINS[s]));
+      if (!clean.includes('default')) clean.unshift('default');
+      return clean;
+    }
+  } catch {}
+  return ['default'];
+}
+
+export function canSwitchArchetypeFree(lastSwitchIso) {
+  if (!lastSwitchIso) return true;
+  const ms = Date.parse(String(lastSwitchIso));
+  if (Number.isNaN(ms)) return true;
+  return Date.now() - ms >= ARCHETYPE_FREE_SWITCH_DAYS * 24 * 60 * 60 * 1000;
+}
+
+export function getLocalDayKey(date = new Date(), tzOffsetMin = null) {
+  const tz = Number(tzOffsetMin);
+  if (tzOffsetMin !== null && tzOffsetMin !== undefined && Number.isFinite(tz) && tz >= -840 && tz <= 840) {
+    const localDate = new Date(date.getTime() - tz * 60 * 1000);
+    return localDate.toISOString().slice(0, 10);
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export function serializeUser(row) {
   if (!row) return null;
   const upgrades = parseUpgrades(row.upgrades_json);
   const stats = computeFighterStats(row.archetype, upgrades);
   const archetypeInfo = ARCHETYPES[row.archetype] || ARCHETYPES.scorch_wraith;
+  const unlockedSkins = parseUnlockedSkins(row.unlocked_skins_json);
+  const activeSkin = FIGHTER_SKINS[row.active_skin] ? row.active_skin : 'default';
   const kombatScore = Math.max(
     0,
     Number(row.total_points_earned) - Number(row.total_points_lost) + stats.powerLevel
   );
 
-  return {
+  const out = {
     id: Number(row.id),
     username: row.username,
     displayName: row.display_name,
     playerTag: row.player_tag || `#KG${String(row.id || 0).padStart(4, '0')}`,
     archetype: row.archetype,
     archetypeInfo,
+    activeSkin,
+    unlockedSkins,
+    isGuest: Boolean(row.is_guest),
+    lastGoalDay: row.last_goal_day || null,
+    streakShields: Number(row.streak_shields || 0),
+    lastArchetypeSwitchAt: row.last_archetype_switch_at || null,
+    canFreeArchetypeSwitch: canSwitchArchetypeFree(row.last_archetype_switch_at),
     points: Number(row.points),
     totalPointsEarned: Number(row.total_points_earned),
     totalPointsLost: Number(row.total_points_lost),
@@ -60,6 +102,8 @@ export function serializeUser(row) {
     stats,
     kombatScore,
   };
+  out.badges = computeUserBadges(out);
+  return out;
 }
 
 export async function getUserById(userId) {
@@ -111,6 +155,7 @@ export async function createGoal(
     category = 'personale',
     difficulty = 'medium',
     timeframe = 'today',
+    recurrence = 'none',
     customDueAt = null,
     tzOffsetMin = null,
   }
@@ -122,15 +167,17 @@ export async function createGoal(
   if (!GOAL_CATEGORIES[category]) category = 'personale';
   if (!GOAL_DIFFICULTIES[difficulty]) difficulty = 'medium';
   if (!GOAL_TIMEFRAMES[timeframe]) timeframe = 'today';
+  if (!GOAL_RECURRENCES[recurrence]) recurrence = 'none';
+  const tzVal = Number.isFinite(Number(tzOffsetMin)) ? Math.round(Number(tzOffsetMin)) : null;
 
   const rewards = calculateGoalRewards(difficulty, timeframe);
-  const dueAt = computeDueDate(timeframe, customDueAt, tzOffsetMin);
+  const dueAt = computeDueDate(timeframe, customDueAt, tzVal);
 
   const info = await db.run(
     `INSERT INTO goals (
-      user_id, title, description, category, difficulty, timeframe,
+      user_id, title, description, category, difficulty, timeframe, recurrence, tz_offset_min,
       reward_points, reward_xp, penalty_points, due_at, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
     [
       userId,
       cleanTitle.slice(0, 120),
@@ -138,6 +185,8 @@ export async function createGoal(
       category,
       difficulty,
       timeframe,
+      recurrence,
+      tzVal,
       rewards.points,
       rewards.xp,
       rewards.penalty,
@@ -146,6 +195,66 @@ export async function createGoal(
   );
 
   return db.get('SELECT * FROM goals WHERE id = ?', [info.lastInsertRowid]);
+}
+
+// Auto-respawn recurring habits (daily / weekdays / weekly) when a new cycle starts!
+export async function spawnRecurringHabitsForUser(userId) {
+  const recurringRows = await db.all(
+    `SELECT * FROM goals
+     WHERE user_id = ? AND recurrence IS NOT NULL AND recurrence != 'none' AND status != 'active'
+     ORDER BY id DESC LIMIT 40`,
+    [userId]
+  );
+  if (!recurringRows.length) return [];
+
+  const activeRows = await db.all(
+    `SELECT title, recurrence FROM goals WHERE user_id = ? AND status = 'active'`,
+    [userId]
+  );
+  const activeKeySet = new Set(activeRows.map((a) => `${a.title.toLowerCase()}::${a.recurrence || 'none'}`));
+  const seenTemplate = new Set();
+  const spawned = [];
+  const now = new Date();
+
+  for (const g of recurringRows) {
+    const key = `${String(g.title).toLowerCase()}::${g.recurrence}`;
+    if (seenTemplate.has(key)) continue;
+    seenTemplate.add(key);
+    if (activeKeySet.has(key)) continue;
+
+    const tz = g.tz_offset_min !== null && g.tz_offset_min !== undefined ? Number(g.tz_offset_min) : null;
+    const todayKey = getLocalDayKey(now, tz);
+    const refIso = g.completed_at || g.failed_at || g.created_at;
+    const refMs = parseDbTimestampMs(refIso);
+    const refDayKey = refMs > 0 ? getLocalDayKey(new Date(refMs), tz) : '';
+
+    let shouldSpawn = false;
+    if (g.recurrence === 'daily') {
+      shouldSpawn = todayKey > refDayKey;
+    } else if (g.recurrence === 'weekdays') {
+      const localDate = tz !== null ? new Date(now.getTime() - tz * 60 * 1000) : now;
+      const dow = localDate.getUTCDay(); // 0=Sun..6=Sat
+      shouldSpawn = dow >= 1 && dow <= 5 && todayKey > refDayKey;
+    } else if (g.recurrence === 'weekly') {
+      shouldSpawn = refMs > 0 && now.getTime() - refMs >= 7 * 24 * 60 * 60 * 1000;
+    }
+
+    if (shouldSpawn) {
+      const nextTf = g.recurrence === 'weekly' ? 'week' : 'today';
+      const created = await createGoal(userId, {
+        title: g.title,
+        description: g.description || '',
+        category: g.category,
+        difficulty: g.difficulty,
+        timeframe: nextTf,
+        recurrence: g.recurrence,
+        tzOffsetMin: tz,
+      });
+      activeKeySet.add(key);
+      spawned.push(created);
+    }
+  }
+  return spawned;
 }
 
 function parseDbTimestampMs(raw) {
@@ -189,7 +298,39 @@ export async function completeGoal(userId, goalId, opts = {}) {
   if (!userRow) throw new Error('Utente non trovato.');
 
   const focusMinutes = Math.max(0, Math.min(180, Math.floor(Number(opts?.focusMinutes || 0))));
-  const newStreak = Number(userRow.streak) + 1;
+  const tz =
+    opts?.tzOffsetMin !== undefined && opts?.tzOffsetMin !== null
+      ? Number(opts.tzOffsetMin)
+      : goal.tz_offset_min !== null && goal.tz_offset_min !== undefined
+        ? Number(goal.tz_offset_min)
+        : null;
+
+  // Real Consecutive Daily Streak (Duolingo-style!) + 🛡 Streak Shield earned every 7 consecutive days!
+  const now = new Date();
+  const todayKey = getLocalDayKey(now, tz);
+  const yesterdayKey = getLocalDayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000), tz);
+  const prevDayKey = userRow.last_goal_day || null;
+  const currentStreak = Number(userRow.streak || 0);
+
+  let newStreak = currentStreak;
+  let dayAdvanced = false;
+  if (prevDayKey === todayKey) {
+    newStreak = Math.max(1, currentStreak);
+  } else if (prevDayKey === yesterdayKey && currentStreak > 0) {
+    newStreak = currentStreak + 1;
+    dayAdvanced = true;
+  } else {
+    newStreak = 1;
+    dayAdvanced = true;
+  }
+
+  let streakShields = Number(userRow.streak_shields || 0);
+  let shieldEarned = false;
+  if (dayAdvanced && newStreak > 0 && newStreak % 7 === 0 && streakShields < 2) {
+    streakShields += 1;
+    shieldEarned = true;
+  }
+
   const bestStreak = Math.max(Number(userRow.best_streak), newStreak);
   const streakMultiplier = 1 + Math.min(0.3, (newStreak - 1) * 0.05);
   const baseEarned = Math.round(Number(goal.reward_points) * streakMultiplier);
@@ -197,7 +338,7 @@ export async function completeGoal(userId, goalId, opts = {}) {
   const earnedPoints = baseEarned + focusBonus;
   const earnedXp = Number(goal.reward_xp);
 
-  const nowIso = new Date().toISOString();
+  const nowIso = now.toISOString();
   await db.run(`UPDATE goals SET status = 'completed', completed_at = ? WHERE id = ?`, [nowIso, goalId]);
 
   await db.run(
@@ -207,14 +348,17 @@ export async function completeGoal(userId, goalId, opts = {}) {
       xp = xp + ?,
       streak = ?,
       best_streak = ?,
+      last_goal_day = ?,
+      streak_shields = ?,
       goals_completed = goals_completed + 1
     WHERE id = ?`,
-    [earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, userId]
+    [earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, todayKey, streakShields, userId]
   );
 
   const notes = [];
   if (streakMultiplier > 1) notes.push(`+${Math.round((streakMultiplier - 1) * 100)}% Streak`);
   if (focusBonus > 0) notes.push(`🧘 Focus ${focusMinutes}m (+${focusBonus} KP)`);
+  if (shieldEarned) notes.push('🛡 SCUDO SALVA-STREAK SBLOCCATO!');
   const bonusNote = notes.length > 0 ? ` (${notes.join(' • ')})` : '';
   await logEvent(
     userId,
@@ -230,6 +374,7 @@ export async function completeGoal(userId, goalId, opts = {}) {
     goal: await db.get('SELECT * FROM goals WHERE id = ?', [goalId]),
     earnedPoints,
     focusBonus,
+    shieldEarned,
     earnedXp,
     streakMultiplier,
     updatedPacts,
@@ -303,6 +448,13 @@ export async function applyGoalFailure(userId, goal, reason = 'failed') {
 
   if (points < 0) points = 0;
 
+  // 🛡 Streak Shield protection: preserves consecutive daily streak once if user owns a shield!
+  const currentStreak = Number(userRow.streak || 0);
+  const currentShields = Number(userRow.streak_shields || 0);
+  const shieldUsed = currentStreak > 0 && currentShields > 0;
+  const nextStreak = shieldUsed ? currentStreak : 0;
+  const nextShields = shieldUsed ? currentShields - 1 : currentShields;
+
   const nowIso = new Date().toISOString();
   await db.run(`UPDATE goals SET status = ?, failed_at = ? WHERE id = ?`, [
     reason === 'expired' ? 'expired' : 'failed',
@@ -315,25 +467,27 @@ export async function applyGoalFailure(userId, goal, reason = 'failed') {
       points = ?,
       total_points_lost = total_points_lost + ?,
       xp = ?,
-      streak = 0,
+      streak = ?,
+      streak_shields = ?,
       goals_failed = goals_failed + 1,
       downgrade_count = downgrade_count + ?,
       upgrades_json = ?
     WHERE id = ?`,
-    [Math.round(points), penaltyPts, newXp, downgrades.length, JSON.stringify(upgrades), userId]
+    [Math.round(points), penaltyPts, newXp, nextStreak, nextShields, downgrades.length, JSON.stringify(upgrades), userId]
   );
 
   const newStats = computeFighterStats(userRow.archetype, upgrades);
   const rankDropped = newStats.rank.minPower < prevStats.rank.minPower;
 
   const reasonLabel = reason === 'expired' ? 'SCADUTO' : 'FALLITO';
+  const streakNote = shieldUsed ? `🛡 Scudo usato: Streak ${nextStreak} protetta!` : 'Streak azzerata';
   await logEvent(
     userId,
     downgrades.length > 0 ? 'downgrade' : 'goal_failed',
     `OBIETTIVO ${reasonLabel}: ${goal.title}`,
     downgrades.length > 0
       ? `-${penaltyPts} KP • DOWNGRADE: ${downgrades.map((d) => d.label).join(', ')}`
-      : `-${penaltyPts} KP • Streak azzerata`,
+      : `-${penaltyPts} KP • ${streakNote}`,
     -penaltyPts
   );
 
@@ -343,7 +497,7 @@ export async function applyGoalFailure(userId, goal, reason = 'failed') {
       body:
         downgrades.length > 0
           ? `"${goal.title}" è scaduto (-${penaltyPts} KP) • Perso: ${downgrades.map((d) => d.name).join(', ')}`
-          : `"${goal.title}" è scaduto (-${penaltyPts} KP e streak azzerata).`,
+          : `"${goal.title}" è scaduto (-${penaltyPts} KP • ${streakNote}).`,
       url: '/',
       tag: `goal-expired-${goal.id}`,
       urgency: 'high',
@@ -356,6 +510,7 @@ export async function applyGoalFailure(userId, goal, reason = 'failed') {
     reason,
     penaltyPoints: penaltyPts,
     xpLost,
+    shieldUsed,
     downgrades,
     rankDropped,
     previousRank: prevStats.rank.name,
@@ -1111,4 +1266,106 @@ export async function runMaintenanceTick() {
 
   // 3. Auto-settle expired friend pacts
   await settleExpiredPacts().catch(() => {});
+
+  // 4. Respawn recurring habits across users with recurring goals
+  const recurringUsers = await db.all(
+    `SELECT DISTINCT user_id FROM goals WHERE recurrence IS NOT NULL AND recurrence != 'none'`
+  );
+  for (const row of recurringUsers) {
+    await spawnRecurringHabitsForUser(Number(row.user_id)).catch(() => {});
+  }
+
+  // 5. Evening Streak-At-Risk nudge (~20:00-21:00 UTC) once per day
+  const utcHour = new Date().getUTCHours();
+  if (utcHour === 19 || utcHour === 20) {
+    const todayIsoKey = getLocalDayKey(new Date(), 0);
+    const nudgeSettingKey = `streak_nudge_${todayIsoKey}`;
+    const alreadyNudged = await db.get('SELECT value FROM app_settings WHERE key = ?', [nudgeSettingKey]);
+    if (!alreadyNudged) {
+      await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [nudgeSettingKey, '1']).catch(() => {});
+      const atRisk = await db.all(
+        `SELECT id, streak FROM users WHERE is_bot = 0 AND streak >= 2 AND (last_goal_day IS NULL OR last_goal_day < ?)`,
+        [todayIsoKey]
+      );
+      for (const u of atRisk) {
+        sendPushToUser(Number(u.id), {
+          title: `🔥 STREAK ${u.streak} A RISCHIO!`,
+          body: 'Completa 1 obiettivo oggi per non perdere la tua striscia di disciplina!',
+          url: '/',
+          tag: `streak-risk-${todayIsoKey}`,
+        }).catch(() => {});
+      }
+    }
+  }
+}
+
+// ============================================================================
+// DOJO ENDGAME: CHROMATIC SKINS & ARCHETYPE SWITCH
+// ============================================================================
+export async function selectOrBuySkin(userId, skinId) {
+  const skin = FIGHTER_SKINS[skinId];
+  if (!skin) throw new Error('Skin non riconosciuta.');
+
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!userRow) throw new Error('Utente non trovato.');
+
+  const unlocked = parseUnlockedSkins(userRow.unlocked_skins_json);
+  const alreadyOwned = unlocked.includes(skin.id) || skin.cost <= 0;
+
+  if (alreadyOwned) {
+    await db.run('UPDATE users SET active_skin = ? WHERE id = ?', [skin.id, userId]);
+    return { purchased: false, cost: 0, skin, user: await getUserById(userId) };
+  }
+
+  if (Number(userRow.points) < skin.cost) {
+    throw new Error(`Servono ${skin.cost} KP (hai solo ${userRow.points} KP). Completa altri obiettivi!`);
+  }
+
+  unlocked.push(skin.id);
+  await db.run(
+    `UPDATE users SET points = points - ?, active_skin = ?, unlocked_skins_json = ? WHERE id = ?`,
+    [skin.cost, skin.id, JSON.stringify(unlocked), userId]
+  );
+
+  await logEvent(
+    userId,
+    'upgrade_bought',
+    `🎨 SKIN SBLOCCATA: ${skin.name}`,
+    `Spesi ${skin.cost} KP • Nuovo stile cromatico equipaggiato!`,
+    -skin.cost
+  );
+
+  return { purchased: true, cost: skin.cost, skin, user: await getUserById(userId) };
+}
+
+export async function switchArchetype(userId, newArchetype) {
+  if (!ARCHETYPES[newArchetype]) throw new Error('Scegli un filone di personaggio valido.');
+
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!userRow) throw new Error('Utente non trovato.');
+  if (userRow.archetype === newArchetype) {
+    return { cost: 0, free: true, user: await getUserById(userId) };
+  }
+
+  const isFree = canSwitchArchetypeFree(userRow.last_archetype_switch_at);
+  const cost = isFree ? 0 : ARCHETYPE_SWITCH_COST;
+  if (cost > 0 && Number(userRow.points) < cost) {
+    throw new Error(`Servono ${cost} KP per cambiare classe prima di 7 giorni (hai ${userRow.points} KP).`);
+  }
+
+  const nowIso = new Date().toISOString();
+  await db.run(
+    `UPDATE users SET archetype = ?, points = points - ?, last_archetype_switch_at = ? WHERE id = ?`,
+    [newArchetype, cost, nowIso, userId]
+  );
+
+  await logEvent(
+    userId,
+    'upgrade_bought',
+    `🔄 NUOVA CLASSE: ${ARCHETYPES[newArchetype].name}`,
+    isFree ? 'Cambio classe gratuito settimanale (statistiche & gear conservati!)' : `Spesi ${cost} KP • Statistiche & gear conservati!`,
+    -cost
+  );
+
+  return { cost, free: isFree, user: await getUserById(userId) };
 }

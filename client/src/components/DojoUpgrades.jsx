@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ARCHETYPES,
+  ARCHETYPE_LIST,
+  ARCHETYPE_SWITCH_COST,
+  FIGHTER_SKIN_LIST,
   GEAR_UPGRADES,
   STAT_UPGRADES,
   computeFighterStats,
@@ -14,6 +17,7 @@ import FighterPreview from '../game/FighterPreview.jsx';
 
 export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefreshAll, onNotify }) {
   const {
+    lang,
     t,
     translateError,
     localizeArchetype,
@@ -26,8 +30,9 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
 
   const [buyingId, setBuyingId] = useState(null);
   const [previewPose, setPreviewPose] = useState('idle');
-  const [mobileSubTab, setMobileSubTab] = useState('stats'); // stats | gear | log
+  const [mobileSubTab, setMobileSubTab] = useState('stats'); // stats | gear | style | log
   const [previewUpgradeId, setPreviewUpgradeId] = useState(null);
+  const [previewSkinId, setPreviewSkinId] = useState(null);
   const scrollAreaRef = useRef(null);
 
   useEffect(() => {
@@ -35,6 +40,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
       scrollAreaRef.current.scrollTop = 0;
     }
     setPreviewUpgradeId(null);
+    setPreviewSkinId(null);
   }, [mobileSubTab]);
 
   const arch = localizeArchetype(ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith);
@@ -85,6 +91,200 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
     sfx.click();
     triggerHaptic(10);
     setPreviewPose(next);
+  };
+
+  const handleSelectSkin = async (skinId) => {
+    setBuyingId(`skin_${skinId}`);
+    try {
+      const res = await apiRequest('/dojo/skin', {
+        method: 'POST',
+        body: { skinId },
+      });
+      if (res.purchased) sfx.upgradeBuy();
+      else sfx.click();
+      triggerHaptic(20);
+      setPreviewSkinId(null);
+      onUserUpdated(res.user);
+      setPreviewPose('victory');
+      setTimeout(() => setPreviewPose('idle'), 900);
+      if (res.purchased) {
+        onNotify({
+          tone: 'gold',
+          title: t.mSkinUnlockedTitle,
+          body: `${res.skin.icon} ${lang === 'en' ? res.skin.enName : res.skin.name} (-${res.cost} KP)`,
+        });
+      }
+      if (onRefreshAll) onRefreshAll();
+    } catch (err) {
+      sfx.downgrade();
+      onNotify({ tone: 'red', title: t.insufficientKpTitle, body: translateError(err.message) });
+    } finally {
+      setBuyingId(null);
+    }
+  };
+
+  const handleSwitchArchetype = async (nextArchId) => {
+    setBuyingId(`arch_${nextArchId}`);
+    try {
+      const res = await apiRequest('/dojo/archetype', {
+        method: 'POST',
+        body: { archetype: nextArchId },
+      });
+      sfx.upgradeBuy();
+      triggerHaptic(24);
+      onUserUpdated(res.user);
+      setPreviewPose('special');
+      setTimeout(() => setPreviewPose('idle'), 950);
+      onNotify({
+        tone: 'cyan',
+        title: t.mArchetypeSwitchedTitle,
+        body: `${ARCHETYPES[nextArchId]?.name}${res.cost > 0 ? ` (-${res.cost} KP)` : ' (FREE!)'}`,
+      });
+      if (onRefreshAll) onRefreshAll();
+    } catch (err) {
+      sfx.downgrade();
+      onNotify({ tone: 'red', title: t.insufficientKpTitle, body: translateError(err.message) });
+    } finally {
+      setBuyingId(null);
+    }
+  };
+
+  const renderStyleSection = (compact = false) => {
+    const ownedSkins = Array.isArray(user.unlockedSkins) ? user.unlockedSkins : ['default'];
+    const canFreeSwitch = user.canFreeArchetypeSwitch !== false;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 16 }}>
+        {/* CHROMATIC SKINS */}
+        <div>
+          <div className="font-arcade glow-pink" style={{ fontSize: compact ? '0.56rem' : '0.78rem', marginBottom: 4 }}>
+            {t.mSkinsTitle}
+          </div>
+          <div style={{ fontSize: compact ? '0.62rem' : '0.72rem', color: '#94a3b8', marginBottom: 8 }}>
+            {t.mSkinsSub}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, 1fr)' : 'repeat(auto-fill, minmax(175px, 1fr))', gap: 8 }}>
+            {FIGHTER_SKIN_LIST.map((skin) => {
+              const owned = ownedSkins.includes(skin.id) || skin.cost === 0;
+              const equipped = (user.activeSkin || 'default') === skin.id;
+              const canAfford = owned || user.points >= skin.cost;
+              return (
+                <div
+                  key={skin.id}
+                  onMouseEnter={() => setPreviewSkinId(skin.id)}
+                  onMouseLeave={() => setPreviewSkinId(null)}
+                  onClick={() => setPreviewSkinId(skin.id)}
+                  style={{
+                    background: equipped ? `${skin.badgeColor}20` : '#090514',
+                    border: `2px solid ${equipped ? '#39ff14' : skin.badgeColor}`,
+                    padding: 9,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <FighterPreview
+                    archetype={user.archetype}
+                    skin={skin.id}
+                    upgrades={user.upgrades}
+                    stats={stats}
+                    width={84}
+                    height={86}
+                    scale={1.8}
+                    showPedestal={false}
+                    minimalAura
+                  />
+                  <div className="font-arcade" style={{ fontSize: '0.48rem', color: skin.badgeColor, textAlign: 'center' }}>
+                    {skin.icon} {lang === 'en' ? skin.enName : skin.name}
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${equipped ? 'btn-green' : owned ? '' : canAfford ? 'btn-gold' : ''}`}
+                    style={{ width: '100%', padding: '6px 4px', fontSize: '0.46rem' }}
+                    disabled={equipped || !canAfford || buyingId === `skin_${skin.id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSelectSkin(skin.id);
+                    }}
+                  >
+                    {equipped
+                      ? t.mSkinEquippedBtn
+                      : buyingId === `skin_${skin.id}`
+                        ? '...'
+                        : owned
+                          ? t.mSkinEquipBtn
+                          : t.mSkinBuyBtn(skin.cost)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ARCHETYPE CLASS SWITCH */}
+        <div>
+          <div className="font-arcade glow-cyan" style={{ fontSize: compact ? '0.56rem' : '0.78rem', marginBottom: 4 }}>
+            {t.mArchetypeSwitchTitle}
+          </div>
+          <div style={{ fontSize: compact ? '0.62rem' : '0.72rem', color: '#94a3b8', marginBottom: 8 }}>
+            {t.mArchetypeSwitchSub}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, 1fr)' : 'repeat(auto-fill, minmax(175px, 1fr))', gap: 8 }}>
+            {ARCHETYPE_LIST.map((rawA) => {
+              const a = localizeArchetype(rawA);
+              const isCurrent = user.archetype === a.id;
+              const cost = canFreeSwitch ? 0 : ARCHETYPE_SWITCH_COST;
+              const canAfford = isCurrent || cost === 0 || user.points >= cost;
+              return (
+                <div
+                  key={a.id}
+                  style={{
+                    background: isCurrent ? `${a.primaryColor}20` : '#090514',
+                    border: `2px solid ${isCurrent ? '#39ff14' : '#2f1f54'}`,
+                    padding: 9,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <FighterPreview
+                    archetype={a.id}
+                    skin={user.activeSkin || 'default'}
+                    upgrades={user.upgrades}
+                    width={78}
+                    height={80}
+                    scale={1.7}
+                    showPedestal={false}
+                    minimalAura
+                  />
+                  <div className="font-arcade" style={{ fontSize: '0.46rem', color: a.primaryColor, textAlign: 'center' }}>
+                    {a.name}
+                  </div>
+                  <div style={{ fontSize: '0.56rem', color: '#94a3b8', textAlign: 'center' }}>⚡ {a.specialName}</div>
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${isCurrent ? 'btn-green' : canFreeSwitch ? 'btn-gold' : ''}`}
+                    style={{ width: '100%', padding: '6px 4px', fontSize: '0.44rem' }}
+                    disabled={isCurrent || !canAfford || buyingId === `arch_${a.id}`}
+                    onClick={() => handleSwitchArchetype(a.id)}
+                  >
+                    {isCurrent
+                      ? t.mArchetypeCurrentBadge
+                      : buyingId === `arch_${a.id}`
+                        ? '...'
+                        : canFreeSwitch
+                          ? t.mArchetypeSwitchFreeBtn
+                          : t.mArchetypeSwitchCostBtn(cost)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const handleBuy = async (upgradeId) => {
@@ -145,6 +345,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           >
             <FighterPreview
               archetype={user.archetype}
+              skin={previewSkinId || user.activeSkin || 'default'}
               upgrades={shownUpgrades}
               stats={shownStats}
               width={136}
@@ -222,11 +423,12 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           )}
         </div>
 
-        {/* 3-Tab Sub-Switcher */}
-        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        {/* 4-Tab Sub-Switcher: STATS | ARMERIA | STILE | LOG */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
           <button
             type="button"
             className={`m-seg-btn ${mobileSubTab === 'stats' ? 'active-cyan' : ''}`}
+            style={{ fontSize: '0.44rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setMobileSubTab('stats');
@@ -237,6 +439,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           <button
             type="button"
             className={`m-seg-btn ${mobileSubTab === 'gear' ? 'active-pink' : ''}`}
+            style={{ fontSize: '0.44rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setMobileSubTab('gear');
@@ -246,7 +449,19 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           </button>
           <button
             type="button"
+            className={`m-seg-btn ${mobileSubTab === 'style' ? 'active-pink' : ''}`}
+            style={{ fontSize: '0.44rem', padding: '7px 2px' }}
+            onClick={() => {
+              sfx.click();
+              setMobileSubTab('style');
+            }}
+          >
+            {t.mDojoTabStyle}
+          </button>
+          <button
+            type="button"
             className={`m-seg-btn ${mobileSubTab === 'log' ? 'active-gold' : ''}`}
+            style={{ fontSize: '0.44rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setMobileSubTab('log');
@@ -382,6 +597,8 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
             </div>
           )}
 
+          {mobileSubTab === 'style' && renderStyleSection(true)}
+
           {mobileSubTab === 'log' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
               {events.length === 0 ? (
@@ -458,6 +675,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
         >
           <FighterPreview
             archetype={user.archetype}
+            skin={previewSkinId || user.activeSkin || 'default'}
             upgrades={previewResult?.upgrades || user.upgrades}
             stats={previewResult?.stats || stats}
             width={290}
@@ -745,6 +963,10 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
               );
             })}
           </div>
+        </div>
+
+        <div className="arcade-panel arcade-panel-gold" style={{ padding: 18 }}>
+          {renderStyleSection(false)}
         </div>
 
         <div className="arcade-panel" style={{ padding: 16 }}>

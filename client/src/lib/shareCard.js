@@ -1,4 +1,4 @@
-import { ARCHETYPES } from '@shared/constants.js';
+import { getEffectiveArchetypePalette } from '@shared/constants.js';
 import { drawPixelFighter } from '../game/pixelSprites.js';
 
 // Pure client-side 9:16 (1080x1920) Retro Neon Story Card Generator
@@ -53,7 +53,7 @@ export async function generateStoryCardBlob({
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
-  const arch = ARCHETYPES[user?.archetype] || ARCHETYPES.scorch_wraith;
+  const arch = getEffectiveArchetypePalette(user?.archetype, user?.activeSkin || user?.skin);
   const accent = fatality ? '#ff1e3c' : kind === 'pact' ? '#ffd000' : arch.primaryColor;
 
   // 1. Deep 90s Synthwave Sky Gradient
@@ -184,6 +184,7 @@ export async function generateStoryCardBlob({
         state: 'victory',
         animTick: 18,
         archetype: user?.archetype || 'scorch_wraith',
+        skin: user?.activeSkin || user?.skin || 'default',
         upgrades: user?.upgrades || {},
         stats: user?.stats || {},
       },
@@ -199,6 +200,7 @@ export async function generateStoryCardBlob({
         state: 'dizzy',
         animTick: 8,
         archetype: opponent?.archetype || 'zero_frost',
+        skin: opponent?.activeSkin || opponent?.skin || 'default',
         upgrades: opponent?.upgrades || {},
         stats: opponent?.stats || {},
       },
@@ -222,6 +224,7 @@ export async function generateStoryCardBlob({
         state: kind === 'goal' ? 'victory' : kind === 'pact' ? 'special' : 'idle',
         animTick: 24,
         archetype: user?.archetype || 'scorch_wraith',
+        skin: user?.activeSkin || user?.skin || 'default',
         upgrades: user?.upgrades || {},
         stats: user?.stats || {},
       },

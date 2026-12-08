@@ -61,6 +61,9 @@ export default function ArenaPvP({
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
   const [musicMuted, setMusicMuted] = useState(() => sfx.isMusicMuted());
+  const [balancedMode, setBalancedMode] = useState(false);
+  const [quickSearching, setQuickSearching] = useState(false);
+  const quickTimerRef = useRef(null);
 
   // Shared persistent Live WebSocket state (synced with Global Chat challenges!)
   const live = useLiveSocket();
@@ -212,6 +215,11 @@ export default function ArenaPvP({
     const lm = live.liveMatch;
     if (lm && lm.seq !== consumedMatchSeqRef.current) {
       consumedMatchSeqRef.current = lm.seq;
+      if (quickTimerRef.current) {
+        clearTimeout(quickTimerRef.current);
+        quickTimerRef.current = null;
+      }
+      setQuickSearching(false);
       sfx.fightGong();
       triggerHaptic(30);
       fxRef.current = new ArenaFxState();
@@ -507,17 +515,61 @@ export default function ArenaPvP({
     return () => cancelAnimationFrame(rafId);
   }, [inMatch, arenaMode, aiDifficulty, selectedRival]);
 
-  const startOfflineMatch = () => {
-    if (!selectedRival) return;
+  const startOfflineMatch = (overrideRival = null) => {
+    const rivalToFight = overrideRival || selectedRival;
+    if (!rivalToFight) return;
     sfx.fightGong();
     triggerHaptic(28);
     fxRef.current = new ArenaFxState();
     matchSavedRef.current = false;
-    matchRef.current = createMatchState(currentUser, selectedRival, stage);
+    matchRef.current = createMatchState(currentUser, rivalToFight, stage, { balanced: balancedMode });
     setLiveHud({ meter: 35, finishHim: false });
     setMatchResult(null);
     setInMatch(true);
   };
+
+  const cancelQuickMatch = () => {
+    if (quickTimerRef.current) {
+      clearTimeout(quickTimerRef.current);
+      quickTimerRef.current = null;
+    }
+    setQuickSearching(false);
+    sendLiveMessage({ type: 'quick_match_cancel' });
+  };
+
+  const startQuickMatch = () => {
+    if (quickSearching) {
+      cancelQuickMatch();
+      return;
+    }
+    sfx.coin();
+    triggerHaptic(18);
+    setQuickSearching(true);
+    if (wsConnected) {
+      sendLiveMessage({ type: 'quick_match', stage, balanced: balancedMode });
+    }
+    // Wait up to 5 seconds for a live human match; otherwise seamlessly launch an instant Ghost Rival fight!
+    quickTimerRef.current = setTimeout(() => {
+      quickTimerRef.current = null;
+      setQuickSearching(false);
+      sendLiveMessage({ type: 'quick_match_cancel' });
+      const humanGhosts = rivals.filter((r) => !r.isBot);
+      const pool = humanGhosts.length > 0 ? humanGhosts : rivals;
+      const ghost = pool[Math.floor(Math.random() * pool.length)] || selectedRival;
+      if (ghost) {
+        setSelectedRivalId(ghost.id);
+        setArenaMode('vs_ai');
+        onNotify?.({ tone: 'cyan', title: '⚡ QUICK MATCH', body: t.mQuickMatchGhostToast });
+        startOfflineMatch(ghost);
+      }
+    }, 5000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (quickTimerRef.current) clearTimeout(quickTimerRef.current);
+    };
+  }, []);
 
   // True multi-touch action trigger
   const triggerTouchAction = (action) => {
@@ -915,6 +967,42 @@ export default function ArenaPvP({
 
               {!activeRoom ? (
                 <>
+                  {/* 1-Tap Quick Matchmaking + Unleashed / Skill Match Toggle */}
+                  <div className="arcade-panel arcade-panel-gold" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`m-seg-btn ${!balancedMode ? 'active-pink' : ''}`}
+                        style={{ padding: '7px 4px', fontSize: '0.44rem' }}
+                        onClick={() => {
+                          sfx.click();
+                          setBalancedMode(false);
+                        }}
+                      >
+                        {t.mBattleModeUnleashed}
+                      </button>
+                      <button
+                        type="button"
+                        className={`m-seg-btn ${balancedMode ? 'active-cyan' : ''}`}
+                        style={{ padding: '7px 4px', fontSize: '0.44rem' }}
+                        onClick={() => {
+                          sfx.click();
+                          setBalancedMode(true);
+                        }}
+                      >
+                        {t.mBattleModeSkill}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn-arcade ${quickSearching ? 'btn-red' : 'btn-green'}`}
+                      style={{ width: '100%', padding: '11px 8px', fontSize: '0.56rem' }}
+                      onClick={startQuickMatch}
+                    >
+                      {quickSearching ? t.mQuickMatchSearching : t.mQuickMatchBtn}
+                    </button>
+                  </div>
+
                   <div className="arcade-panel arcade-panel-pink" style={{ padding: 12 }}>
                     <div className="font-arcade glow-gold" style={{ fontSize: '0.6rem', marginBottom: 8 }}>
                       {t.createRoomTitle}
@@ -939,7 +1027,7 @@ export default function ArenaPvP({
                       className="btn-arcade btn-pink"
                       style={{ width: '100%' }}
                       disabled={!wsConnected}
-                      onClick={() => sendLiveMessage({ type: 'create_room', stage })}
+                      onClick={() => sendLiveMessage({ type: 'create_room', stage, balanced: balancedMode })}
                     >
                       {t.createRoomBtn}
                     </button>
@@ -1477,36 +1565,80 @@ export default function ArenaPvP({
           )}
 
           {!activeRoom ? (
-            <div className="grid-2">
-              <div style={{ background: '#090514', border: '2px solid #36235e', padding: 16 }}>
-                <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
-                  {t.createRoomTitle}
-                </div>
-                <div style={{ marginBottom: 12 }}>
-                  <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
-                    {t.stageLabel}
-                  </label>
-                  <select className="arcade-select" value={stage} onChange={(e) => setStage(e.target.value)}>
-                    {ARENA_STAGES.map((rawS) => {
-                      const s = localizeStage(rawS);
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {s.name} — {s.subtitle}
-                        </option>
-                      );
-                    })}
-                  </select>
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  background: '#080412',
+                  border: '2px solid var(--neon-gold)',
+                  padding: '10px 14px',
+                  marginBottom: 14,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${!balancedMode ? 'btn-pink' : ''}`}
+                    onClick={() => {
+                      sfx.click();
+                      setBalancedMode(false);
+                    }}
+                  >
+                    {t.mBattleModeUnleashed}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${balancedMode ? 'btn-gold' : ''}`}
+                    onClick={() => {
+                      sfx.click();
+                      setBalancedMode(true);
+                    }}
+                  >
+                    {t.mBattleModeSkill}
+                  </button>
                 </div>
                 <button
                   type="button"
-                  className="btn-arcade btn-pink"
-                  style={{ width: '100%' }}
-                  disabled={!wsConnected}
-                  onClick={() => sendLiveMessage({ type: 'create_room', stage })}
+                  className={`btn-arcade ${quickSearching ? 'btn-red' : 'btn-green'}`}
+                  onClick={startQuickMatch}
                 >
-                  {t.createRoomBtn}
+                  {quickSearching ? t.mQuickMatchSearching : t.mQuickMatchBtn}
                 </button>
               </div>
+              <div className="grid-2">
+                <div style={{ background: '#090514', border: '2px solid #36235e', padding: 16 }}>
+                  <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
+                    {t.createRoomTitle}
+                  </div>
+                  <div style={{ marginBottom: 12 }}>
+                    <label style={{ display: 'block', fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 5 }}>
+                      {t.stageLabel}
+                    </label>
+                    <select className="arcade-select" value={stage} onChange={(e) => setStage(e.target.value)}>
+                      {ARENA_STAGES.map((rawS) => {
+                        const s = localizeStage(rawS);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.name} — {s.subtitle}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-arcade btn-pink"
+                    style={{ width: '100%' }}
+                    disabled={!wsConnected}
+                    onClick={() => sendLiveMessage({ type: 'create_room', stage, balanced: balancedMode })}
+                  >
+                    {t.createRoomBtn}
+                  </button>
+                </div>
 
               <div style={{ background: '#090514', border: '2px solid #36235e', padding: 16 }}>
                 <div className="font-arcade glow-cyan" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
@@ -1565,6 +1697,7 @@ export default function ArenaPvP({
                 )}
               </div>
             </div>
+            </>
           ) : (
             <div>
               <div
@@ -1684,6 +1817,7 @@ export default function ArenaPvP({
               </div>
               <FighterPreview
                 archetype={currentUser.archetype}
+                skin={currentUser.activeSkin || 'default'}
                 upgrades={currentUser.upgrades}
                 stats={currentUser.stats}
                 width={165}
@@ -1719,6 +1853,7 @@ export default function ArenaPvP({
                 <>
                   <FighterPreview
                     archetype={selectedRival.archetype}
+                    skin={selectedRival.activeSkin || 'default'}
                     upgrades={selectedRival.upgrades}
                     stats={selectedRival.stats}
                     width={165}
@@ -1807,12 +1942,34 @@ export default function ArenaPvP({
             )}
           </div>
 
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+            <button
+              type="button"
+              className={`btn-arcade btn-sm ${!balancedMode ? 'btn-pink' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setBalancedMode(false);
+              }}
+            >
+              {t.mBattleModeUnleashed}
+            </button>
+            <button
+              type="button"
+              className={`btn-arcade btn-sm ${balancedMode ? 'btn-gold' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setBalancedMode(true);
+              }}
+            >
+              {t.mBattleModeSkill}
+            </button>
+          </div>
           <div style={{ textAlign: 'center' }}>
             <button
               type="button"
               className="btn-arcade btn-gold"
               disabled={!selectedRival}
-              onClick={startOfflineMatch}
+              onClick={() => startOfflineMatch()}
               style={{ fontSize: '0.9rem', padding: '16px 36px' }}
             >
               {t.startFightBtn}

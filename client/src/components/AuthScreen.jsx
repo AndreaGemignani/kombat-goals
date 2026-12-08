@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ARCHETYPES, ARCHETYPE_LIST } from '@shared/constants.js';
 import { apiRequest, setStoredToken } from '../lib/api.js';
 import { LangToggleButton, useI18n } from '../lib/i18n.jsx';
@@ -21,7 +21,56 @@ export default function AuthScreen({ onAuthenticated }) {
   const [archetype, setArchetype] = useState('scorch_wraith');
   const [demoPose, setDemoPose] = useState('idle');
   const [loading, setLoading] = useState(false);
+  const [tgAutoLogin, setTgAutoLogin] = useState(false);
   const [error, setError] = useState('');
+
+  // Official Telegram Mini App 1-Tap Auto-Login when opened inside Telegram!
+  useEffect(() => {
+    const tgInitData = window.Telegram?.WebApp?.initData;
+    if (!tgInitData) return;
+    let alive = true;
+    setTgAutoLogin(true);
+    apiRequest('/auth/telegram', {
+      method: 'POST',
+      token: null,
+      body: { initData: tgInitData, archetype: 'scorch_wraith' },
+    })
+      .then((res) => {
+        if (!alive) return;
+        sfx.coin();
+        setStoredToken(res.token);
+        onAuthenticated(res.user, res.expiredReports || []);
+      })
+      .catch(() => {
+        if (alive) setTgAutoLogin(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleGuestPlay = async () => {
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await apiRequest('/auth/guest', {
+        method: 'POST',
+        token: null,
+        body: { archetype, displayName: displayName || undefined },
+      });
+      sfx.coin();
+      triggerHaptic(24);
+      setStoredToken(res.token);
+      onAuthenticated(res.user, []);
+    } catch (err) {
+      sfx.downgrade();
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const selectedArch = localizeArchetype(ARCHETYPES[archetype]);
 
@@ -110,6 +159,22 @@ export default function AuthScreen({ onAuthenticated }) {
         </div>
 
         <InstallAppBanner variant="bar" />
+
+        {/* Instant Hero Pitch so TikTok visitors know immediately this is a competitive Goal Accountability App! */}
+        <div
+          style={{
+            background: 'rgba(8, 4, 20, 0.92)',
+            border: '1px solid rgba(0, 240, 255, 0.45)',
+            padding: '5px 8px',
+            textAlign: 'center',
+            fontSize: '0.62rem',
+            color: '#e2e8f0',
+            lineHeight: 1.35,
+            flexShrink: 0,
+          }}
+        >
+          🎯 {tgAutoLogin ? t.mTelegramAutoLogging : t.mAuthHeroPitch}
+        </div>
 
         {/* Mode Segmented Bar */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, flexShrink: 0 }}>
@@ -254,18 +319,29 @@ export default function AuthScreen({ onAuthenticated }) {
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  className="btn-arcade btn-gold"
-                  style={{ width: '100%', padding: '12px 10px', fontSize: '0.66rem' }}
-                  onClick={() => {
-                    sfx.coin();
-                    triggerHaptic(16);
-                    setMobileStep(2);
-                  }}
-                >
-                  {t.mChooseAndNext(selectedArch.name)}
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-arcade btn-green"
+                    disabled={loading}
+                    style={{ width: '100%', padding: '11px 10px', fontSize: '0.6rem' }}
+                    onClick={handleGuestPlay}
+                  >
+                    {loading ? t.loadingText : t.mGuestPlayBtn}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-arcade btn-gold btn-sm"
+                    style={{ width: '100%', padding: '8px 10px', fontSize: '0.52rem' }}
+                    onClick={() => {
+                      sfx.coin();
+                      triggerHaptic(16);
+                      setMobileStep(2);
+                    }}
+                  >
+                    {t.mChooseAndNext(selectedArch.name)}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -474,6 +550,14 @@ export default function AuthScreen({ onAuthenticated }) {
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
+        <button
+          type="button"
+          className="btn-arcade btn-green"
+          disabled={loading}
+          onClick={handleGuestPlay}
+        >
+          {loading ? t.loadingText : t.mGuestPlayBtn}
+        </button>
         <button
           type="button"
           className={`btn-arcade ${mode === 'register' ? 'btn-pink' : ''}`}

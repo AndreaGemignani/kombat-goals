@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { db, generateUniquePlayerTag } from './db.js';
 import { createToken, extractToken, hashPassword, verifyPassword, verifyToken } from './auth.js';
@@ -20,7 +21,10 @@ import {
   processExpiredGoals,
   purchaseUpgrade,
   recordMatchResult,
+  selectOrBuySkin,
   serializeUser,
+  spawnRecurringHabitsForUser,
+  switchArchetype,
   toggleEventReaction,
 } from './gameLogic.js';
 import {
@@ -30,7 +34,7 @@ import {
   savePushSubscription,
   sendPushToUser,
 } from './webPush.js';
-import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
+import { ARCHETYPES, DEFAULT_UPGRADES, getCurrentSeasonInfo } from '../shared/constants.js';
 import { getTelegramBotStatus } from './telegramBot.js';
 import { getOnlinePlayerCount, getRecentChatMessages } from './pvpServer.js';
 
@@ -113,6 +117,169 @@ router.post('/auth/register', async (req, res) => {
   }
 });
 
+// 1-Tap Instant Guest Account (Zero-Friction TikTok Onboarding!)
+router.post('/auth/guest', async (req, res) => {
+  try {
+    const rawArch = req.body?.archetype;
+    const archetype = ARCHETYPES[rawArch] ? rawArch : 'scorch_wraith';
+    const randSuffix = crypto.randomBytes(3).toString('hex');
+    const cleanUser = `guest_${randSuffix}`;
+    const rawDisplay = String(req.body?.displayName || '').trim().slice(0, 24);
+    const displayName = (rawDisplay || `NINJA-${randSuffix.slice(0, 4)}`).toUpperCase();
+    const passwordHash = hashPassword(crypto.randomBytes(16).toString('hex'));
+    const playerTag = await generateUniquePlayerTag();
+
+    const info = await db.run(
+      `INSERT INTO users (username, display_name, player_tag, password_hash, archetype, is_guest, points, total_points_earned, upgrades_json)
+       VALUES (?, ?, ?, ?, ?, 1, 100, 100, ?)`,
+      [cleanUser, displayName, playerTag, passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES)]
+    );
+
+    const userId = Number(info.lastInsertRowid);
+    await logEvent(
+      userId,
+      'welcome',
+      `NUOVO GUERRIERO: ${ARCHETYPES[archetype].name}`,
+      'Accesso rapido 1-Tap (+100 KP bonus di benvenuto!)',
+      100
+    );
+
+    const token = createToken(userId, cleanUser);
+    const user = await getUserById(userId);
+    res.status(201).json({ token, user });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Errore creazione ospite.' });
+  }
+});
+
+// Claim a Guest account with permanent username & password (keeps ALL progress!)
+router.post('/auth/claim', requireAuth, async (req, res) => {
+  try {
+    const { username, password, displayName } = req.body || {};
+    const cleanUser = String(username || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (cleanUser.length < 3 || cleanUser.length > 20) {
+      return res.status(400).json({ error: 'Username deve avere tra 3 e 20 caratteri (lettere, numeri, _ o -).' });
+    }
+    if (!password || String(password).length < 4) {
+      return res.status(400).json({ error: 'Password deve avere almeno 4 caratteri.' });
+    }
+
+    const exists = await db.get('SELECT id FROM users WHERE username = ? AND id != ?', [cleanUser, req.userId]);
+    if (exists) {
+      return res.status(409).json({ error: "Questo username è già occupato nell'Arena!" });
+    }
+
+    const current = await db.get('SELECT display_name FROM users WHERE id = ?', [req.userId]);
+    const cleanDisplay =
+      String(displayName || current?.display_name || cleanUser).trim().slice(0, 24).toUpperCase() ||
+      cleanUser.toUpperCase();
+    const passwordHash = hashPassword(password);
+
+    await db.run(
+      `UPDATE users SET username = ?, display_name = ?, password_hash = ?, is_guest = 0 WHERE id = ?`,
+      [cleanUser, cleanDisplay, passwordHash, req.userId]
+    );
+
+    const token = createToken(req.userId, cleanUser);
+    const user = await getUserById(req.userId);
+    res.json({ token, user });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Errore salvataggio profilo.' });
+  }
+});
+
+// Official Telegram Mini App 1-Tap Auto-Login (HMAC-SHA256 verified via TELEGRAM_BOT_TOKEN!)
+function verifyTelegramInitData(initDataRaw, botToken) {
+  if (!initDataRaw || !botToken) return null;
+  const params = new URLSearchParams(String(initDataRaw));
+  const hash = params.get('hash');
+  if (!hash) return null;
+
+  const authDate = Number(params.get('auth_date') || 0);
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) return null;
+
+  const pairs = [];
+  for (const [k, v] of params.entries()) {
+    if (k !== 'hash') pairs.push(`${k}=${v}`);
+  }
+  pairs.sort();
+  const dataCheckString = pairs.join('\n');
+
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const expectedHex = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+  const a = Buffer.from(expectedHex, 'hex');
+  const b = Buffer.from(hash, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const tgUser = JSON.parse(params.get('user') || '{}');
+    if (!tgUser?.id) return null;
+    return tgUser;
+  } catch {
+    return null;
+  }
+}
+
+router.post('/auth/telegram', async (req, res) => {
+  try {
+    const botToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const tgUser = verifyTelegramInitData(req.body?.initData, botToken);
+    if (!tgUser) {
+      return res.status(401).json({ error: 'Verifica Telegram non valida o scaduta.' });
+    }
+
+    const tgId = String(tgUser.id);
+    const existing = await db.get('SELECT * FROM users WHERE telegram_id = ?', [tgId]);
+    if (existing) {
+      const uid = Number(existing.id);
+      const expiredReports = await processExpiredGoals(uid);
+      const token = createToken(uid, existing.username);
+      const user = await getUserById(uid);
+      return res.json({ token, user, expiredReports, isNew: false });
+    }
+
+    const rawArch = req.body?.archetype;
+    const archetype = ARCHETYPES[rawArch] ? rawArch : 'scorch_wraith';
+    const baseUser = String(tgUser.username || `tg_${tgId}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 14) || `tg_${tgId.slice(-6)}`;
+    let cleanUser = baseUser.length >= 3 ? baseUser : `tg_${baseUser}`;
+    const conflict = await db.get('SELECT id FROM users WHERE username = ?', [cleanUser]);
+    if (conflict) {
+      cleanUser = `${cleanUser.slice(0, 14)}_${tgId.slice(-4)}`;
+    }
+
+    const displayName = String(tgUser.first_name || tgUser.username || cleanUser)
+      .trim()
+      .slice(0, 24)
+      .toUpperCase();
+    const passwordHash = hashPassword(crypto.randomBytes(16).toString('hex'));
+    const playerTag = await generateUniquePlayerTag();
+
+    const info = await db.run(
+      `INSERT INTO users (username, display_name, player_tag, telegram_id, password_hash, archetype, points, total_points_earned, upgrades_json)
+       VALUES (?, ?, ?, ?, ?, ?, 100, 100, ?)`,
+      [cleanUser, displayName, playerTag, tgId, passwordHash, archetype, JSON.stringify(DEFAULT_UPGRADES)]
+    );
+    const userId = Number(info.lastInsertRowid);
+    await logEvent(
+      userId,
+      'welcome',
+      `NUOVO GUERRIERO: ${ARCHETYPES[archetype].name}`,
+      'Accesso automatico Telegram Mini App (+100 KP bonus!)',
+      100
+    );
+
+    const token = createToken(userId, cleanUser);
+    const user = await getUserById(userId);
+    res.status(201).json({ token, user, expiredReports: [], isNew: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Errore login Telegram.' });
+  }
+});
+
 // Login
 router.post('/auth/login', async (req, res) => {
   try {
@@ -133,10 +300,11 @@ router.post('/auth/login', async (req, res) => {
   }
 });
 
-// Current authenticated profile + automatic expiration check
+// Current authenticated profile + automatic expiration & recurring habit renewal
 router.get('/me', requireAuth, async (req, res) => {
   try {
     const expiredReports = await processExpiredGoals(req.userId);
+    await spawnRecurringHabitsForUser(req.userId).catch(() => {});
     const user = await getUserById(req.userId);
     const events = await db.all(
       'SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25',
@@ -153,10 +321,11 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
-// List user's goals (auto-expires overdue ones first)
+// List user's goals (auto-expires overdue ones & spawns recurring habits first)
 router.get('/goals', requireAuth, async (req, res) => {
   try {
     const expiredReports = await processExpiredGoals(req.userId);
+    await spawnRecurringHabitsForUser(req.userId).catch(() => {});
     const goals = await db.all(
       `SELECT * FROM goals WHERE user_id = ?
        ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC`,
@@ -179,11 +348,12 @@ router.post('/goals', requireAuth, async (req, res) => {
   }
 });
 
-// Complete goal (supports optional Focus Mode bonus!)
+// Complete goal (supports optional Focus Mode bonus & user timezone!)
 router.post('/goals/:id/complete', requireAuth, async (req, res) => {
   try {
     const result = await completeGoal(req.userId, Number(req.params.id), {
       focusMinutes: req.body?.focusMinutes || 0,
+      tzOffsetMin: req.body?.tzOffsetMin,
     });
     res.json(result);
   } catch (err) {
@@ -250,12 +420,32 @@ router.post('/upgrades/buy', requireAuth, async (req, res) => {
   }
 });
 
-// Global Leaderboard — REAL HUMAN PLAYERS ONLY (no CPU bots!)
+// Buy or equip Chromatic Skin in Dojo
+router.post('/dojo/skin', requireAuth, async (req, res) => {
+  try {
+    const result = await selectOrBuySkin(req.userId, req.body?.skinId);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Switch Fighter Archetype in Dojo (free once every 7 days, or 100 KP)
+router.post('/dojo/archetype', requireAuth, async (req, res) => {
+  try {
+    const result = await switchArchetype(req.userId, req.body?.archetype);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Global Leaderboard — REAL HUMAN PLAYERS ONLY (no CPU bots!) + Current Monthly Season
 router.get('/leaderboard', async (req, res) => {
   try {
     const sortBy = String(req.query.sort || 'kombatScore');
     const players = await getLeaderboard(sortBy, 100);
-    res.json({ players });
+    res.json({ players, season: getCurrentSeasonInfo() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

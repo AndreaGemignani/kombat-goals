@@ -40,6 +40,11 @@ try {
     toPgSql('INSERT INTO users (username) VALUES (?)', true),
     'INSERT INTO users (username) VALUES ($1) RETURNING id'
   );
+  assert.equal(
+    toPgSql('INSERT INTO app_settings (key, value) VALUES (?, ?)', true),
+    'INSERT INTO app_settings (key, value) VALUES ($1, $2)',
+    'app_settings has no id column and must NOT append RETURNING id on PostgreSQL!'
+  );
   const health = await api('/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.data.ok, true);
@@ -387,6 +392,86 @@ try {
     }
   }
   assert.ok(guardBroken, 'Low Leg Sweep (Down+Kick) must break standing Block!');
+
+  // Verify Skill Match (balanced) equalizes stats between unequal fighters!
+  const mSkill = createMatchState(reg1.data.user, reg2.data.user, 'cyber_dojo', { balanced: true });
+  assert.equal(mSkill.balanced, true);
+  assert.equal(mSkill.fighters[0].maxHp, mSkill.fighters[1].maxHp, 'Skill Match must equalize HP!');
+
+  console.log('8b6. Verify 1-Tap Guest + Claim Account, Recurring Habits, Streak Shield, Skins & Archetype Switch...');
+  const guestRes = await api('/api/auth/guest', {
+    method: 'POST',
+    body: { archetype: 'raid_volt', displayName: 'SPEED-GUEST' },
+  });
+  assert.equal(guestRes.status, 201);
+  assert.equal(guestRes.data.user.isGuest, true);
+  const guestToken = guestRes.data.token;
+
+  const claimRes = await api('/api/auth/claim', {
+    method: 'POST',
+    token: guestToken,
+    body: { username: 'claimed_hero', password: 'secret123', displayName: 'CLAIMED-HERO' },
+  });
+  assert.equal(claimRes.status, 200);
+  assert.equal(claimRes.data.user.isGuest, false);
+  assert.equal(claimRes.data.user.username, 'claimed_hero');
+  const claimedToken = claimRes.data.token;
+
+  // Give claimed user 500 KP to buy a Chromatic Skin & test free weekly Archetype Switch!
+  await db.run('UPDATE users SET points = 500 WHERE id = ?', [claimRes.data.user.id]);
+  const skinRes = await api('/api/dojo/skin', {
+    method: 'POST',
+    token: claimedToken,
+    body: { skinId: 'blood_moon' },
+  });
+  assert.equal(skinRes.status, 200);
+  assert.equal(skinRes.data.purchased, true);
+  assert.equal(skinRes.data.user.activeSkin, 'blood_moon');
+  assert.ok(skinRes.data.user.unlockedSkins.includes('blood_moon'));
+
+  const archRes = await api('/api/dojo/archetype', {
+    method: 'POST',
+    token: claimedToken,
+    body: { archetype: 'cyber_blade' },
+  });
+  assert.equal(archRes.status, 200);
+  assert.equal(archRes.data.free, true, 'First archetype switch must be FREE');
+  assert.equal(archRes.data.user.archetype, 'cyber_blade');
+
+  // Test Streak Shield protection on goal failure!
+  await db.run('UPDATE users SET streak = 7, streak_shields = 1 WHERE id = ?', [claimRes.data.user.id]);
+  const gShield = await api('/api/goals', {
+    method: 'POST',
+    token: claimedToken,
+    body: { title: 'Daily Habit Test', difficulty: 'easy', timeframe: 'today', recurrence: 'daily', tzOffsetMin: 0 },
+  });
+  assert.equal(gShield.status, 201);
+  assert.equal(gShield.data.goal.recurrence, 'daily');
+  const failShield = await api(`/api/goals/${gShield.data.goal.id}/fail`, {
+    method: 'POST',
+    token: claimedToken,
+    body: { reason: 'failed' },
+  });
+  assert.equal(failShield.status, 200);
+  assert.equal(failShield.data.penaltyReport.shieldUsed, true, 'Streak Shield must trigger on failure');
+  assert.equal(failShield.data.user.streak, 7, 'Streak Shield must protect streak!');
+  assert.equal(failShield.data.user.streakShields, 0);
+
+  // Test Recurring Habit automatic respawn on next day!
+  const { spawnRecurringHabitsForUser } = await import('../server/gameLogic.js');
+  const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  await db.run('UPDATE goals SET failed_at = ?, created_at = ? WHERE id = ?', [
+    twoDaysAgo,
+    twoDaysAgo,
+    gShield.data.goal.id,
+  ]);
+  const respawned = await spawnRecurringHabitsForUser(claimRes.data.user.id);
+  assert.ok(respawned.length >= 1, 'Daily recurring habit must respawn on a new day!');
+  assert.equal(respawned[0].title, 'Daily Habit Test');
+
+  // Verify Monthly Season metadata on /api/leaderboard!
+  const lbSeason = await api('/api/leaderboard');
+  assert.ok(lbSeason.data.season && lbSeason.data.season.number >= 1 && lbSeason.data.season.daysLeft >= 1);
 
   console.log('8c. Verify Clan Feed & Respect/Shame reactions...');
   const feedRes = await api('/api/feed', { token: token2 });

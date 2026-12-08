@@ -1,4 +1,4 @@
-import { ARCHETYPES, computeFighterStats } from './constants.js';
+import { ARCHETYPES, computeBalancedStats, computeFighterStats } from './constants.js';
 
 // KOMBAT GOALS — MK Arcade Combat 2.0 Engine
 // Wider 1360px scrollable stage + dynamic smooth camera + 3-hit Uppercut combo
@@ -16,9 +16,11 @@ const START_P1_X = Math.round(WORLD_W / 2 - 195); // 485
 const START_P2_X = Math.round(WORLD_W / 2 + 195); // 875
 const INITIAL_CAMERA_X = Math.round((WORLD_W - ARENA_W) / 2); // 230
 
-export function createFighterState(side, profile) {
+export function createFighterState(side, profile, opts = {}) {
   const archetype = ARCHETYPES[profile.archetype] ? profile.archetype : 'scorch_wraith';
-  const stats = profile.stats || computeFighterStats(archetype, profile.upgrades || {});
+  const stats = opts.balanced
+    ? computeBalancedStats(archetype, profile.upgrades || {})
+    : profile.stats || computeFighterStats(archetype, profile.upgrades || {});
   // Longer, authentic Mortal Kombat arcade round pacing (~1.85x base HP in combat)
   const maxHp = Math.max(190, Math.round(stats.hp * 1.85));
 
@@ -27,6 +29,7 @@ export function createFighterState(side, profile) {
     id: profile.id || null,
     name: String(profile.displayName || profile.username || `PLAYER ${side}`).toUpperCase(),
     archetype,
+    skin: profile.activeSkin || profile.skin || 'default',
     upgrades: profile.upgrades || {},
     stats,
     x: side === 1 ? START_P1_X : START_P2_X,
@@ -56,9 +59,11 @@ export function createFighterState(side, profile) {
   };
 }
 
-export function createMatchState(p1Profile, p2Profile, stage = 'neon_pit') {
+export function createMatchState(p1Profile, p2Profile, stage = 'neon_pit', opts = {}) {
+  const balanced = Boolean(opts.balanced);
   return {
     stage,
+    balanced,
     round: 1,
     maxRoundsToWin: 2,
     phase: 'intro', // intro | fighting | finish_him | fatality_fx | round_over | match_over
@@ -66,13 +71,16 @@ export function createMatchState(p1Profile, p2Profile, stage = 'neon_pit') {
     roundTimer: 99 * FPS,
     cameraX: INITIAL_CAMERA_X,
     bannerText: 'ROUND 1',
-    subBannerText: 'GET READY!',
+    subBannerText: balanced ? '⚖ SKILL MATCH!' : 'GET READY!',
     hitstop: 0,
     fatalityExecuted: false,
     fatalityVictimSide: null,
     winnerSide: null,
     tick: 0,
-    fighters: [createFighterState(1, p1Profile), createFighterState(2, p2Profile)],
+    fighters: [
+      createFighterState(1, p1Profile, { balanced }),
+      createFighterState(2, p2Profile, { balanced }),
+    ],
     projectiles: [],
     pendingEvents: [{ type: 'round_start', round: 1 }],
   };
