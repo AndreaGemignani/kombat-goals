@@ -317,15 +317,62 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
   ctx.scale(facing, 1);
 
   // =========================================================================
-  // KO STATE — Detailed 16-bit fallen fighter
+  // KO / KNOCKDOWN STATE — Detailed 16-bit fallen fighter on arena floor!
   // =========================================================================
-  if (state === 'ko') {
+  if (state === 'ko' || state === 'knockdown') {
     tapered([[-46, -15, 76, 7], [-42, -9, 72, 6]], DARK);
     block(-28, -17, 36, 11, P_MAIN);
     block(-52, -19, 18, 14, SKIN);
     rect(-52, -19, 18, 6, P_MAIN);
     rect(-48, -11, 10, 3, OUT);
     block(24, -14, 17, 10, P_MAIN);
+    if (state === 'knockdown') {
+      // Impact dust puffs & spinning stun stars when knocked down!
+      const sOff = Math.sin(animTick * 0.45) * 6;
+      rect(-50 + sOff, -28, 4, 4, '#ffd000');
+      rect(-38 - sOff, -30, 4, 4, '#ffffff');
+    }
+    ctx.restore();
+    return;
+  }
+
+  // =========================================================================
+  // SPECIAL RUSH FULL-BODY POSES: TORPEDO (RAIDEN) & ICE SLIDE (SUB-ZERO)!
+  // =========================================================================
+  if (state === 'torpedo') {
+    // Horizontal flying electric Superman torpedo wrapped in crackling bolts!
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    rect(-56, -68, 116, 26, '#00f0ff');
+    rect(-48, -62, 104, 14, '#ffffff');
+    ctx.restore();
+    tapered([[-42, -62, 62, 14], [-34, -52, 54, 10]], P_MAIN);
+    block(20, -64, 18, 15, SKIN);
+    rect(16, -66, 24, 6, '#dbeafe');
+    block(34, -62, 22, 11, P_HI);
+    bolt(-48, -66, 48, -46, animTick, '#00f0ff', '#ffffff');
+    bolt(-36, -44, 52, -66, animTick + 3, '#ffd000', '#ffffff');
+    ctx.restore();
+    return;
+  }
+
+  if (state === 'ice_slide') {
+    // Classic Sub-Zero low cryo ice slide with jagged frost spikes trailing behind!
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    for (let s = 0; s < 5; s++) {
+      const sx = -46 + s * 14;
+      const sh = 12 + (s % 2) * 8;
+      rect(sx, -sh, 9, sh, s % 2 === 0 ? '#00f0ff' : '#aef9ff');
+      rect(sx + 2, -sh - 4, 5, 5, '#ffffff');
+    }
+    ctx.restore();
+    tapered([[-28, -28, 34, 12], [-12, -18, 50, 10]], DARK);
+    block(-22, -32, 24, 14, P_MAIN);
+    block(-36, -44, 16, 15, SKIN);
+    rect(-36, -44, 16, 7, P_MAIN);
+    block(34, -18, 22, 11, '#00f0ff');
+    rect(46, -17, 12, 9, '#ffffff');
     ctx.restore();
     return;
   }
@@ -355,24 +402,24 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     -75 +
     breathe +
     floatY +
-    (state === 'block' ? 5 : 0) +
-    (state === 'jump' || state === 'air_kick' ? -7 : 0) +
-    (state === 'hit' ? 3 : 0) +
+    (state === 'block' ? 12 : 0) +
+    (state === 'jump' || state === 'air_kick' || state === 'bicycle' ? -9 : 0) +
+    (state === 'hit' || state === 'reeling' ? 4 : 0) +
     (state === 'sweep' ? 24 : 0) +
-    (state === 'uppercut' ? -10 : 0);
+    (state === 'uppercut' ? -12 : 0);
   const leanX =
-    state === 'punch'
-      ? 5
-      : state === 'kick'
-        ? -4
-        : state === 'hit'
-          ? -6
-          : state === 'dash'
-            ? 10
+    state === 'punch' || state === 'throw'
+      ? 6
+      : state === 'kick' || state === 'roundhouse'
+        ? -6
+        : state === 'hit' || state === 'reeling'
+          ? -8
+          : state === 'dash' || state === 'phase_slash' || state === 'bicycle'
+            ? 12
             : state === 'sweep'
               ? -8
               : state === 'uppercut'
-                ? 4
+                ? 5
                 : 0;
 
   // =========================================================================
@@ -427,13 +474,46 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     rect(48, torsoY + 32, 20, 10, ACCENT);
     rect(42, torsoY + 42, 16, 5, P_MAIN);
     ctx.restore();
-  } else if (state === 'dash') {
-    // High-speed ninja dash stride + motion streaks!
+  } else if (state === 'bicycle') {
+    // Liu Kang rapid alternating mid-air flaming bicycle kicks!
+    const swap = animTick % 6 < 3 ? 1 : -1;
+    tapered([[2, torsoY + 24 + swap * 5, 24, 10], [22, torsoY + 22 + swap * 5, 16, 10]], DARK);
+    block(34, torsoY + 20 + swap * 5, 18, 11, P_MAIN);
+    tapered([[-16, torsoY + 30 - swap * 5, 22, 10], [4, torsoY + 34 - swap * 5, 18, 10]], DARK);
+    block(18, torsoY + 33 - swap * 5, 17, 10, P_LO);
     ctx.save();
-    ctx.globalAlpha = 0.55;
-    rect(-48, torsoY + 8, 26, 3, ACCENT);
-    rect(-56, torsoY + 24, 34, 4, P_MAIN);
-    rect(-42, torsoY + 42, 24, 3, '#ffffff');
+    ctx.globalAlpha = 0.85;
+    rect(38, torsoY + 14, 24, 10, '#ff6d00');
+    rect(44, torsoY + 24, 22, 12, '#ffd000');
+    rect(48, torsoY + 20, 14, 8, '#ffffff');
+    ctx.restore();
+  } else if (state === 'roundhouse') {
+    // ICONIC MK SPINNING HIGH ROUNDHOUSE KICK + WIDE NEON CRESCENT!
+    tapered([[-22, -40, 12, 13], [-24, -27, 12, 14]], DARK);
+    tapered([[-25, -14, 14, 6], [-26, -8, 19, 7]], P_MAIN);
+    tapered([[0, torsoY + 14, 24, 11], [20, torsoY + 8, 20, 10]], DARK);
+    block(34, torsoY + 3, 22, 13, P_MAIN);
+    rect(50, torsoY + 4, 7, 11, '#ffffff');
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    rect(32, torsoY - 14, 28, 6, '#ffffff');
+    rect(44, torsoY - 8, 26, 12, '#ffd000');
+    rect(50, torsoY + 4, 24, 16, P_MAIN);
+    rect(40, torsoY + 20, 24, 8, ACCENT);
+    ctx.restore();
+  } else if (state === 'dash' || state === 'phase_slash') {
+    // High-speed ninja dash / Cyber Phase Slash stride + motion streaks!
+    ctx.save();
+    ctx.globalAlpha = state === 'phase_slash' ? 0.88 : 0.55;
+    rect(-54, torsoY + 6, 36, 4, state === 'phase_slash' ? '#ff2a85' : ACCENT);
+    rect(-64, torsoY + 22, 46, 5, P_MAIN);
+    rect(-48, torsoY + 40, 32, 4, '#ffffff');
+    if (state === 'phase_slash') {
+      // Twin blazing cyber X-slash blades in front!
+      rect(24, torsoY - 6, 34, 6, '#ffffff');
+      rect(30, torsoY + 4, 38, 10, '#39ff14');
+      rect(24, torsoY + 18, 34, 6, '#ff2a85');
+    }
     ctx.restore();
     tapered([[-26, -40, 14, 12], [-32, -28, 13, 12], [-36, -16, 12, 10]], DARK);
     block(-38, -9, 18, 7, P_LO);
@@ -946,6 +1026,33 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     rect(tx + 38, torsoY + 26, 4, 6, '#ffffff');
     rect(tx + 53, torsoY + 10, 8, 4, '#ffffff');
     ctx.restore();
+  } else if (state === 'breaker') {
+    // 💥 MK KOMBAT BREAKER! Crossed arms blasting out a blinding golden shockwave ring!
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    rect(tx - 54, torsoY - 30, 108, 108, '#ffd000');
+    ctx.globalAlpha = 0.78;
+    rect(tx - 46, torsoY - 22, 92, 5, '#ffffff');
+    rect(tx - 46, torsoY + 66, 92, 5, '#ffffff');
+    rect(tx - 46, torsoY - 22, 5, 92, '#ffffff');
+    rect(tx + 41, torsoY - 22, 5, 92, '#ffffff');
+    ctx.restore();
+    tapered([[tx - 32, torsoY + 4, 16, 10], [tx - 42, torsoY + 8, 12, 10]], SKIN);
+    tapered([[tx + 16, torsoY + 4, 16, 10], [tx + 30, torsoY + 8, 12, 10]], SKIN);
+    block(tx - 44, torsoY + 6, 12, 12, '#ffd000');
+    block(tx + 32, torsoY + 6, 12, 12, '#ffd000');
+  } else if (state === 'throw') {
+    // Powerful MK Shoulder Throw / Body Slam pose!
+    tapered([[tx - 16, torsoY - 12, 12, 16], [tx + 8, torsoY - 16, 20, 12]], SKIN);
+    block(tx + 24, torsoY - 18, 14, 14, '#ffd000');
+    tapered([[tx + 10, torsoY + 6, 18, 10], [tx + 24, torsoY + 10, 14, 10]], SKIN);
+    block(tx + 32, torsoY + 9, 14, 12, P_MAIN);
+  } else if (state === 'reeling') {
+    // Scorpion Spear Reeling Stun — arms flung back + burning chest spark!
+    tapered([[tx - 30, torsoY - 2, 14, 10], [tx - 38, torsoY + 6, 12, 10]], SKIN);
+    tapered([[tx + 10, torsoY + 12, 12, 10], [tx + 18, torsoY + 20, 10, 10]], SKIN);
+    rect(tx + 2, torsoY + 6, 10, 10, '#ffd000');
+    rect(tx + 4, torsoY + 8, 6, 6, '#ffffff');
   } else if (state === 'block') {
     // Braced defensive forearm + segmented holographic neon barrier!
     block(tx + 5, torsoY + 3, 13, 25, P_MAIN);

@@ -55,8 +55,8 @@ export default function ArenaPvP({
   const [showTouchPad, setShowTouchPad] = useState(false);
   const [pressedPad, setPressedPad] = useState({});
 
-  // Live HUD state synced at ~12Hz for Reactive Special / Fatality mobile button
-  const [liveHud, setLiveHud] = useState({ meter: 35, finishHim: false });
+  // Live HUD state synced at ~12Hz for Reactive Special / Fatality & Kombat Breaker mobile buttons
+  const [liveHud, setLiveHud] = useState({ meter: 40, finishHim: false, canBreak: false });
 
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
@@ -319,11 +319,13 @@ export default function ArenaPvP({
         punch: Boolean(e1.punch),
         kick: Boolean(e1.kick),
         special: Boolean(e1.special),
+        grab: Boolean(e1.grab),
       };
       e1.jump = false;
       e1.punch = false;
       e1.kick = false;
       e1.special = false;
+      e1.grab = false;
       e1.dash = 0;
       sendLiveMessage({ type: 'input', input });
     };
@@ -356,6 +358,7 @@ export default function ArenaPvP({
         if (code === 'KeyW' || (arenaMode !== 'local_2p' && code === 'ArrowUp')) edgeP1Ref.current.jump = true;
         if (code === 'KeyF' || (arenaMode !== 'local_2p' && code === 'KeyJ')) edgeP1Ref.current.punch = true;
         if (code === 'KeyG' || (arenaMode !== 'local_2p' && code === 'KeyK')) edgeP1Ref.current.kick = true;
+        if (code === 'KeyE' || (arenaMode !== 'local_2p' && code === 'KeyU')) edgeP1Ref.current.grab = true;
         if (code === 'KeyH' || (arenaMode !== 'local_2p' && (code === 'KeyL' || code === 'Space'))) {
           edgeP1Ref.current.special = true;
         }
@@ -373,6 +376,7 @@ export default function ArenaPvP({
           if (code === 'ArrowUp') edgeP2Ref.current.jump = true;
           if (code === 'KeyJ') edgeP2Ref.current.punch = true;
           if (code === 'KeyK') edgeP2Ref.current.kick = true;
+          if (code === 'KeyU') edgeP2Ref.current.grab = true;
           if (code === 'KeyL') edgeP2Ref.current.special = true;
         }
         sendOnlineInput();
@@ -412,8 +416,14 @@ export default function ArenaPvP({
       const meter = Math.round(me.superMeter || 0);
       const finishHim =
         stateObj.phase === 'finish_him' && stateObj.fatalityVictimSide !== me.side;
+      const canBreak =
+        stateObj.phase === 'fighting' &&
+        meter >= 35 &&
+        (me.state === 'hit' || me.state === 'reeling' || me.freezeTimer > 0);
       setLiveHud((prev) =>
-        prev.meter === meter && prev.finishHim === finishHim ? prev : { meter, finishHim }
+        prev.meter === meter && prev.finishHim === finishHim && prev.canBreak === canBreak
+          ? prev
+          : { meter, finishHim, canBreak }
       );
     };
 
@@ -499,11 +509,13 @@ export default function ArenaPvP({
             punch: Boolean(e1.punch),
             kick: Boolean(e1.kick),
             special: Boolean(e1.special),
+            grab: Boolean(e1.grab),
           };
           e1.jump = false;
           e1.punch = false;
           e1.kick = false;
           e1.special = false;
+          e1.grab = false;
           e1.dash = 0;
 
           let input2;
@@ -520,11 +532,13 @@ export default function ArenaPvP({
               punch: Boolean(e2.punch),
               kick: Boolean(e2.kick),
               special: Boolean(e2.special),
+              grab: Boolean(e2.grab),
             };
             e2.jump = false;
             e2.punch = false;
             e2.kick = false;
             e2.special = false;
+            e2.grab = false;
             e2.dash = 0;
           } else {
             input2 = computeAiInput(matchRef.current, 2, aiDifficulty);
@@ -593,7 +607,7 @@ export default function ArenaPvP({
     fxRef.current = new ArenaFxState();
     matchSavedRef.current = false;
     matchRef.current = createMatchState(currentUser, rivalToFight, stage, { balanced: balancedMode });
-    setLiveHud({ meter: 35, finishHim: false });
+    setLiveHud({ meter: 40, finishHim: false, canBreak: false });
     setMatchResult(null);
     setInMatch(true);
   };
@@ -931,6 +945,20 @@ export default function ArenaPvP({
 
             <button
               type="button"
+              className={`m-pad-key m-pad-grab ${liveHud.canBreak ? 'state-breaker' : ''} ${pressedPad.grab ? 'pressed' : ''}`}
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                triggerTouchAction('grab');
+              }}
+            >
+              <span style={{ fontSize: '0.52rem', lineHeight: 1.2 }}>
+                {liveHud.canBreak ? t.mBreakerBtn : t.mGrabBtn}
+              </span>
+            </button>
+
+            <button
+              type="button"
               className={`m-pad-key m-pad-special ${
                 isFatality
                   ? 'state-fatality'
@@ -953,14 +981,14 @@ export default function ArenaPvP({
                   style={{ width: `${Math.min(100, liveHud.meter)}%` }}
                 />
               )}
-              <span style={{ position: 'relative', zIndex: 2, fontSize: isFatality ? '0.72rem' : '0.58rem' }}>
+              <span style={{ position: 'relative', zIndex: 2, fontSize: isFatality ? '0.52rem' : '0.46rem', lineHeight: 1.2 }}>
                 {isFatality
                   ? t.mFatalityReady
                   : isOverdrive
-                    ? t.mOverdriveReady
+                    ? '🔥 MAX!'
                     : isSpecialReady
-                      ? t.mSpecialReady
-                      : t.mSpecialCharging(liveHud.meter)}
+                      ? '⚡ SUPER'
+                      : `⚡ ${liveHud.meter}%`}
               </span>
             </button>
           </div>
@@ -1524,6 +1552,13 @@ export default function ArenaPvP({
                   </button>
                   <button type="button" className="btn-arcade btn-pink btn-sm" onClick={() => triggerTouchAction('kick')}>
                     {t.padKick}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${liveHud.canBreak ? 'btn-gold' : ''}`}
+                    onClick={() => triggerTouchAction('grab')}
+                  >
+                    {liveHud.canBreak ? t.mBreakerBtn : t.mGrabBtn}
                   </button>
                   <button
                     type="button"

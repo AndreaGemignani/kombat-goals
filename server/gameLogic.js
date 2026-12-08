@@ -6,6 +6,7 @@ import {
   ARCHETYPE_FREE_SWITCH_DAYS,
   ARCHETYPE_SWITCH_COST,
   DEFAULT_UPGRADES,
+  FAIR_PLAY_CONFIG,
   FIGHTER_SKINS,
   GEAR_UPGRADES,
   GOAL_CATEGORIES,
@@ -16,11 +17,14 @@ import {
   calculateGoalRewards,
   computeFighterStats,
   computeUserBadges,
+  getGoalMinWaitMs,
   getStatUpgradeCost,
   getUpgradeRefundValue,
 } from '../shared/constants.js';
 
 export const GOAL_DELETE_GRACE_MS = 15 * 60 * 1000; // 15-minute anti-escape lock!
+export const PACT_CHECKIN_COOLDOWN_MS = 5 * 60 * 1000; // 5-minute anti-spam cooldown per participant
+export const PACT_UNDO_GRACE_MS = 10 * 60 * 1000; // 10-minute undo window for accidental tap
 
 export function parseUpgrades(jsonStr) {
   try {
@@ -97,6 +101,8 @@ export function serializeUser(row) {
     pvpLosses: Number(row.pvp_losses),
     cpuWins: Number(row.cpu_wins || 0),
     cpuLosses: Number(row.cpu_losses || 0),
+    fakeStrikes: Number(row.fake_strikes || 0),
+    honorScore: Math.max(0, 100 - Number(row.fake_strikes || 0) * 25),
     isBot: Boolean(row.is_bot),
     createdAt: row.created_at,
     upgrades,
@@ -112,14 +118,92 @@ export async function getUserById(userId) {
   return row ? serializeUser(row) : null;
 }
 
-export async function logEvent(userId, type, title, details, pointsDelta = 0) {
+export async function logEvent(userId, type, title, details, pointsDelta = 0, meta = {}) {
   await db.run(
-    'INSERT INTO events_log (user_id, type, title, details, points_delta) VALUES (?, ?, ?, ?, ?)',
-    [userId, type, title, details, pointsDelta]
+    'INSERT INTO events_log (user_id, type, title, details, points_delta, goal_id, verified) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [
+      userId,
+      type,
+      title,
+      details,
+      pointsDelta,
+      meta?.goalId ? Number(meta.goalId) : null,
+      meta?.verified ? 1 : 0,
+    ]
   );
   cacheInvalidatePrefix('feed:');
   cacheInvalidatePrefix('lb:');
   cacheInvalidatePrefix('rivals:');
+}
+
+// Compute real daily KP economy for Fair Play anti-farming cap (respects user local timezone!)
+export async function getDailyGoalEconomy(userId, tzOffsetMin = null) {
+  const now = new Date();
+  const todayKey = getLocalDayKey(now, tzOffsetMin);
+  const cutoffIso = new Date(now.getTime() - 36 * 60 * 60 * 1000).toISOString();
+
+  const recentCompleted = await db.all(
+    `SELECT difficulty, reward_points, earned_points, completed_at, tz_offset_min
+     FROM goals
+     WHERE user_id = ? AND status = 'completed' AND (fake_revoked IS NULL OR fake_revoked = 0)
+       AND completed_at IS NOT NULL AND completed_at >= ?`,
+    [userId, cutoffIso]
+  );
+
+  let kpEarnedToday = 0;
+  let goalsCompletedToday = 0;
+  let epicCompletedToday = 0;
+
+  for (const row of recentCompleted) {
+    const ms = parseDbTimestampMs(row.completed_at);
+    if (!ms) continue;
+    const tz =
+      tzOffsetMin !== null && tzOffsetMin !== undefined
+        ? tzOffsetMin
+        : row.tz_offset_min !== null && row.tz_offset_min !== undefined
+          ? Number(row.tz_offset_min)
+          : null;
+    if (getLocalDayKey(new Date(ms), tz) === todayKey) {
+      kpEarnedToday += Number(row.earned_points || row.reward_points || 0);
+      goalsCompletedToday += 1;
+      if (row.difficulty === 'epic') epicCompletedToday += 1;
+    }
+  }
+
+  const fullCap = FAIR_PLAY_CONFIG.dailyFullKpCap;
+  const hardCap = FAIR_PLAY_CONFIG.dailyHardKpCap;
+  const inFatigue =
+    kpEarnedToday >= fullCap || goalsCompletedToday >= FAIR_PLAY_CONFIG.dailyMaxFullGoals;
+
+  return {
+    todayKey,
+    kpEarnedToday,
+    goalsCompletedToday,
+    epicCompletedToday,
+    fullCap,
+    hardCap,
+    maxFullGoals: FAIR_PLAY_CONFIG.dailyMaxFullGoals,
+    maxEpicGoals: FAIR_PLAY_CONFIG.dailyMaxEpicGoals,
+    remainingFullKp: Math.max(0, fullCap - kpEarnedToday),
+    remainingHardKp: Math.max(0, hardCap - kpEarnedToday),
+    inFatigue,
+    cappedOut: kpEarnedToday >= hardCap,
+  };
+}
+
+function validateGoalTitleFairPlay(rawTitle) {
+  const cleanTitle = String(rawTitle || '').trim().replace(/\s+/g, ' ');
+  if (cleanTitle.length < FAIR_PLAY_CONFIG.minTitleLength) {
+    throw new Error(
+      `FAIR PLAY: inserisci un obiettivo reale e chiaro (almeno ${FAIR_PLAY_CONFIG.minTitleLength} caratteri).`
+    );
+  }
+  const letters = cleanTitle.toLowerCase().replace(/[^a-zàèéìòù0-9]/g, '');
+  const uniqueChars = new Set(letters.split(''));
+  if (letters.length < 3 || uniqueChars.size < 2 || /(.)\1{4,}/i.test(cleanTitle)) {
+    throw new Error('FAIR PLAY: titolo non valido! Scrivi un vero obiettivo (niente spam o testo casuale).');
+  }
+  return cleanTitle;
 }
 
 export function computeDueDate(timeframe, customDueAt, tzOffsetMin = null) {
@@ -164,15 +248,40 @@ export async function createGoal(
     tzOffsetMin = null,
   }
 ) {
-  const cleanTitle = String(title || '').trim();
-  if (!cleanTitle || cleanTitle.length < 2) {
-    throw new Error("Inserisci un titolo valido per l'obiettivo (almeno 2 caratteri).");
-  }
+  const cleanTitle = validateGoalTitleFairPlay(title);
   if (!GOAL_CATEGORIES[category]) category = 'personale';
   if (!GOAL_DIFFICULTIES[difficulty]) difficulty = 'medium';
   if (!GOAL_TIMEFRAMES[timeframe]) timeframe = 'today';
   if (!GOAL_RECURRENCES[recurrence]) recurrence = 'none';
   const tzVal = Number.isFinite(Number(tzOffsetMin)) ? Math.round(Number(tzOffsetMin)) : null;
+
+  // Fair Play Anti-Spam: cap simultaneous active goals & block duplicate identical goals on the same day!
+  const activeGoals = await db.all(`SELECT title FROM goals WHERE user_id = ? AND status = 'active'`, [userId]);
+  if (activeGoals.length >= FAIR_PLAY_CONFIG.maxActiveGoals) {
+    throw new Error(
+      `FAIR PLAY: puoi avere al massimo ${FAIR_PLAY_CONFIG.maxActiveGoals} obiettivi attivi contemporaneamente. Completane alcuni prima di aggiungerne altri!`
+    );
+  }
+  const normTitle = cleanTitle.toLowerCase();
+  if (activeGoals.some((g) => String(g.title || '').trim().toLowerCase() === normTitle)) {
+    throw new Error('FAIR PLAY: hai già un obiettivo attivo con questo stesso titolo!');
+  }
+
+  const todayKey = getLocalDayKey(new Date(), tzVal);
+  const cutoffIso = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
+  const completedRecent = await db.all(
+    `SELECT title, completed_at, tz_offset_min FROM goals WHERE user_id = ? AND status = 'completed' AND completed_at >= ?`,
+    [userId, cutoffIso]
+  );
+  const dupToday = completedRecent.some((g) => {
+    if (String(g.title || '').trim().toLowerCase() !== normTitle) return false;
+    const ms = parseDbTimestampMs(g.completed_at);
+    const gTz = tzVal !== null ? tzVal : g.tz_offset_min !== null && g.tz_offset_min !== undefined ? Number(g.tz_offset_min) : null;
+    return ms > 0 && getLocalDayKey(new Date(ms), gTz) === todayKey;
+  });
+  if (dupToday) {
+    throw new Error('FAIR PLAY: hai già completato questo stesso obiettivo oggi! Evita duplicati per farmare KP.');
+  }
 
   const rewards = calculateGoalRewards(difficulty, timeframe);
   const dueAt = computeDueDate(timeframe, customDueAt, tzVal);
@@ -302,12 +411,38 @@ export async function completeGoal(userId, goalId, opts = {}) {
   if (!userRow) throw new Error('Utente non trovato.');
 
   const focusMinutes = Math.max(0, Math.min(180, Math.floor(Number(opts?.focusMinutes || 0))));
+  const isFocusVerified = focusMinutes >= 5;
   const tz =
     opts?.tzOffsetMin !== undefined && opts?.tzOffsetMin !== null
       ? Number(opts.tzOffsetMin)
       : goal.tz_offset_min !== null && goal.tz_offset_min !== undefined
         ? Number(goal.tz_offset_min)
         : null;
+
+  // =========================================================================
+  // FAIR PLAY SHIELD 1: Minimum Maturation Timer (blocks instant create->complete farming!)
+  // Welcome 1st-ever mission & verified Dojo Focus Mode (>=5m) are exempt!
+  // =========================================================================
+  const isFirstEverGoal = Number(userRow.goals_completed || 0) === 0;
+  const minWaitMs = getGoalMinWaitMs(goal.difficulty);
+  const createdMs = parseDbTimestampMs(goal.created_at);
+  if (!isFirstEverGoal && !isFocusVerified && createdMs > 0) {
+    const elapsedMs = Date.now() - createdMs;
+    if (elapsedMs < minWaitMs) {
+      const minsLeft = Math.max(1, Math.ceil((minWaitMs - elapsedMs) / 60000));
+      const diffLabel = (GOAL_DIFFICULTIES[goal.difficulty]?.label || goal.difficulty).toUpperCase();
+      const err = new Error(
+        `⏳ FAIR PLAY ANTI-FARM: attendi ancora ${minsLeft} min prima di completare una missione ${diffLabel} (oppure usa 📖 FOCUS MODE ≥5m per verificarla!).`
+      );
+      err.status = 429;
+      throw err;
+    }
+  }
+
+  // =========================================================================
+  // FAIR PLAY SHIELD 2: Daily KP Cap & Diminishing Returns (prevents 1-day upgrade farming!)
+  // =========================================================================
+  const dailyEcon = await getDailyGoalEconomy(userId, tz);
 
   // Real Consecutive Daily Streak (Duolingo-style!) + 🛡 Streak Shield earned every 7 consecutive days!
   const now = new Date();
@@ -338,12 +473,36 @@ export async function completeGoal(userId, goalId, opts = {}) {
   const bestStreak = Math.max(Number(userRow.best_streak), newStreak);
   const streakMultiplier = 1 + Math.min(0.3, (newStreak - 1) * 0.05);
   const baseEarned = Math.round(Number(goal.reward_points) * streakMultiplier);
-  const focusBonus = focusMinutes >= 5 ? Math.round(baseEarned * 0.2) : 0;
-  const earnedPoints = baseEarned + focusBonus;
+  const focusBonus = isFocusVerified ? Math.round(baseEarned * 0.2) : 0;
+  const rawEarned = baseEarned + focusBonus;
+
+  let earnedPoints = rawEarned;
+  let fairPlayCapped = false;
+  let fairPlayFatigue = false;
+  const epicAlreadyUsed =
+    goal.difficulty === 'epic' && dailyEcon.epicCompletedToday >= FAIR_PLAY_CONFIG.dailyMaxEpicGoals;
+
+  if (dailyEcon.cappedOut) {
+    earnedPoints = 0;
+    fairPlayCapped = true;
+  } else if (dailyEcon.inFatigue || epicAlreadyUsed) {
+    earnedPoints = Math.min(dailyEcon.remainingHardKp, Math.round(rawEarned * 0.25));
+    fairPlayFatigue = true;
+  } else if (dailyEcon.kpEarnedToday + rawEarned > dailyEcon.fullCap) {
+    const fullPart = dailyEcon.remainingFullKp;
+    const overflow = rawEarned - fullPart;
+    const reducedOverflow = Math.round(overflow * 0.25);
+    earnedPoints = Math.min(dailyEcon.remainingHardKp, fullPart + reducedOverflow);
+    fairPlayFatigue = true;
+  }
+
   const earnedXp = Number(goal.reward_xp);
 
   const nowIso = now.toISOString();
-  await db.run(`UPDATE goals SET status = 'completed', completed_at = ? WHERE id = ?`, [nowIso, goalId]);
+  await db.run(
+    `UPDATE goals SET status = 'completed', completed_at = ?, earned_points = ?, focus_verified = ? WHERE id = ?`,
+    [nowIso, earnedPoints, isFocusVerified ? 1 : 0, goalId]
+  );
 
   await db.run(
     `UPDATE users SET
@@ -361,27 +520,36 @@ export async function completeGoal(userId, goalId, opts = {}) {
 
   const notes = [];
   if (streakMultiplier > 1) notes.push(`+${Math.round((streakMultiplier - 1) * 100)}% Streak`);
-  if (focusBonus > 0) notes.push(`🧘 Focus ${focusMinutes}m (+${focusBonus} KP)`);
+  if (focusBonus > 0) notes.push(`🛡 Focus ${focusMinutes}m (+${focusBonus} KP)`);
   if (shieldEarned) notes.push('🛡 SCUDO SALVA-STREAK SBLOCCATO!');
+  if (fairPlayCapped) notes.push('⚖ Cap KP giornaliero raggiunto (XP & Streak contati!)');
+  else if (fairPlayFatigue) notes.push('⚖ Fatica Fair Play (KP ridotti oltre soglia giornaliera)');
   const bonusNote = notes.length > 0 ? ` (${notes.join(' • ')})` : '';
   await logEvent(
     userId,
     'goal_completed',
     `OBIETTIVO COMPLETATO: ${goal.title}`,
     `+${earnedPoints} KP, +${earnedXp} XP${bonusNote}`,
-    earnedPoints
+    earnedPoints,
+    { goalId: goal.id, verified: isFocusVerified }
   );
 
-  const updatedPacts = await advanceActivePactsForUser(userId, userRow.display_name).catch(() => []);
+  // NOTE: Friend Pacts are intentionally SEPARATE from personal missions!
+  // Each friend checks in directly on the Pact card itself (`POST /api/pacts/:id/checkin`).
+  const nextDailyEconomy = await getDailyGoalEconomy(userId, tz);
 
   return {
     goal: await db.get('SELECT * FROM goals WHERE id = ?', [goalId]),
     earnedPoints,
+    rawEarnedPoints: rawEarned,
     focusBonus,
+    focusVerified: isFocusVerified,
+    fairPlayCapped,
+    fairPlayFatigue,
+    dailyEconomy: nextDailyEconomy,
     shieldEarned,
     earnedXp,
     streakMultiplier,
-    updatedPacts,
     user: await getUserById(userId),
   };
 }
@@ -752,8 +920,8 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
   let baseData = cacheGet(`feed:base:${limit}`);
   if (!baseData) {
     const rows = await db.all(
-      `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.created_at,
-              u.username, u.display_name, u.player_tag, u.archetype, u.active_skin, u.is_bot, u.streak, u.upgrades_json
+      `SELECT e.id, e.user_id, e.type, e.title, e.details, e.points_delta, e.goal_id, e.verified, e.revoked, e.created_at,
+              u.username, u.display_name, u.player_tag, u.archetype, u.active_skin, u.is_bot, u.streak, u.fake_strikes, u.upgrades_json
        FROM events_log e
        JOIN users u ON u.id = e.user_id
        WHERE u.is_bot = 0
@@ -763,26 +931,32 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
     );
 
     if (rows.length === 0) {
-      baseData = cacheSet(`feed:base:${limit}`, { rows: [], reactions: [] }, 6000);
+      baseData = cacheSet(`feed:base:${limit}`, { rows: [], reactions: [], fakeFlags: [] }, 6000);
     } else {
       const eventIds = rows.map((r) => Number(r.id));
       const placeholders = eventIds.map(() => '?').join(', ');
-      const reactions = await db.all(
-        `SELECT event_id, user_id, reaction FROM event_reactions WHERE event_id IN (${placeholders})`,
-        eventIds
-      );
-      baseData = cacheSet(`feed:base:${limit}`, { rows, reactions }, 6000);
+      const [reactions, fakeFlags] = await Promise.all([
+        db.all(
+          `SELECT event_id, user_id, reaction FROM event_reactions WHERE event_id IN (${placeholders})`,
+          eventIds
+        ),
+        db.all(
+          `SELECT event_id, user_id FROM event_fake_flags WHERE event_id IN (${placeholders})`,
+          eventIds
+        ),
+      ]);
+      baseData = cacheSet(`feed:base:${limit}`, { rows, reactions, fakeFlags }, 6000);
     }
   }
 
-  const { rows, reactions } = baseData;
+  const { rows, reactions, fakeFlags = [] } = baseData;
   if (rows.length === 0) return [];
 
   const byEvent = new Map();
   for (const r of reactions) {
     const eid = Number(r.event_id);
     if (!byEvent.has(eid)) {
-      byEvent.set(eid, { respect: 0, shame: 0, myReaction: null });
+      byEvent.set(eid, { respect: 0, shame: 0, myReaction: null, fakeCount: 0, myFakeFlag: false });
     }
     const bucket = byEvent.get(eid);
     if (r.reaction === 'respect') bucket.respect += 1;
@@ -791,10 +965,22 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
       bucket.myReaction = r.reaction;
     }
   }
+  for (const f of fakeFlags) {
+    const eid = Number(f.event_id);
+    if (!byEvent.has(eid)) {
+      byEvent.set(eid, { respect: 0, shame: 0, myReaction: null, fakeCount: 0, myFakeFlag: false });
+    }
+    const bucket = byEvent.get(eid);
+    bucket.fakeCount += 1;
+    if (viewerUserId && Number(f.user_id) === Number(viewerUserId)) {
+      bucket.myFakeFlag = true;
+    }
+  }
 
   return rows.map((row) => {
     const eid = Number(row.id);
-    const counts = byEvent.get(eid) || { respect: 0, shame: 0, myReaction: null };
+    const counts = byEvent.get(eid) || { respect: 0, shame: 0, myReaction: null, fakeCount: 0, myFakeFlag: false };
+    const isVerified = Boolean(row.verified);
     return {
       id: eid,
       userId: Number(row.user_id),
@@ -805,17 +991,107 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
       activeSkin: row.active_skin || 'default',
       isBot: Boolean(row.is_bot),
       streak: Number(row.streak || 0),
+      honorScore: Math.max(0, 100 - Number(row.fake_strikes || 0) * 25),
       upgrades: parseUpgrades(row.upgrades_json),
       type: row.type,
       title: row.title,
       details: row.details,
       points_delta: Number(row.points_delta || 0),
+      goalId: row.goal_id ? Number(row.goal_id) : null,
+      verified: isVerified,
+      revoked: Boolean(row.revoked),
+      fakeThreshold: isVerified ? 5 : FAIR_PLAY_CONFIG.clanFakeRevokeThreshold,
       created_at: row.created_at,
       respectCount: counts.respect,
       shameCount: counts.shame,
       myReaction: counts.myReaction,
+      fakeCount: counts.fakeCount,
+      myFakeFlag: counts.myFakeFlag,
     };
   });
+}
+
+// ============================================================================
+// CLAN FAIR PLAY TRIBUNAL: Community Audit against Fake / Farmed Goals!
+// If >=3 real players flag a completed goal as FAKE (and Fake > Respect),
+// KP are clawed back automatically (triggering Downgrade if already spent!)
+// ============================================================================
+export async function toggleEventFakeFlag(userId, eventId) {
+  const ev = await db.get(
+    'SELECT id, user_id, type, title, points_delta, goal_id, verified, revoked FROM events_log WHERE id = ?',
+    [eventId]
+  );
+  if (!ev) throw new Error('Evento non trovato.');
+  if (ev.type !== 'goal_completed') {
+    throw new Error('Puoi segnalare come porchettata solo obiettivi completati.');
+  }
+  if (Number(ev.user_id) === Number(userId)) {
+    throw new Error('Non puoi segnalare il tuo stesso obiettivo.');
+  }
+  if (ev.revoked) {
+    throw new Error('Questo obiettivo è già stato annullato dal Tribunale del Clan!');
+  }
+
+  const existing = await db.get(
+    'SELECT id FROM event_fake_flags WHERE event_id = ? AND user_id = ?',
+    [eventId, userId]
+  );
+  let myFakeFlag = false;
+  if (existing) {
+    await db.run('DELETE FROM event_fake_flags WHERE id = ?', [existing.id]);
+    myFakeFlag = false;
+  } else {
+    await db.run('INSERT INTO event_fake_flags (event_id, user_id) VALUES (?, ?)', [eventId, userId]);
+    myFakeFlag = true;
+  }
+
+  const [flags, reactions] = await Promise.all([
+    db.all('SELECT user_id FROM event_fake_flags WHERE event_id = ?', [eventId]),
+    db.all("SELECT reaction FROM event_reactions WHERE event_id = ? AND reaction = 'respect'", [eventId]),
+  ]);
+
+  const fakeCount = flags.length;
+  const respectCount = reactions.length;
+  const threshold = ev.verified ? 5 : FAIR_PLAY_CONFIG.clanFakeRevokeThreshold;
+  let revoked = false;
+  let clawbackKp = 0;
+
+  if (fakeCount >= threshold && fakeCount > respectCount) {
+    revoked = true;
+    await db.run('UPDATE events_log SET revoked = 1 WHERE id = ?', [eventId]);
+    if (ev.goal_id) {
+      await db.run('UPDATE goals SET fake_revoked = 1 WHERE id = ?', [ev.goal_id]);
+    }
+    await db.run('UPDATE users SET fake_strikes = fake_strikes + 1 WHERE id = ?', [ev.user_id]);
+
+    clawbackKp = Math.max(0, Number(ev.points_delta || 0));
+    if (clawbackKp > 0) {
+      await applyStakeDeduction(
+        Number(ev.user_id),
+        clawbackKp,
+        `⚖ SANZIONE FAIR PLAY (PORCHETTATA): ${String(ev.title || '').replace(/^OBIETTIVO COMPLETATO:\s*/i, '')}`
+      );
+    }
+
+    sendPushToUser(Number(ev.user_id), {
+      title: '⚖ SANZIONE FAIR PLAY DEL CLAN!',
+      body: `Il Clan ha segnalato "${ev.title}" come finto: stornati -${clawbackKp} KP!`,
+      url: '/',
+      tag: `fairplay-${eventId}`,
+      urgency: 'high',
+    }).catch(() => {});
+  } else if (myFakeFlag && fakeCount === 1) {
+    sendPushToUser(Number(ev.user_id), {
+      title: '🚨 SEGNALAZIONE FAIR PLAY!',
+      body: `Un guerriero sospetta che "${ev.title}" sia inventato (${fakeCount}/${threshold}). Usa Focus Mode per verificare!`,
+      url: '/',
+      tag: `fairplay-warn-${eventId}`,
+    }).catch(() => {});
+  }
+
+  cacheInvalidatePrefix('feed:');
+  cacheInvalidatePrefix('lb:');
+  return { eventId, fakeCount, myFakeFlag, revoked, clawbackKp, threshold };
 }
 
 export async function toggleEventReaction(userId, eventId, reaction) {
@@ -918,8 +1194,19 @@ async function applyStakeDeduction(userId, amount, reasonTitle) {
 
 async function hydratePactRow(row) {
   if (!row) return null;
-  const creator = row.creator_id ? await getUserById(row.creator_id) : null;
-  const challenger = row.challenger_id ? await getUserById(row.challenger_id) : null;
+  const [creator, challenger, checkinRows] = await Promise.all([
+    row.creator_id ? getUserById(row.creator_id) : null,
+    row.challenger_id ? getUserById(row.challenger_id) : null,
+    db.all(
+      `SELECT c.id, c.user_id, c.note, c.created_at, u.display_name
+       FROM pact_checkins c
+       JOIN users u ON u.id = c.user_id
+       WHERE c.pact_id = ?
+       ORDER BY c.id DESC
+       LIMIT 16`,
+      [row.id]
+    ),
+  ]);
   const target = Number(row.target_goals);
   const cProg = Number(row.creator_progress || 0);
   const pProg = Number(row.challenger_progress || 0);
@@ -931,6 +1218,18 @@ async function hydratePactRow(row) {
           ? 'single_winner'
           : 'both_failed'
       : null;
+
+  const checkins = checkinRows.map((c) => ({
+    id: Number(c.id),
+    userId: Number(c.user_id),
+    displayName: c.display_name,
+    note: c.note || '',
+    createdAt: c.created_at,
+  }));
+  const creatorLastCheckin = checkins.find((c) => c.userId === Number(row.creator_id)) || null;
+  const challengerLastCheckin = row.challenger_id
+    ? checkins.find((c) => c.userId === Number(row.challenger_id)) || null
+    : null;
 
   return {
     id: Number(row.id),
@@ -945,6 +1244,9 @@ async function hydratePactRow(row) {
     creatorProgress: cProg,
     challengerProgress: pProg,
     partnerProgress: pProg,
+    creatorLastCheckinAt: creatorLastCheckin?.createdAt || null,
+    challengerLastCheckinAt: challengerLastCheckin?.createdAt || null,
+    checkins,
     status: row.status,
     outcome,
     winnerId: row.winner_id ? Number(row.winner_id) : null,
@@ -957,6 +1259,7 @@ async function hydratePactRow(row) {
           displayName: creator.displayName,
           playerTag: creator.playerTag,
           archetype: creator.archetype,
+          activeSkin: creator.activeSkin,
           upgrades: creator.upgrades,
           stats: creator.stats,
         }
@@ -967,6 +1270,7 @@ async function hydratePactRow(row) {
           displayName: challenger.displayName,
           playerTag: challenger.playerTag,
           archetype: challenger.archetype,
+          activeSkin: challenger.activeSkin,
           upgrades: challenger.upgrades,
           stats: challenger.stats,
         }
@@ -977,6 +1281,7 @@ async function hydratePactRow(row) {
           displayName: challenger.displayName,
           playerTag: challenger.playerTag,
           archetype: challenger.archetype,
+          activeSkin: challenger.activeSkin,
           upgrades: challenger.upgrades,
           stats: challenger.stats,
         }
@@ -1200,37 +1505,120 @@ export async function settleExpiredPacts() {
   return settledIds;
 }
 
-export async function advanceActivePactsForUser(userId, userName) {
-  const active = await db.all(
-    `SELECT * FROM friend_pacts WHERE status = 'active' AND (creator_id = ? OR challenger_id = ?)`,
-    [userId, userId]
-  );
-  const touched = [];
-  for (const p of active) {
-    const isCreator = Number(p.creator_id) === Number(userId);
-    const col = isCreator ? 'creator_progress' : 'challenger_progress';
-    const nextVal = Number(p[col] || 0) + 1;
-    await db.run(`UPDATE friend_pacts SET ${col} = ? WHERE id = ?`, [nextVal, p.id]);
-    const otherId = isCreator ? Number(p.challenger_id) : Number(p.creator_id);
-    const updatedRow = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [p.id]);
-    if (otherId) {
-      sendPushToUser(otherId, {
-        title: `🔥 ${userName} AVANZA NEL PATTO!`,
-        body: `"${p.title}": ora è a ${nextVal}/${p.target_goals} — non restare indietro!`,
-        url: '/',
-        tag: `pact-prog-${p.id}`,
-      }).catch(() => {});
-    }
-    if (
-      updatedRow &&
-      Number(updatedRow.creator_progress) >= Number(updatedRow.target_goals) &&
-      Number(updatedRow.challenger_progress) >= Number(updatedRow.target_goals)
-    ) {
-      await settleSinglePact(updatedRow);
-    }
-    touched.push(p.id);
+// Direct manual check-in ON THE PACT ITSELF for either of the 2 participants!
+// Completely decoupled from regular Quest Log missions!
+export async function checkinPact(userId, pactId, rawNote = '') {
+  const pact = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pactId]);
+  if (!pact) throw new Error('Patto non trovato.');
+  if (pact.status !== 'active' || !pact.challenger_id) {
+    throw new Error('Questo Patto non è attivo (deve essere prima accettato dal tuo amico).');
   }
-  return touched;
+
+  const isCreator = Number(pact.creator_id) === Number(userId);
+  const isChallenger = Number(pact.challenger_id) === Number(userId);
+  if (!isCreator && !isChallenger) {
+    throw new Error('Non fai parte di questo Patto.');
+  }
+
+  const col = isCreator ? 'creator_progress' : 'challenger_progress';
+  const currentProg = Number(pact[col] || 0);
+  const target = Number(pact.target_goals);
+  if (currentProg >= target) {
+    throw new Error(`Hai già completato il tuo traguardo (${target}/${target}) per questo Patto!`);
+  }
+
+  // Short anti-double-tap / anti-spam cooldown (5 minutes between steps of the same participant)
+  const lastCheckin = await db.get(
+    'SELECT id, created_at FROM pact_checkins WHERE pact_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1',
+    [pact.id, userId]
+  );
+  if (lastCheckin) {
+    const lastMs = parseDbTimestampMs(lastCheckin.created_at);
+    if (lastMs > 0 && Date.now() - lastMs < PACT_CHECKIN_COOLDOWN_MS) {
+      const waitMin = Math.max(1, Math.ceil((PACT_CHECKIN_COOLDOWN_MS - (Date.now() - lastMs)) / 60000));
+      const err = new Error(`Attendi ${waitMin} min prima di segnare un altro punto su questo Patto.`);
+      err.status = 429;
+      throw err;
+    }
+  }
+
+  const cleanNote = String(rawNote || '').trim().slice(0, 100);
+  const nextVal = currentProg + 1;
+
+  await db.run('INSERT INTO pact_checkins (pact_id, user_id, note) VALUES (?, ?, ?)', [
+    pact.id,
+    userId,
+    cleanNote,
+  ]);
+  await db.run(`UPDATE friend_pacts SET ${col} = ? WHERE id = ?`, [nextVal, pact.id]);
+
+  const actor = await db.get('SELECT display_name FROM users WHERE id = ?', [userId]);
+  const actorName = actor?.display_name || 'Un guerriero';
+  const otherId = isCreator ? Number(pact.challenger_id) : Number(pact.creator_id);
+
+  await logEvent(
+    userId,
+    'pact_checkin',
+    `🤝 PATTO +1 (${nextVal}/${target}): ${pact.title}`,
+    cleanNote ? `Nota: "${cleanNote}"` : `Punto segnato direttamente sulla sfida tra amici!`,
+    0
+  );
+
+  if (otherId) {
+    sendPushToUser(otherId, {
+      title: `🔥 ${actorName} HA SEGNATO +1 NEL PATTO!`,
+      body: `"${pact.title}": ora è a ${nextVal}/${target}${cleanNote ? ` ("${cleanNote}")` : ''} — tocca a te!`,
+      url: '/',
+      tag: `pact-prog-${pact.id}`,
+    }).catch(() => {});
+  }
+
+  let updatedRow = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pact.id]);
+  let settled = false;
+  if (
+    updatedRow &&
+    Number(updatedRow.creator_progress) >= Number(updatedRow.target_goals) &&
+    Number(updatedRow.challenger_progress) >= Number(updatedRow.target_goals)
+  ) {
+    await settleSinglePact(updatedRow);
+    updatedRow = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pact.id]);
+    settled = true;
+  }
+
+  return {
+    pact: await hydratePactRow(updatedRow),
+    settled,
+    user: await getUserById(userId),
+  };
+}
+
+// Undo own last check-in within 10 minutes (accidental tap safety)
+export async function undoPactCheckin(userId, pactId) {
+  const pact = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pactId]);
+  if (!pact) throw new Error('Patto non trovato.');
+  if (pact.status !== 'active') throw new Error('Il Patto non è più attivo.');
+
+  const isCreator = Number(pact.creator_id) === Number(userId);
+  const isChallenger = Number(pact.challenger_id) === Number(userId);
+  if (!isCreator && !isChallenger) throw new Error('Non fai parte di questo Patto.');
+
+  const last = await db.get(
+    'SELECT id, created_at FROM pact_checkins WHERE pact_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1',
+    [pact.id, userId]
+  );
+  if (!last) throw new Error('Nessun punto da annullare.');
+  const lastMs = parseDbTimestampMs(last.created_at);
+  if (lastMs > 0 && Date.now() - lastMs > PACT_UNDO_GRACE_MS) {
+    throw new Error('Puoi annullare un punto solo entro 10 minuti.');
+  }
+
+  const col = isCreator ? 'creator_progress' : 'challenger_progress';
+  const nextVal = Math.max(0, Number(pact[col] || 0) - 1);
+  await db.run('DELETE FROM pact_checkins WHERE id = ?', [last.id]);
+  await db.run(`UPDATE friend_pacts SET ${col} = ? WHERE id = ?`, [nextVal, pact.id]);
+
+  const updated = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pact.id]);
+  return { pact: await hydratePactRow(updated) };
 }
 
 export async function listUserPacts(userId) {

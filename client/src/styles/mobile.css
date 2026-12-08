@@ -976,13 +976,28 @@
   box-shadow: 0 4px 0 #04020a, 0 0 14px rgba(255, 42, 133, 0.5);
 }
 
+.m-pad-grab {
+  border-color: #a855f7;
+  color: #f3e8ff;
+  background: linear-gradient(180deg, #4c1d95, #1e0b3b);
+  box-shadow: 0 4px 0 #04020a, 0 0 12px rgba(168, 85, 247, 0.45);
+  font-size: 0.5rem;
+}
+
+.m-pad-grab.state-breaker {
+  border-color: var(--neon-gold);
+  color: #160c00;
+  background: linear-gradient(180deg, #ffe45e, #f59e0b);
+  box-shadow: 0 0 22px rgba(255, 208, 0, 0.9);
+  animation: fatalityPulse 0.35s infinite alternate;
+}
+
 .m-pad-special {
-  grid-column: 1 / span 2;
   border-color: var(--neon-green);
   color: #041902;
   background: linear-gradient(180deg, #5cff3d, #149e00);
   box-shadow: 0 4px 0 #04020a, 0 0 18px rgba(57, 255, 20, 0.55);
-  font-size: 0.62rem;
+  font-size: 0.5rem;
 }
 
 .m-pad-block {

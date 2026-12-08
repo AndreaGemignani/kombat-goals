@@ -13,16 +13,21 @@ const ANNOUNCER_LINES = {
   fatality: 'Fatality!',
   ko: 'Knockout!',
   flawless: 'Flawless Victory!',
+  breaker: 'Breaker!',
+  impressive: 'Impressive!',
+  superb: 'Superb!',
+  get_over_here: 'Get over here!',
+  toasty: 'Toasty!',
 };
 
-// Classic dark minor arcade synthwave riff (A minor / Phrygian arcade combat vibe)
+// Classic 90s Mortal Kombat Techno-Arcade riff (driving A-minor / Phrygian pulse!)
 const BGM_BASS_NOTES = [
-  110, 110, 130.81, 110, 146.83, 110, 130.81, 98.0,
-  110, 110, 130.81, 110, 164.81, 146.83, 130.81, 123.47,
+  110, 110, 130.81, 110, 146.83, 110, 164.81, 146.83,
+  130.81, 130.81, 164.81, 130.81, 98.0, 98.0, 123.47, 110,
 ];
 const BGM_LEAD_NOTES = [
-  0, 440, 0, 523.25, 0, 587.33, 523.25, 0,
-  0, 440, 0, 659.25, 587.33, 0, 523.25, 493.88,
+  440, 0, 523.25, 440, 587.33, 440, 659.25, 587.33,
+  523.25, 0, 659.25, 523.25, 392.0, 440, 493.88, 0,
 ];
 
 class ArcadeSound {
@@ -294,6 +299,42 @@ class ArcadeSound {
   dash() {
     this.noise(0.06, 0.06);
     this.tone(540, 0.06, 'sine', 0.045, 220);
+  }
+
+  roundhouse() {
+    this.noise(0.13, 0.14);
+    this.tone(260, 0.16, 'sawtooth', 0.11, 52);
+    this.tone(420, 0.1, 'triangle', 0.07, 180, 0.03);
+  }
+
+  slam() {
+    this.noise(0.22, 0.17);
+    this.tone(115, 0.24, 'sawtooth', 0.13, 34);
+    this.tone(72, 0.28, 'sine', 0.14, 28, 0.04);
+  }
+
+  breaker() {
+    this.noise(0.18, 0.16);
+    this.tone(240, 0.22, 'sawtooth', 0.12, 920);
+    this.tone(880, 0.18, 'square', 0.08, 220, 0.06);
+  }
+
+  iceShatter() {
+    this.noise(0.12, 0.12);
+    [1320, 1760, 2093, 2637].forEach((f, idx) => {
+      this.tone(f, 0.08, 'triangle', 0.075, f * 0.72, idx * 0.025);
+    });
+  }
+
+  teleport() {
+    this.tone(180, 0.14, 'sine', 0.08, 1240);
+    this.tone(1100, 0.12, 'triangle', 0.06, 220, 0.08);
+  }
+
+  toasty() {
+    this.tone(784, 0.07, 'square', 0.08, 1046);
+    this.tone(1318, 0.16, 'square', 0.09, 1568, 0.07);
+    this.announce('toasty');
   }
 
   block() {

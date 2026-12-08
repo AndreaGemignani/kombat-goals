@@ -131,6 +131,18 @@ export default function PlayerProfileModal({
                 {stats.rank?.badge} {stats.rank?.name}
               </span>
               <span style={{ fontSize: '0.6rem', color: arch.primaryColor }}>{arch.name}</span>
+              {!fullPlayer.isBot && (
+                <span
+                  className="pixel-badge"
+                  style={{
+                    color: (fullPlayer.honorScore ?? 100) >= 80 ? '#39ff14' : (fullPlayer.honorScore ?? 100) >= 50 ? '#ffd000' : '#ff1e3c',
+                    fontSize: '0.4rem',
+                    padding: '2px 5px',
+                  }}
+                >
+                  {t.mHonorLabel(fullPlayer.honorScore ?? 100)}
+                </span>
+              )}
             </div>
           </div>
         </div>

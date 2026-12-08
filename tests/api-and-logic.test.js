@@ -276,13 +276,14 @@ try {
   assert.ok(focusComp.data.focusBonus > 0, 'Focus Mode >= 5 min must award +20% KP Focus Bonus');
   assert.equal(focusComp.data.earnedPoints, gLocked.data.goal.reward_points + focusComp.data.focusBonus);
 
-  console.log('8b3. Verify Friend Pacts (Patto tra Amici) full lifecycle & settlement...');
+  console.log('8b3. Verify Friend Pacts (Patto tra Amici) direct check-ins SEPARATE from personal missions...');
   const pactCreate = await api('/api/pacts', {
     method: 'POST',
     token: token1,
     body: { title: 'Studiare 2 sessioni questa settimana', targetGoals: 2, stakeKp: 50, durationDays: 7 },
   });
   assert.equal(pactCreate.status, 201);
+  const pactId = pactCreate.data.pact.id;
   const pactCode = pactCreate.data.pact.code;
   assert.match(pactCode, /^PT-[A-Z0-9]{4}$/);
 
@@ -295,19 +296,56 @@ try {
   assert.equal(friendAccept.status, 200);
   assert.equal(friendAccept.data.pact.status, 'active');
 
-  // User 1 completes 2 goals -> creatorProgress reaches 2/2 automatically!
-  for (let n = 0; n < 2; n++) {
-    const pg = await api('/api/goals', {
-      method: 'POST',
-      token: token1,
-      body: { title: `Pact goal ${n + 1}`, difficulty: 'easy', timeframe: 'today' },
-    });
-    await api(`/api/goals/${pg.data.goal.id}/complete`, { method: 'POST', token: token1 });
-  }
-  const pactList1 = await api('/api/pacts', { token: token1 });
-  const activePact = pactList1.data.pacts.find((p) => p.code === pactCode);
-  assert.equal(activePact.creatorProgress, 2, 'Completing goals must automatically increment Friend Pact progress');
-  assert.equal(activePact.partnerProgress, 0);
+  // Completing a normal personal goal MUST NOT advance Friend Pact progress!
+  const normalGoal = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Missione personale separata', difficulty: 'easy', timeframe: 'today' },
+  });
+  await api(`/api/goals/${normalGoal.data.goal.id}/complete`, {
+    method: 'POST',
+    token: token1,
+    body: { focusMinutes: 10 },
+  });
+  const pactCheckUnchanged = (await api('/api/pacts', { token: token1 })).data.pacts.find((p) => p.code === pactCode);
+  assert.equal(
+    pactCheckUnchanged.creatorProgress,
+    0,
+    'Normal goals MUST NOT auto-advance Friend Pacts; progress must be marked directly on the pact!'
+  );
+
+  // Direct check-in #1 on the pact itself!
+  const ck1 = await api(`/api/pacts/${pactId}/checkin`, {
+    method: 'POST',
+    token: token1,
+    body: { note: 'Prima sessione completata!' },
+  });
+  assert.equal(ck1.status, 200);
+  assert.equal(ck1.data.pact.creatorProgress, 1);
+  assert.equal(ck1.data.pact.checkins.length, 1);
+
+  // Immediate spam check-in #2 blocked by 5-min anti-double-tap cooldown (429)!
+  const ckSpam = await api(`/api/pacts/${pactId}/checkin`, { method: 'POST', token: token1, body: {} });
+  assert.equal(ckSpam.status, 429, 'Immediate duplicate pact check-in must be rate-limited');
+
+  // Test Undo check-in within 10m grace window, then re-mark and mark #2 after cooldown!
+  const undoRes = await api(`/api/pacts/${pactId}/undo-checkin`, { method: 'POST', token: token1, body: {} });
+  assert.equal(undoRes.status, 200);
+  assert.equal(undoRes.data.pact.creatorProgress, 0);
+
+  await api(`/api/pacts/${pactId}/checkin`, { method: 'POST', token: token1, body: { note: 'Sessione 1' } });
+  await db.run('UPDATE pact_checkins SET created_at = ? WHERE pact_id = ?', [
+    new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    pactId,
+  ]);
+  const ck2 = await api(`/api/pacts/${pactId}/checkin`, {
+    method: 'POST',
+    token: token1,
+    body: { note: 'Sessione 2' },
+  });
+  assert.equal(ck2.status, 200);
+  assert.equal(ck2.data.pact.creatorProgress, 2);
+  assert.equal(ck2.data.pact.partnerProgress, 0);
 
   // Expire pact ends_at -> settleExpiredPacts awards stake to creator & deducts from partner!
   const beforeWinner = (await api('/api/me', { token: token1 })).data.user.points;
@@ -322,6 +360,65 @@ try {
   const afterLoser = (await api('/api/me', { token: token2 })).data.user.points;
   assert.equal(afterWinner, beforeWinner + 50, 'Pact winner must receive stake KP');
   assert.equal(afterLoser, Math.max(0, beforeLoser - 50), 'Pact loser must lose stake KP');
+
+  console.log('8b3b. Verify Fair Play Anti-Porchettamento (Spam filter, Maturation timer, Daily KP cap & Clan Fake Tribunal)...');
+  // 1. Spam / gibberish & duplicate title rejection
+  const spamGoal = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'aaaaa', difficulty: 'epic', timeframe: 'today' },
+  });
+  assert.equal(spamGoal.status, 400, 'Repeated gibberish title must be rejected by Fair Play');
+  const dupGoal = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Missione personale separata', difficulty: 'easy', timeframe: 'today' },
+  });
+  assert.equal(dupGoal.status, 400, 'Duplicate same-day goal title must be blocked by Fair Play');
+
+  // 2. Minimum maturation timer blocks instant create -> complete farming (429)!
+  const instantFarmGoal = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Porchettata istantanea test', difficulty: 'hard', timeframe: 'today' },
+  });
+  assert.equal(instantFarmGoal.status, 201);
+  const blockedInstant = await api(`/api/goals/${instantFarmGoal.data.goal.id}/complete`, {
+    method: 'POST',
+    token: token1,
+    body: {},
+  });
+  assert.equal(blockedInstant.status, 429, 'Instant completion without Focus Mode must be blocked by Fair Play timer');
+
+  // Age goal past 45m -> now completable, then test Clan Fair Play Tribunal (3 real flags = automatic KP clawback!)
+  await db.run('UPDATE goals SET created_at = ? WHERE id = ?', [
+    new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    instantFarmGoal.data.goal.id,
+  ]);
+  const compSuspect = await api(`/api/goals/${instantFarmGoal.data.goal.id}/complete`, {
+    method: 'POST',
+    token: token1,
+    body: {},
+  });
+  assert.equal(compSuspect.status, 200);
+  const kpBeforeTribunal = compSuspect.data.user.points;
+  const feedSus = await api('/api/feed', { token: token2 });
+  const suspectEv = feedSus.data.feed.find((e) => e.goalId === instantFarmGoal.data.goal.id);
+  assert.ok(suspectEv, 'Completed goal event must link goalId for Clan Tribunal');
+
+  // 2 more real players join and vote 🚨 FAKE alongside token2 -> 3/3 revokes fake KP & drops honorScore!
+  const auditorA = await api('/api/auth/guest', { method: 'POST', body: { displayName: 'AUDIT-A' } });
+  const auditorB = await api('/api/auth/guest', { method: 'POST', body: { displayName: 'AUDIT-B' } });
+  const f1 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: token2, body: {} });
+  assert.equal(f1.data.revoked, false);
+  const f2 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: auditorA.data.token, body: {} });
+  assert.equal(f2.data.revoked, false);
+  const f3 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: auditorB.data.token, body: {} });
+  assert.equal(f3.status, 200);
+  assert.equal(f3.data.revoked, true, '3 independent FAKE reports must trigger Clan Fair Play Sanction');
+  const afterTribunal = (await api('/api/me', { token: token1 })).data.user;
+  assert.ok(afterTribunal.points < kpBeforeTribunal, 'Revoked fake goal must claw back KP!');
+  assert.equal(afterTribunal.honorScore, 75, 'Confirmed fake strike must reduce honorScore to 75%');
 
   console.log('8b4. Verify Native Zero-Dependency Web Push VAPID + RFC 8291 aes128gcm crypto...');
   const cryptoMod = await import('node:crypto');
@@ -392,6 +489,69 @@ try {
     }
   }
   assert.ok(guardBroken, 'Low Leg Sweep (Down+Kick) must break standing Block!');
+  assert.equal(m2.fighters[1].state, 'knockdown', 'Low Leg Sweep must trip opponent into knockdown state!');
+
+  // Test MK Combat 3.0: Instant Down+Punch Uppercut + TOASTY! cameo, Throw vs Block, Kombat Breaker, & 2nd Clan Specials!
+  m2.fighters[0].x = 600;
+  m2.fighters[0].y = 354;
+  m2.fighters[0].onGround = true;
+  m2.fighters[0].state = 'idle';
+  m2.fighters[0].stateTimer = 0;
+  m2.fighters[0].superMeter = 100;
+  m2.fighters[1].x = 670;
+  m2.fighters[1].y = 354;
+  m2.fighters[1].onGround = true;
+  m2.fighters[1].state = 'idle';
+  m2.fighters[1].stateTimer = 0;
+  m2.fighters[1].invulnTimer = 0;
+  m2.fighters[1].superMeter = 100;
+
+  let toastyFired = false;
+  stepMatch(m2, { down: true, punch: true }, {});
+  assert.equal(m2.fighters[0].state, 'uppercut', 'Down+Punch must trigger instant MK Crouch Uppercut!');
+  for (let t = 0; t < 15; t++) {
+    const evs = stepMatch(m2, {}, {});
+    if (evs.some((e) => e.type === 'toasty')) toastyFired = true;
+  }
+  assert.ok(toastyFired, 'Landing MK Uppercut must trigger iconic TOASTY! easter egg');
+
+  // Test Kombat Breaker while defender is in hitstun with >=35% meter!
+  m2.fighters[1].state = 'hit';
+  m2.fighters[1].stateTimer = 20;
+  m2.fighters[1].superMeter = 50;
+  const breakerEvs = stepMatch(m2, {}, { grab: true });
+  assert.ok(breakerEvs.some((e) => e.type === 'breaker'), 'Pressing Grab while hitstunned with >=35% meter must fire Kombat Breaker!');
+  assert.equal(m2.fighters[1].state, 'breaker');
+
+  // Test Unblockable MK Body Slam Throw against a blocking opponent!
+  m2.hitstop = 0;
+  m2.fighters[0].x = 600;
+  m2.fighters[0].y = 354;
+  m2.fighters[0].onGround = true;
+  m2.fighters[0].state = 'idle';
+  m2.fighters[0].stateTimer = 0;
+  m2.fighters[1].x = 672;
+  m2.fighters[1].y = 354;
+  m2.fighters[1].onGround = true;
+  m2.fighters[1].state = 'block';
+  m2.fighters[1].stateTimer = 0;
+  m2.fighters[1].invulnTimer = 0;
+  const throwEvs = stepMatch(m2, { grab: true }, { block: true });
+  assert.ok(throwEvs.some((e) => e.type === 'throw'), 'Close-range Grab must execute unblockable MK Body Slam Throw!');
+  assert.equal(m2.fighters[1].state, 'knockdown');
+
+  // Test Scorpion 2nd Special (Down + Special = HELLPORT behind enemy!)
+  m2.hitstop = 0;
+  m2.fighters[0].x = 500;
+  m2.fighters[0].state = 'idle';
+  m2.fighters[0].stateTimer = 0;
+  m2.fighters[0].superMeter = 100;
+  m2.fighters[1].x = 800;
+  m2.fighters[1].facing = -1;
+  m2.fighters[1].state = 'idle';
+  m2.fighters[1].stateTimer = 0;
+  stepMatch(m2, { down: true, special: true }, {});
+  assert.ok(m2.fighters[0].x > 800, 'Scorch-Wraith Down+Special (Hellport) must teleport behind opponent!');
 
   // Verify Skill Match (balanced) equalizes stats between unequal fighters!
   const mSkill = createMatchState(reg1.data.user, reg2.data.user, 'cyber_dojo', { balanced: true });

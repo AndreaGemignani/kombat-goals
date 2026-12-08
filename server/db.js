@@ -189,6 +189,7 @@ const SQLITE_SCHEMA = [
     active_skin TEXT NOT NULL DEFAULT 'default',
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
+    fake_strikes INTEGER NOT NULL DEFAULT 0,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -209,6 +210,9 @@ const SQLITE_SCHEMA = [
     recurrence TEXT NOT NULL DEFAULT 'none',
     tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
+    earned_points INTEGER NOT NULL DEFAULT 0,
+    focus_verified INTEGER NOT NULL DEFAULT 0,
+    fake_revoked INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -221,6 +225,9 @@ const SQLITE_SCHEMA = [
     title TEXT NOT NULL,
     details TEXT NOT NULL,
     points_delta INTEGER NOT NULL DEFAULT 0,
+    goal_id INTEGER,
+    verified INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
@@ -302,6 +309,26 @@ const SQLITE_SCHEMA = [
     FOREIGN KEY (challenger_id) REFERENCES users(id) ON DELETE SET NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pacts_status ON friend_pacts(status, ends_at)`,
+  `CREATE TABLE IF NOT EXISTS pact_checkins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pact_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (pact_id) REFERENCES friend_pacts(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pact_checkins_pact ON pact_checkins(pact_id, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS event_fake_flags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(event_id, user_id),
+    FOREIGN KEY (event_id) REFERENCES events_log(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fake_flags_event ON event_fake_flags(event_id)`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -332,6 +359,7 @@ const POSTGRES_SCHEMA = [
     active_skin TEXT NOT NULL DEFAULT 'default',
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
+    fake_strikes INTEGER NOT NULL DEFAULT 0,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -352,6 +380,9 @@ const POSTGRES_SCHEMA = [
     recurrence TEXT NOT NULL DEFAULT 'none',
     tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
+    earned_points INTEGER NOT NULL DEFAULT 0,
+    focus_verified INTEGER NOT NULL DEFAULT 0,
+    fake_revoked INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -363,6 +394,9 @@ const POSTGRES_SCHEMA = [
     title TEXT NOT NULL,
     details TEXT NOT NULL,
     points_delta INTEGER NOT NULL DEFAULT 0,
+    goal_id INTEGER,
+    verified INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
   )`,
   `CREATE TABLE IF NOT EXISTS matches (
@@ -437,6 +471,22 @@ const POSTGRES_SCHEMA = [
     settled_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pacts_status ON friend_pacts(status, ends_at)`,
+  `CREATE TABLE IF NOT EXISTS pact_checkins (
+    id SERIAL PRIMARY KEY,
+    pact_id INTEGER NOT NULL REFERENCES friend_pacts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pact_checkins_pact ON pact_checkins(pact_id, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS event_fake_flags (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events_log(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
+    UNIQUE(event_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fake_flags_event ON event_fake_flags(event_id)`,
 ];
 
 const TAG_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -476,9 +526,16 @@ export async function initDb() {
     await db.run("ALTER TABLE users ADD COLUMN IF NOT EXISTS active_skin TEXT NOT NULL DEFAULT 'default'");
     await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]'`);
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_archetype_switch_at TEXT');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS fake_strikes INTEGER NOT NULL DEFAULT 0');
     await db.run("ALTER TABLE goals ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'");
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tz_offset_min INTEGER');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS notified_expiring INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS earned_points INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS focus_verified INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS fake_revoked INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE events_log ADD COLUMN IF NOT EXISTS goal_id INTEGER');
+    await db.run('ALTER TABLE events_log ADD COLUMN IF NOT EXISTS verified INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE events_log ADD COLUMN IF NOT EXISTS revoked INTEGER NOT NULL DEFAULT 0');
     await db.run('ALTER TABLE global_chat_messages ADD COLUMN IF NOT EXISTS balanced_mode INTEGER NOT NULL DEFAULT 0');
   } else {
     const userCols = await db.all('PRAGMA table_info(users)');
@@ -497,17 +554,30 @@ export async function initDb() {
     await addUserCol('active_skin', "TEXT NOT NULL DEFAULT 'default'");
     await addUserCol('unlocked_skins_json', `TEXT NOT NULL DEFAULT '["default"]'`);
     await addUserCol('last_archetype_switch_at', 'TEXT');
+    await addUserCol('fake_strikes', 'INTEGER NOT NULL DEFAULT 0');
 
     const goalCols = await db.all('PRAGMA table_info(goals)');
-    if (!goalCols.some((c) => c.name === 'recurrence')) {
-      await db.run("ALTER TABLE goals ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none'");
-    }
-    if (!goalCols.some((c) => c.name === 'tz_offset_min')) {
-      await db.run('ALTER TABLE goals ADD COLUMN tz_offset_min INTEGER');
-    }
-    if (!goalCols.some((c) => c.name === 'notified_expiring')) {
-      await db.run('ALTER TABLE goals ADD COLUMN notified_expiring INTEGER NOT NULL DEFAULT 0');
-    }
+    const addGoalCol = async (name, def) => {
+      if (!goalCols.some((c) => c.name === name)) {
+        await db.run(`ALTER TABLE goals ADD COLUMN ${name} ${def}`);
+      }
+    };
+    await addGoalCol('recurrence', "TEXT NOT NULL DEFAULT 'none'");
+    await addGoalCol('tz_offset_min', 'INTEGER');
+    await addGoalCol('notified_expiring', 'INTEGER NOT NULL DEFAULT 0');
+    await addGoalCol('earned_points', 'INTEGER NOT NULL DEFAULT 0');
+    await addGoalCol('focus_verified', 'INTEGER NOT NULL DEFAULT 0');
+    await addGoalCol('fake_revoked', 'INTEGER NOT NULL DEFAULT 0');
+
+    const evCols = await db.all('PRAGMA table_info(events_log)');
+    const addEvCol = async (name, def) => {
+      if (!evCols.some((c) => c.name === name)) {
+        await db.run(`ALTER TABLE events_log ADD COLUMN ${name} ${def}`);
+      }
+    };
+    await addEvCol('goal_id', 'INTEGER');
+    await addEvCol('verified', 'INTEGER NOT NULL DEFAULT 0');
+    await addEvCol('revoked', 'INTEGER NOT NULL DEFAULT 0');
 
     const chatCols = await db.all('PRAGMA table_info(global_chat_messages)');
     if (!chatCols.some((c) => c.name === 'balanced_mode')) {

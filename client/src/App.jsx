@@ -72,6 +72,7 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
   const [goals, setGoals] = useState([]);
+  const [dailyEconomy, setDailyEconomy] = useState(null);
   const [events, setEvents] = useState([]);
   const [activeTab, setActiveTab] = useState(() => (isMobile ? 'home' : 'goals'));
   const [pendingRival, setPendingRival] = useState(null);
@@ -156,10 +157,15 @@ export default function App() {
       return;
     }
     try {
-      const [meRes, goalsRes] = await Promise.all([apiRequest('/me'), apiRequest('/goals')]);
+      const tz = new Date().getTimezoneOffset();
+      const [meRes, goalsRes] = await Promise.all([
+        apiRequest('/me'),
+        apiRequest(`/goals?tzOffsetMin=${encodeURIComponent(tz)}`),
+      ]);
       setUser(meRes.user);
       setEvents(meRes.events || []);
       setGoals(goalsRes.goals || []);
+      if (goalsRes.dailyEconomy) setDailyEconomy(goalsRes.dailyEconomy);
 
       const expired = [...(meRes.expiredReports || []), ...(goalsRes.expiredReports || [])];
       if (expired.length > 0) {
@@ -192,10 +198,15 @@ export default function App() {
       setActiveTab('home');
     }
     try {
-      const [meRes, goalsRes] = await Promise.all([apiRequest('/me'), apiRequest('/goals')]);
+      const tz = new Date().getTimezoneOffset();
+      const [meRes, goalsRes] = await Promise.all([
+        apiRequest('/me'),
+        apiRequest(`/goals?tzOffsetMin=${encodeURIComponent(tz)}`),
+      ]);
       setUser(meRes.user);
       setEvents(meRes.events || []);
       setGoals(goalsRes.goals || []);
+      if (goalsRes.dailyEconomy) setDailyEconomy(goalsRes.dailyEconomy);
     } catch {}
 
     if (expiredReports.length > 0) {
@@ -224,6 +235,7 @@ export default function App() {
       triggerHaptic(28);
       setUser(res.user);
       setGoals((prev) => prev.map((g) => (g.id === goal.id ? res.goal : g)));
+      if (res.dailyEconomy) setDailyEconomy(res.dailyEconomy);
       const focusTag = res.focusBonus > 0 ? ` • 📖 +${res.focusBonus} FOCUS!` : '';
       const shieldTag = res.shieldEarned ? ` • ${t.mShieldEarnedNote}` : '';
       setGoalActionFx({
@@ -672,6 +684,8 @@ export default function App() {
                 <DashboardGoals
                   user={user}
                   goals={goals}
+                  dailyEconomy={dailyEconomy}
+                  onDailyEconomyUpdated={setDailyEconomy}
                   openCreateSignal={openCreateSignal}
                   onGoalsChanged={setGoals}
                   onUserUpdated={(u) => setUser(u)}
@@ -1148,6 +1162,8 @@ export default function App() {
               <DashboardGoals
                 user={user}
                 goals={goals}
+                dailyEconomy={dailyEconomy}
+                onDailyEconomyUpdated={setDailyEconomy}
                 onGoalsChanged={setGoals}
                 onUserUpdated={(u) => setUser(u)}
                 onNotify={notify}

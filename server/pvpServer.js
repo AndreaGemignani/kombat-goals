@@ -388,6 +388,7 @@ function stepSingleRoom(room, wss) {
     room.slots[1].input.kick = false;
     room.slots[1].input.special = false;
     room.slots[1].input.jump = false;
+    room.slots[1].input.grab = false;
     room.slots[1].input.dash = 0;
   }
   if (room.slots[2]?.input) {
@@ -395,6 +396,7 @@ function stepSingleRoom(room, wss) {
     room.slots[2].input.kick = false;
     room.slots[2].input.special = false;
     room.slots[2].input.jump = false;
+    room.slots[2].input.grab = false;
     room.slots[2].input.dash = 0;
   }
 
@@ -715,6 +717,7 @@ export function attachPvpServer(httpServer) {
             punch: Boolean(inp.punch) || Boolean(slot.input?.punch),
             kick: Boolean(inp.kick) || Boolean(slot.input?.kick),
             special: Boolean(inp.special) || Boolean(slot.input?.special),
+            grab: Boolean(inp.grab) || Boolean(slot.input?.grab),
           };
           return;
         }

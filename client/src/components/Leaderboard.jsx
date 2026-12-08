@@ -93,6 +93,45 @@ export default function Leaderboard({
     } catch {}
   };
 
+  const handleFlagFake = async (eventId) => {
+    sfx.click();
+    triggerHaptic(18);
+    try {
+      const res = await apiRequest(`/feed/${eventId}/flag-fake`, {
+        method: 'POST',
+        body: {},
+      });
+      setFeed((prev) =>
+        prev.map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                fakeCount: res.fakeCount,
+                myFakeFlag: res.myFakeFlag,
+                revoked: res.revoked ? true : ev.revoked,
+              }
+            : ev
+        )
+      );
+      if (res.revoked) {
+        sfx.downgrade();
+        onNotify?.({
+          tone: 'red',
+          title: t.mFairPlayRevokedTitle,
+          body: t.mFairPlayRevokedBody(res.clawbackKp || 0),
+        });
+      } else if (res.myFakeFlag) {
+        onNotify?.({
+          tone: 'gold',
+          title: t.mFairPlayFlaggedTitle,
+          body: t.mFairPlayFlaggedBody(res.fakeCount, res.threshold || 3),
+        });
+      }
+    } catch (err) {
+      onNotify?.({ tone: 'red', title: t.errorTitle, body: err.message });
+    }
+  };
+
   const rankMedals = { 1: '🥇', 2: '🥈', 3: '🥉' };
 
   const renderFeedList = () => {
@@ -180,19 +219,54 @@ export default function Leaderboard({
                       {rawEv.points_delta > 0 ? `+${rawEv.points_delta} KP` : rawEv.points_delta < 0 ? `${rawEv.points_delta} KP` : 'ARENA'}
                     </span>
                   </div>
-                  <div style={{ fontSize: '0.76rem', fontWeight: 700, color: isBad ? '#fda4af' : '#fff', marginTop: 2 }}>
+                  <div
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      color: rawEv.revoked ? '#f87171' : isBad ? '#fda4af' : '#fff',
+                      textDecoration: rawEv.revoked ? 'line-through' : 'none',
+                      marginTop: 2,
+                    }}
+                  >
                     {ev.title}
                   </div>
-                  <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>{ev.details}</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginTop: 2 }}>
+                    <span style={{ fontSize: '0.66rem', color: '#94a3b8' }}>{ev.details}</span>
+                    {rawEv.verified && !rawEv.revoked && (
+                      <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.4rem', padding: '1px 5px' }}>
+                        {t.mFairPlayVerifiedBadge}
+                      </span>
+                    )}
+                    {rawEv.honorScore !== undefined && rawEv.honorScore < 100 && (
+                      <span className="pixel-badge" style={{ color: '#ff1e3c', fontSize: '0.4rem', padding: '1px 5px' }}>
+                        ⚠ {t.mHonorLabel(rawEv.honorScore)}
+                      </span>
+                    )}
+                  </div>
+                  {rawEv.revoked && (
+                    <div
+                      className="font-arcade"
+                      style={{
+                        marginTop: 5,
+                        padding: '4px 6px',
+                        fontSize: '0.42rem',
+                        color: '#ff1e3c',
+                        background: 'rgba(255,30,60,0.14)',
+                        border: '1px solid #ff1e3c',
+                      }}
+                    >
+                      {t.mFairPlayRevokedBanner}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* 1-Tap Clan Accountability Reactions */}
-              <div style={{ display: 'flex', gap: 8 }}>
+              {/* 1-Tap Clan Accountability Reactions + Fair Play Anti-Porchettamento Tribunal! */}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={`btn-arcade btn-sm ${rawEv.myReaction === 'respect' ? 'btn-green' : ''}`}
-                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.5rem' }}
+                  style={{ flex: 1, padding: '6px 6px', fontSize: '0.48rem' }}
                   onClick={() => handleReact(rawEv.id, 'respect')}
                 >
                   {t.mRespectBtn} {rawEv.respectCount > 0 ? `(${rawEv.respectCount})` : ''}
@@ -200,11 +274,26 @@ export default function Leaderboard({
                 <button
                   type="button"
                   className={`btn-arcade btn-sm ${rawEv.myReaction === 'shame' ? 'btn-red' : ''}`}
-                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.5rem' }}
+                  style={{ flex: 1, padding: '6px 6px', fontSize: '0.48rem' }}
                   onClick={() => handleReact(rawEv.id, 'shame')}
                 >
                   {t.mShameBtn} {rawEv.shameCount > 0 ? `(${rawEv.shameCount})` : ''}
                 </button>
+                {rawEv.type === 'goal_completed' && !rawEv.revoked && rawEv.userId !== currentUser.id && (
+                  <button
+                    type="button"
+                    className={`btn-arcade btn-sm ${rawEv.myFakeFlag ? 'btn-red' : ''}`}
+                    style={{
+                      padding: '6px 7px',
+                      fontSize: '0.46rem',
+                      borderColor: rawEv.myFakeFlag || rawEv.fakeCount > 0 ? '#ff1e3c' : '#ffd000',
+                      color: rawEv.myFakeFlag ? '#fff' : '#ffd000',
+                    }}
+                    onClick={() => handleFlagFake(rawEv.id)}
+                  >
+                    {t.mFairPlayFakeBtn} ({rawEv.fakeCount || 0}/{rawEv.fakeThreshold || 3})
+                  </button>
+                )}
               </div>
             </div>
           );

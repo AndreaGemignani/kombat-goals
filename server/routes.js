@@ -6,6 +6,7 @@ import {
   acceptPact,
   applyGoalFailure,
   cancelPact,
+  checkinPact,
   completeGoal,
   createGoal,
   createPact,
@@ -13,6 +14,7 @@ import {
   failGoal,
   getArenaRivals,
   getClanFeed,
+  getDailyGoalEconomy,
   getLeaderboard,
   getPactByCode,
   getUserById,
@@ -25,7 +27,9 @@ import {
   serializeUser,
   spawnRecurringHabitsForUser,
   switchArchetype,
+  toggleEventFakeFlag,
   toggleEventReaction,
+  undoPactCheckin,
 } from './gameLogic.js';
 import {
   getUserPushCount,
@@ -338,7 +342,11 @@ router.get('/goals', requireAuth, async (req, res) => {
       expiredReports = await processExpiredGoals(req.userId);
       await spawnRecurringHabitsForUser(req.userId).catch(() => {});
     }
-    const [goals, user] = await Promise.all([
+    const tzQuery =
+      req.query.tzOffsetMin !== undefined && Number.isFinite(Number(req.query.tzOffsetMin))
+        ? Number(req.query.tzOffsetMin)
+        : null;
+    const [goals, user, dailyEconomy] = await Promise.all([
       db.all(
         `SELECT * FROM goals WHERE user_id = ?
          ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, due_at ASC, id DESC
@@ -346,8 +354,9 @@ router.get('/goals', requireAuth, async (req, res) => {
         [req.userId]
       ),
       getUserById(req.userId),
+      getDailyGoalEconomy(req.userId, tzQuery),
     ]);
-    res.json({ goals, expiredReports, user });
+    res.json({ goals, expiredReports, user, dailyEconomy });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -363,7 +372,7 @@ router.post('/goals', requireAuth, async (req, res) => {
   }
 });
 
-// Complete goal (supports optional Focus Mode bonus & user timezone!)
+// Complete goal (supports optional Focus Mode bonus, Fair Play maturation & daily cap!)
 router.post('/goals/:id/complete', requireAuth, async (req, res) => {
   try {
     const result = await completeGoal(req.userId, Number(req.params.id), {
@@ -372,7 +381,7 @@ router.post('/goals/:id/complete', requireAuth, async (req, res) => {
     });
     res.json(result);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(err.status || 400).json({ error: err.message });
   }
 });
 
@@ -527,6 +536,26 @@ router.delete('/pacts/:id', requireAuth, async (req, res) => {
   }
 });
 
+// Direct check-in on a Friend Pact for either participant (separate from regular goals!)
+router.post('/pacts/:id/checkin', requireAuth, async (req, res) => {
+  try {
+    const result = await checkinPact(req.userId, Number(req.params.id), req.body?.note || '');
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+// Undo own latest Friend Pact check-in (within 10-minute grace window)
+router.post('/pacts/:id/undo-checkin', requireAuth, async (req, res) => {
+  try {
+    const result = await undoPactCheckin(req.userId, Number(req.params.id));
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
 // ============================================================================
 // WEB PUSH NOTIFICATIONS (VAPID — Android & iOS 16.4+ PWA)
 // ============================================================================
@@ -607,6 +636,16 @@ router.post('/feed/:id/react', requireAuth, async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+// Clan Fair Play Tribunal: flag a completed goal as fake / farmed ("porchettata")
+router.post('/feed/:id/flag-fake', requireAuth, async (req, res) => {
+  try {
+    const result = await toggleEventFakeFlag(req.userId, Number(req.params.id));
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
   }
 });
 

@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  FAIR_PLAY_CONFIG,
   GOAL_CATEGORIES,
   GOAL_DIFFICULTIES,
   GOAL_RECURRENCES,
   GOAL_TIMEFRAMES,
   calculateGoalRewards,
+  getGoalMinWaitMs,
 } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
@@ -15,11 +17,27 @@ import HoldFinishButton from './HoldFinishButton.jsx';
 
 const DELETE_GRACE_MS = 15 * 60 * 1000;
 
+function parseDbMs(raw) {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  const ms = Date.parse(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 function getRemainingGraceMinutes(goal) {
   if (!goal || goal.status !== 'active' || !goal.created_at) return 0;
-  const elapsed = Date.now() - new Date(goal.created_at).getTime();
+  const elapsed = Date.now() - parseDbMs(goal.created_at);
   if (!Number.isFinite(elapsed) || elapsed >= DELETE_GRACE_MS) return 0;
   return Math.max(1, Math.ceil((DELETE_GRACE_MS - elapsed) / 60000));
+}
+
+function getRemainingMaturationMinutes(goal, user) {
+  if (!goal || goal.status !== 'active' || !goal.created_at) return 0;
+  if (!user || Number(user.goalsCompleted || 0) === 0) return 0; // First-win welcome goal has no wait!
+  const minMs = getGoalMinWaitMs(goal.difficulty);
+  const elapsed = Date.now() - parseDbMs(goal.created_at);
+  if (!Number.isFinite(elapsed) || elapsed >= minMs) return 0;
+  return Math.max(1, Math.ceil((minMs - elapsed) / 60000));
 }
 
 function formatCountdown(isoDate, t) {
@@ -37,6 +55,8 @@ function formatCountdown(isoDate, t) {
 export default function DashboardGoals({
   user,
   goals,
+  dailyEconomy = null,
+  onDailyEconomyUpdated,
   openCreateSignal = 0,
   onGoalsChanged,
   onUserUpdated,
@@ -179,19 +199,25 @@ export default function DashboardGoals({
       triggerHaptic(28);
       onUserUpdated(res.user);
       onGoalsChanged(goals.map((g) => (g.id === goal.id ? res.goal : g)));
+      if (res.dailyEconomy && onDailyEconomyUpdated) onDailyEconomyUpdated(res.dailyEconomy);
       const shieldTag = res.shieldEarned ? ` • ${t.mShieldEarnedNote}` : '';
+      const fpTag = res.fairPlayCapped
+        ? ` • ${t.mFairPlayCappedBadge}`
+        : res.fairPlayFatigue
+          ? ` • ${t.mFairPlayFatigueBadge}`
+          : '';
       if (onGoalActionFx) {
         onGoalActionFx({
           kind: 'complete',
           banner: t.goalCompletedTitle,
-          deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}${shieldTag}`,
+          deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}${shieldTag}${fpTag}`,
           subText: goal.title,
         });
       } else {
         onNotify({
           tone: 'green',
           title: t.goalCompletedTitle,
-          body: t.goalCompletedBody(goal.title, res.earnedPoints, res.earnedXp, res.user.streak),
+          body: `${t.goalCompletedBody(goal.title, res.earnedPoints, res.earnedXp, res.user.streak)}${fpTag}`,
         });
       }
     } catch (err) {
@@ -554,6 +580,47 @@ export default function DashboardGoals({
     </form>
   );
 
+  const kpToday = Number(dailyEconomy?.kpEarnedToday || 0);
+  const fullCap = Number(dailyEconomy?.fullCap || FAIR_PLAY_CONFIG.dailyFullKpCap);
+  const capPct = Math.min(100, Math.round((kpToday / Math.max(1, fullCap)) * 100));
+  const fpColor = dailyEconomy?.cappedOut ? '#ff1e3c' : dailyEconomy?.inFatigue ? '#ffd000' : '#39ff14';
+
+  const renderFairPlayBar = (compact = false) => (
+    <div
+      style={{
+        background: '#080412',
+        border: `1px solid ${fpColor}66`,
+        padding: compact ? '5px 8px' : '8px 11px',
+        marginBottom: compact ? 0 : 12,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <span className="font-arcade" style={{ fontSize: compact ? '0.42rem' : '0.52rem', color: fpColor }}>
+          {t.mFairPlayEnergyLabel(kpToday, fullCap)}
+        </span>
+        {dailyEconomy?.cappedOut ? (
+          <span className="pixel-badge" style={{ color: '#ff1e3c', fontSize: '0.4rem', padding: '1px 5px' }}>
+            {t.mFairPlayCappedBadge}
+          </span>
+        ) : dailyEconomy?.inFatigue ? (
+          <span className="pixel-badge" style={{ color: '#ffd000', fontSize: '0.4rem', padding: '1px 5px' }}>
+            {t.mFairPlayFatigueBadge}
+          </span>
+        ) : (
+          <span style={{ fontSize: compact ? '0.52rem' : '0.6rem', color: '#94a3b8' }}>
+            {t.mHonorLabel(user.honorScore ?? 100)}
+          </span>
+        )}
+      </div>
+      <div className="stat-bar-track" style={{ height: compact ? 5 : 6, marginTop: 4 }}>
+        <div className="stat-bar-fill" style={{ width: `${capPct}%`, background: fpColor }} />
+      </div>
+      {!compact && (
+        <div style={{ fontSize: '0.58rem', color: '#94a3b8', marginTop: 4 }}>{t.mFairPlayHint}</div>
+      )}
+    </div>
+  );
+
   // =========================================================================
   // MOBILE NATIVE QUEST DECK + HOLD-TO-FINISH + REPEAT TODAY + "+" SHEET
   // =========================================================================
@@ -577,6 +644,8 @@ export default function DashboardGoals({
               ⏱ CHECK
             </button>
           </div>
+
+          {renderFairPlayBar(true)}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
             {[
@@ -637,6 +706,7 @@ export default function DashboardGoals({
               const isBusy = busyId === goal.id;
               const risksDowngrade = goal.status === 'active' && user.points < goal.penalty_points;
               const graceMins = getRemainingGraceMinutes(goal);
+              const waitMins = getRemainingMaturationMinutes(goal, user);
 
               return (
                 <div key={goal.id} className={`goal-card ${goal.status}`} style={{ padding: 11, marginBottom: 9 }}>
@@ -658,6 +728,16 @@ export default function DashboardGoals({
                     {goal.status === 'active' && graceMins === 0 && (
                       <span className="pixel-badge" style={{ color: '#c084fc', fontSize: '0.42rem', padding: '2px 5px' }}>
                         {t.mGoalLockBadge}
+                      </span>
+                    )}
+                    {goal.status === 'active' && waitMins > 0 && (
+                      <span className="pixel-badge" style={{ color: '#ffd000', fontSize: '0.42rem', padding: '2px 5px' }}>
+                        {t.mFairPlayWaitBadge(waitMins)}
+                      </span>
+                    )}
+                    {goal.status === 'completed' && goal.focus_verified > 0 && (
+                      <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.42rem', padding: '2px 5px' }}>
+                        {t.mFairPlayVerifiedBadge}
                       </span>
                     )}
                     {goal.status === 'active' && (
@@ -753,6 +833,16 @@ export default function DashboardGoals({
                       >
                         {t.mRepeatTodayBtn}
                       </button>
+                      {goal.status === 'active' && waitMins > 0 && (
+                        <span className="pixel-badge" style={{ color: '#ffd000' }}>
+                          {t.mFairPlayWaitBadge(waitMins)}
+                        </span>
+                      )}
+                      {goal.status === 'completed' && goal.focus_verified > 0 && (
+                        <span className="pixel-badge" style={{ color: '#00f0ff' }}>
+                          {t.mFairPlayVerifiedBadge}
+                        </span>
+                      )}
                       {goal.status === 'completed' && (
                         <button
                           type="button"
@@ -846,6 +936,8 @@ export default function DashboardGoals({
           </button>
         </div>
 
+        {renderFairPlayBar(false)}
+
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
           {[
             ['active', t.filterActive],
@@ -905,6 +997,7 @@ export default function DashboardGoals({
             const tf = localizeTimeframe(GOAL_TIMEFRAMES[goal.timeframe] || GOAL_TIMEFRAMES.today);
             const isBusy = busyId === goal.id;
             const risksDowngrade = goal.status === 'active' && user.points < goal.penalty_points;
+            const waitMins = getRemainingMaturationMinutes(goal, user);
 
             return (
               <div key={goal.id} className={`goal-card ${goal.status}`}>
@@ -931,6 +1024,16 @@ export default function DashboardGoals({
                       {goal.recurrence && goal.recurrence !== 'none' && (
                         <span className="pixel-badge" style={{ color: '#39ff14' }}>
                           {GOAL_RECURRENCES[goal.recurrence]?.short || '🔁'}
+                        </span>
+                      )}
+                      {goal.status === 'active' && waitMins > 0 && (
+                        <span className="pixel-badge" style={{ color: '#ffd000' }}>
+                          {t.mFairPlayWaitBadge(waitMins)}
+                        </span>
+                      )}
+                      {goal.status === 'completed' && goal.focus_verified > 0 && (
+                        <span className="pixel-badge" style={{ color: '#00f0ff' }}>
+                          {t.mFairPlayVerifiedBadge}
                         </span>
                       )}
                       {goal.status === 'completed' && (
@@ -1028,6 +1131,16 @@ export default function DashboardGoals({
                       >
                         {t.mRepeatTodayBtn}
                       </button>
+                      {goal.status === 'active' && waitMins > 0 && (
+                        <span className="pixel-badge" style={{ color: '#ffd000' }}>
+                          {t.mFairPlayWaitBadge(waitMins)}
+                        </span>
+                      )}
+                      {goal.status === 'completed' && goal.focus_verified > 0 && (
+                        <span className="pixel-badge" style={{ color: '#00f0ff' }}>
+                          {t.mFairPlayVerifiedBadge}
+                        </span>
+                      )}
                       {goal.status === 'completed' && (
                         <button
                           type="button"

@@ -16,6 +16,26 @@ function formatTimeLeft(iso, lang) {
   return lang === 'en' ? `${Math.max(1, hours)}h left` : `${Math.max(1, hours)}h`;
 }
 
+function parseIsoMs(raw) {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  const ms = Date.parse(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function formatCheckinTime(raw, lang) {
+  const ms = parseIsoMs(raw);
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleTimeString(lang === 'en' ? 'en-US' : 'it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
 export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser }) {
   const { lang, t, translateError } = useI18n();
   const isMobile = useIsMobile();
@@ -28,6 +48,7 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
   const [stakeKp, setStakeKp] = useState(100);
   const [durationDays, setDurationDays] = useState(7);
   const [joinCode, setJoinCode] = useState('');
+  const [noteByPact, setNoteByPact] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
 
@@ -161,6 +182,54 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
     }
   };
 
+  const handleCheckin = async (pact) => {
+    setBusyId(pact.id);
+    try {
+      const note = String(noteByPact[pact.id] || '').trim();
+      const res = await apiRequest(`/pacts/${pact.id}/checkin`, {
+        method: 'POST',
+        body: { note },
+      });
+      sfx.goalComplete();
+      triggerHaptic(24);
+      setNoteByPact((prev) => ({ ...prev, [pact.id]: '' }));
+      setPacts((prev) => prev.map((p) => (p.id === pact.id ? res.pact : p)));
+      if (res.settled) {
+        onRefreshUser?.();
+      }
+      const myProg =
+        res.pact.creatorId === currentUser.id ? res.pact.creatorProgress : res.pact.challengerProgress;
+      onNotify?.({
+        tone: res.settled ? 'gold' : 'green',
+        title: res.settled ? t.mPactOutcomeBothWon : t.mPactCheckinToastTitle,
+        body: t.mPactCheckinToastBody(myProg, res.pact.targetGoals),
+      });
+    } catch (err) {
+      sfx.downgrade();
+      onNotify?.({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUndoCheckin = async (pact) => {
+    setBusyId(pact.id);
+    try {
+      const res = await apiRequest(`/pacts/${pact.id}/undo-checkin`, {
+        method: 'POST',
+        body: {},
+      });
+      sfx.click();
+      triggerHaptic(12);
+      setPacts((prev) => prev.map((p) => (p.id === pact.id ? res.pact : p)));
+      onNotify?.({ tone: 'cyan', title: t.mPactUndoBtn, body: t.mPactUndoToast });
+    } catch (err) {
+      onNotify?.({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const presets = t.mPactPresets || [];
 
   return (
@@ -255,9 +324,9 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
                   value={targetGoals}
                   onChange={(e) => setTargetGoals(Number(e.target.value))}
                 >
-                  {[3, 5, 7, 10, 15].map((n) => (
+                  {[3, 4, 5, 7, 10, 15].map((n) => (
                     <option key={n} value={n}>
-                      {n} {lang === 'en' ? 'goals' : 'obiettivi'}
+                      {n} {lang === 'en' ? 'points' : 'punti'}
                     </option>
                   ))}
                 </select>
@@ -350,8 +419,21 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
           const partnerProg = pact.challengerProgress ?? pact.partnerProgress ?? 0;
           const pPct = Math.min(100, Math.round((partnerProg / Math.max(1, pact.targetGoals)) * 100));
 
-          const renderMemberMini = (member, progress, pct, highlight) => {
+          const renderMemberMini = (member, progress, pct, highlight, lastCheckinAt) => {
             const arch = ARCHETYPES[member?.archetype] || ARCHETYPES.scorch_wraith;
+            const lastMs = parseIsoMs(lastCheckinAt);
+            const cooldownMins =
+              lastMs > 0 && Date.now() - lastMs < 5 * 60 * 1000
+                ? Math.max(1, Math.ceil((5 * 60 * 1000 - (Date.now() - lastMs)) / 60000))
+                : 0;
+            const canUndo =
+              highlight &&
+              pact.status === 'active' &&
+              progress > 0 &&
+              lastMs > 0 &&
+              Date.now() - lastMs < 10 * 60 * 1000;
+            const showPips = pact.targetGoals <= 10;
+
             return (
               <div
                 style={{
@@ -378,6 +460,7 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
                     >
                       <FighterPreview
                         archetype={member.archetype}
+                        skin={member.activeSkin || 'default'}
                         upgrades={member.upgrades}
                         width={28}
                         height={30}
@@ -428,6 +511,72 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
                     }}
                   />
                 </div>
+                {showPips && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                    {Array.from({ length: pact.targetGoals }).map((_, idx) => {
+                      const done = idx < progress;
+                      return (
+                        <span
+                          key={idx}
+                          style={{
+                            width: 12,
+                            height: 12,
+                            display: 'grid',
+                            placeItems: 'center',
+                            fontSize: '0.48rem',
+                            border: `1px solid ${done ? '#39ff14' : '#36235e'}`,
+                            background: done ? 'rgba(57,255,20,0.22)' : '#05020d',
+                            color: done ? '#39ff14' : '#475569',
+                          }}
+                        >
+                          {done ? '✓' : ''}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Direct per-person check-in control right inside YOUR column on active pacts! */}
+                {highlight && pact.status === 'active' && (
+                  <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                    {progress >= pact.targetGoals ? (
+                      <div
+                        className="font-arcade glow-green"
+                        style={{
+                          flex: 1,
+                          textAlign: 'center',
+                          fontSize: '0.44rem',
+                          padding: '5px 4px',
+                          background: 'rgba(57,255,20,0.12)',
+                          border: '1px solid #39ff14',
+                        }}
+                      >
+                        {t.mPactCheckinDone}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-arcade btn-green btn-sm"
+                        style={{ flex: 1, padding: '6px 4px', fontSize: '0.46rem' }}
+                        disabled={busyId === pact.id}
+                        onClick={() => handleCheckin(pact)}
+                      >
+                        {cooldownMins > 0 ? t.mPactCheckinCooldown(cooldownMins) : t.mPactCheckinBtn}
+                      </button>
+                    )}
+                    {canUndo && (
+                      <button
+                        type="button"
+                        className="btn-arcade btn-sm"
+                        style={{ padding: '6px 6px', fontSize: '0.42rem', color: '#94a3b8' }}
+                        disabled={busyId === pact.id}
+                        onClick={() => handleUndoCheckin(pact)}
+                      >
+                        {t.mPactUndoBtn}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           };
@@ -466,14 +615,70 @@ export default function FriendPactsPanel({ currentUser, onNotify, onRefreshUser 
               <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#fff' }}>🤝 {pact.title}</div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-                {renderMemberMini(pact.creator, pact.creatorProgress, cPct, pact.creatorId === currentUser.id)}
+                {renderMemberMini(
+                  pact.creator,
+                  pact.creatorProgress,
+                  cPct,
+                  pact.creatorId === currentUser.id,
+                  pact.creatorLastCheckinAt
+                )}
                 {renderMemberMini(
                   pact.challenger || pact.partner,
                   partnerProg,
                   pPct,
-                  (pact.challengerId || pact.partnerId) === currentUser.id
+                  (pact.challengerId || pact.partnerId) === currentUser.id,
+                  pact.challengerLastCheckinAt
                 )}
               </div>
+
+              {pact.status === 'active' && (
+                <input
+                  className="arcade-input"
+                  style={{ padding: '5px 8px', fontSize: '0.64rem' }}
+                  value={noteByPact[pact.id] || ''}
+                  onChange={(e) => setNoteByPact((prev) => ({ ...prev, [pact.id]: e.target.value }))}
+                  placeholder={t.mPactCheckinNotePlaceholder}
+                  maxLength={100}
+                />
+              )}
+
+              {Array.isArray(pact.checkins) && pact.checkins.length > 0 && (
+                <div
+                  style={{
+                    background: '#06030f',
+                    border: '1px solid #241744',
+                    padding: '6px 8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 3,
+                  }}
+                >
+                  <div className="font-arcade" style={{ fontSize: '0.4rem', color: '#94a3b8', marginBottom: 1 }}>
+                    {t.mPactLogTitle}
+                  </div>
+                  {pact.checkins.slice(0, 5).map((ck) => (
+                    <div
+                      key={ck.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        fontSize: '0.6rem',
+                        color: '#cbd5e1',
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <strong style={{ color: ck.userId === currentUser.id ? '#00f0ff' : '#ff2a85' }}>
+                          {ck.displayName}
+                        </strong>{' '}
+                        <span style={{ color: '#39ff14' }}>✓ +1</span>
+                        {ck.note ? ` — "${ck.note}"` : ''}
+                      </span>
+                      <span style={{ color: '#64748b', flexShrink: 0 }}>{formatCheckinTime(ck.createdAt, lang)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {isCompleted && pact.outcome && (
                 <div

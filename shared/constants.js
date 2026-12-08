@@ -185,6 +185,31 @@ export const GOAL_TIMEFRAMES = {
   },
 };
 
+export const FAIR_PLAY_CONFIG = {
+  // Minimum real-life maturation time (minutes) after creating a goal before it can be completed
+  // (Prevents instant-create -> instant-complete KP farming; 1st welcome goal or verified Focus Mode bypasses!)
+  minWaitMinutes: {
+    easy: 10,
+    medium: 20,
+    hard: 45,
+    epic: 120,
+  },
+  // Daily KP Economy Cap (prevents spamming 20 fake goals in one day to max out upgrades)
+  dailyFullKpCap: 650,
+  dailyHardKpCap: 800,
+  dailyMaxFullGoals: 6,
+  dailyMaxEpicGoals: 1,
+  maxActiveGoals: 12,
+  minTitleLength: 4,
+  // Clan Fair Play Tribunal: 3 independent reports from real players claw back fake KP & trigger downgrade!
+  clanFakeRevokeThreshold: 3,
+};
+
+export function getGoalMinWaitMs(difficultyId) {
+  const mins = FAIR_PLAY_CONFIG.minWaitMinutes[difficultyId] ?? FAIR_PLAY_CONFIG.minWaitMinutes.medium;
+  return mins * 60 * 1000;
+}
+
 export function calculateGoalRewards(difficultyId, timeframeId) {
   const diff = GOAL_DIFFICULTIES[difficultyId] || GOAL_DIFFICULTIES.medium;
   const tf = GOAL_TIMEFRAMES[timeframeId] || GOAL_TIMEFRAMES.today;
