@@ -1,4 +1,5 @@
 import { db } from './db.js';
+import { sendPushToUser } from './webPush.js';
 import {
   ARCHETYPES,
   DEFAULT_UPGRADES,
@@ -12,6 +13,8 @@ import {
   getStatUpgradeCost,
   getUpgradeRefundValue,
 } from '../shared/constants.js';
+
+export const GOAL_DELETE_GRACE_MS = 15 * 60 * 1000; // 15-minute anti-escape lock!
 
 export function parseUpgrades(jsonStr) {
   try {
@@ -49,6 +52,8 @@ export function serializeUser(row) {
     downgradeCount: Number(row.downgrade_count),
     pvpWins: Number(row.pvp_wins),
     pvpLosses: Number(row.pvp_losses),
+    cpuWins: Number(row.cpu_wins || 0),
+    cpuLosses: Number(row.cpu_losses || 0),
     isBot: Boolean(row.is_bot),
     createdAt: row.created_at,
     upgrades,
@@ -69,7 +74,7 @@ export async function logEvent(userId, type, title, details, pointsDelta = 0) {
   );
 }
 
-export function computeDueDate(timeframe, customDueAt) {
+export function computeDueDate(timeframe, customDueAt, tzOffsetMin = null) {
   const now = new Date();
   if (timeframe === 'custom' && customDueAt) {
     const parsed = new Date(customDueAt);
@@ -78,27 +83,37 @@ export function computeDueDate(timeframe, customDueAt) {
     }
   }
 
-  const due = new Date(now);
-  if (timeframe === 'today') {
-    due.setHours(23, 59, 59, 999);
-  } else if (timeframe === 'tomorrow') {
-    due.setDate(due.getDate() + 1);
-    due.setHours(23, 59, 59, 999);
-  } else if (timeframe === 'week') {
-    due.setDate(due.getDate() + 7);
-    due.setHours(23, 59, 59, 999);
-  } else if (timeframe === 'month') {
-    due.setDate(due.getDate() + 30);
-    due.setHours(23, 59, 59, 999);
-  } else {
-    due.setHours(23, 59, 59, 999);
+  const daysToAdd =
+    timeframe === 'tomorrow' ? 1 : timeframe === 'week' ? 7 : timeframe === 'month' ? 30 : 0;
+
+  // Respect the user's real local timezone (JS getTimezoneOffset(): Rome UTC+1 => -60, UTC+2 => -120)
+  // so "OGGI" always expires at 23:59:59 in the player's own clock, never Render's UTC midnight!
+  const tz = Number(tzOffsetMin);
+  if (tzOffsetMin !== null && tzOffsetMin !== undefined && Number.isFinite(tz) && tz >= -840 && tz <= 840) {
+    const localMs = now.getTime() - tz * 60 * 1000;
+    const localDate = new Date(localMs);
+    localDate.setUTCDate(localDate.getUTCDate() + daysToAdd);
+    localDate.setUTCHours(23, 59, 59, 999);
+    return new Date(localDate.getTime() + tz * 60 * 1000).toISOString();
   }
+
+  const due = new Date(now);
+  if (daysToAdd > 0) due.setDate(due.getDate() + daysToAdd);
+  due.setHours(23, 59, 59, 999);
   return due.toISOString();
 }
 
 export async function createGoal(
   userId,
-  { title, description = '', category = 'personale', difficulty = 'medium', timeframe = 'today', customDueAt = null }
+  {
+    title,
+    description = '',
+    category = 'personale',
+    difficulty = 'medium',
+    timeframe = 'today',
+    customDueAt = null,
+    tzOffsetMin = null,
+  }
 ) {
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle || cleanTitle.length < 2) {
@@ -109,7 +124,7 @@ export async function createGoal(
   if (!GOAL_TIMEFRAMES[timeframe]) timeframe = 'today';
 
   const rewards = calculateGoalRewards(difficulty, timeframe);
-  const dueAt = computeDueDate(timeframe, customDueAt);
+  const dueAt = computeDueDate(timeframe, customDueAt, tzOffsetMin);
 
   const info = await db.run(
     `INSERT INTO goals (
@@ -133,7 +148,39 @@ export async function createGoal(
   return db.get('SELECT * FROM goals WHERE id = ?', [info.lastInsertRowid]);
 }
 
-export async function completeGoal(userId, goalId) {
+function parseDbTimestampMs(raw) {
+  if (!raw) return 0;
+  const str = String(raw).trim();
+  const normalized = str.includes('T') ? str : `${str.replace(' ', 'T')}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export async function deleteGoal(userId, goalId) {
+  const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [goalId, userId]);
+  if (!goal) {
+    const err = new Error('Obiettivo non trovato.');
+    err.status = 404;
+    throw err;
+  }
+
+  // Anti-escape lock: active goals cannot be deleted once 15 minutes have passed since creation!
+  if (goal.status === 'active') {
+    const createdMs = parseDbTimestampMs(goal.created_at);
+    if (createdMs > 0 && Date.now() - createdMs > GOAL_DELETE_GRACE_MS) {
+      const err = new Error(
+        'LOCK ANTI-FUGA: dopo 15 minuti un obiettivo attivo è bloccato! Completalo o affronta la penalità.'
+      );
+      err.status = 403;
+      throw err;
+    }
+  }
+
+  await db.run('DELETE FROM goals WHERE id = ?', [goal.id]);
+  return { ok: true };
+}
+
+export async function completeGoal(userId, goalId, opts = {}) {
   const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [goalId, userId]);
   if (!goal) throw new Error('Obiettivo non trovato.');
   if (goal.status !== 'active') throw new Error('Questo obiettivo è già stato chiuso.');
@@ -141,10 +188,13 @@ export async function completeGoal(userId, goalId) {
   const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   if (!userRow) throw new Error('Utente non trovato.');
 
+  const focusMinutes = Math.max(0, Math.min(180, Math.floor(Number(opts?.focusMinutes || 0))));
   const newStreak = Number(userRow.streak) + 1;
   const bestStreak = Math.max(Number(userRow.best_streak), newStreak);
   const streakMultiplier = 1 + Math.min(0.3, (newStreak - 1) * 0.05);
-  const earnedPoints = Math.round(Number(goal.reward_points) * streakMultiplier);
+  const baseEarned = Math.round(Number(goal.reward_points) * streakMultiplier);
+  const focusBonus = focusMinutes >= 5 ? Math.round(baseEarned * 0.2) : 0;
+  const earnedPoints = baseEarned + focusBonus;
   const earnedXp = Number(goal.reward_xp);
 
   const nowIso = new Date().toISOString();
@@ -162,7 +212,10 @@ export async function completeGoal(userId, goalId) {
     [earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, userId]
   );
 
-  const bonusNote = streakMultiplier > 1 ? ` (incl. +${Math.round((streakMultiplier - 1) * 100)}% Streak Bonus)` : '';
+  const notes = [];
+  if (streakMultiplier > 1) notes.push(`+${Math.round((streakMultiplier - 1) * 100)}% Streak`);
+  if (focusBonus > 0) notes.push(`🧘 Focus ${focusMinutes}m (+${focusBonus} KP)`);
+  const bonusNote = notes.length > 0 ? ` (${notes.join(' • ')})` : '';
   await logEvent(
     userId,
     'goal_completed',
@@ -171,11 +224,15 @@ export async function completeGoal(userId, goalId) {
     earnedPoints
   );
 
+  const updatedPacts = await advanceActivePactsForUser(userId, userRow.display_name).catch(() => []);
+
   return {
     goal: await db.get('SELECT * FROM goals WHERE id = ?', [goalId]),
     earnedPoints,
+    focusBonus,
     earnedXp,
     streakMultiplier,
+    updatedPacts,
     user: await getUserById(userId),
   };
 }
@@ -279,6 +336,19 @@ export async function applyGoalFailure(userId, goal, reason = 'failed') {
       : `-${penaltyPts} KP • Streak azzerata`,
     -penaltyPts
   );
+
+  if (reason === 'expired') {
+    sendPushToUser(userId, {
+      title: downgrades.length > 0 ? '⚠ DOWNGRADE SUBITO!' : '💀 OBIETTIVO SCADUTO!',
+      body:
+        downgrades.length > 0
+          ? `"${goal.title}" è scaduto (-${penaltyPts} KP) • Perso: ${downgrades.map((d) => d.name).join(', ')}`
+          : `"${goal.title}" è scaduto (-${penaltyPts} KP e streak azzerata).`,
+      url: '/',
+      tag: `goal-expired-${goal.id}`,
+      urgency: 'high',
+    }).catch(() => {});
+  }
 
   return {
     goalId: Number(goal.id),
@@ -411,6 +481,7 @@ export async function recordMatchResult({
   p1Rounds,
   p2Rounds,
   fatality = false,
+  serverAuthoritative = false,
 }) {
   const winnerName = winnerSide === 1 ? p1Name : p2Name;
 
@@ -437,33 +508,43 @@ export async function recordMatchResult({
     ]
   );
 
-  // Battles are purely for fun & bragging rights: ZERO KP and ZERO XP awarded.
-  // Character progression comes strictly from completing real-life goals!
+  // Anti-cheat: real PvP Wins/Losses are ONLY incremented by server-authoritative WebSocket matches!
+  // Offline VS CPU / Local 2P battles are tracked separately in cpu_wins/cpu_losses so nobody can farm PvP rank.
+  const isOfficialLivePvp = mode === 'pvp_online' && serverAuthoritative === true;
+
   const updatePlayer = async (uid, won, opponentName) => {
     if (!uid) return;
     const row = await db.get('SELECT id, is_bot FROM users WHERE id = ?', [uid]);
     if (!row) return;
-    if (won) {
-      await db.run(`UPDATE users SET pvp_wins = pvp_wins + 1 WHERE id = ?`, [uid]);
-      if (!row.is_bot) {
-        await logEvent(
-          uid,
-          'pvp_win',
-          `VITTORIA IN ARENA vs ${opponentName}${fatality ? ' (FATALITY!)' : ''}`,
-          'Gloria in Arena (0 KP — i crediti si guadagnano solo dagli obiettivi)',
-          0
-        );
+    if (isOfficialLivePvp) {
+      if (won) {
+        await db.run(`UPDATE users SET pvp_wins = pvp_wins + 1 WHERE id = ?`, [uid]);
+        if (!row.is_bot) {
+          await logEvent(
+            uid,
+            'pvp_win',
+            `VITTORIA PVP LIVE vs ${opponentName}${fatality ? ' (FATALITY!)' : ''}`,
+            'Gloria in Arena Live (0 KP — i crediti si guadagnano solo dagli obiettivi)',
+            0
+          );
+        }
+      } else {
+        await db.run(`UPDATE users SET pvp_losses = pvp_losses + 1 WHERE id = ?`, [uid]);
+        if (!row.is_bot) {
+          await logEvent(
+            uid,
+            'pvp_loss',
+            `SCONFITTA PVP LIVE vs ${opponentName}`,
+            'Sfida PvP registrata in classifica (0 KP)',
+            0
+          );
+        }
       }
-    } else {
-      await db.run(`UPDATE users SET pvp_losses = pvp_losses + 1 WHERE id = ?`, [uid]);
-      if (!row.is_bot) {
-        await logEvent(
-          uid,
-          'pvp_loss',
-          `SCONFITTA IN ARENA vs ${opponentName}`,
-          'Sfida registrata in classifica (0 KP)',
-          0
-        );
+    } else if (!row.is_bot) {
+      if (won) {
+        await db.run(`UPDATE users SET cpu_wins = cpu_wins + 1 WHERE id = ?`, [uid]);
+      } else {
+        await db.run(`UPDATE users SET cpu_losses = cpu_losses + 1 WHERE id = ?`, [uid]);
       }
     }
   };
@@ -471,13 +552,14 @@ export async function recordMatchResult({
   if (p1Id && p1Id !== p2Id) {
     await updatePlayer(p1Id, winnerSide === 1, p2Name);
   }
-  if (p2Id && p2Id !== p1Id) {
+  if (isOfficialLivePvp && p2Id && p2Id !== p1Id) {
     await updatePlayer(p2Id, winnerSide === 2, p1Name);
   }
 }
 
-export async function getLeaderboard(sortBy = 'kombatScore') {
-  const rows = await db.all('SELECT * FROM users');
+// Global Leaderboard: ONLY real human players (no CPU bots!) + bounded LIMIT 100
+export async function getLeaderboard(sortBy = 'kombatScore', limit = 100) {
+  const rows = await db.all('SELECT * FROM users WHERE is_bot = 0');
   const users = rows.map(serializeUser);
 
   const sorters = {
@@ -488,7 +570,15 @@ export async function getLeaderboard(sortBy = 'kombatScore') {
   };
 
   users.sort(sorters[sortBy] || sorters.kombatScore);
-  return users.map((u, idx) => ({ ...u, position: idx + 1 }));
+  return users.slice(0, limit).map((u, idx) => ({ ...u, position: idx + 1 }));
+}
+
+// Arena VS IA sparring list: includes real human ghosts + the 4 arcade CPU sparring bots
+export async function getArenaRivals(excludeUserId = null) {
+  const rows = await db.all('SELECT * FROM users ORDER BY is_bot ASC, total_points_earned DESC LIMIT 60');
+  return rows
+    .map(serializeUser)
+    .filter((u) => !excludeUserId || u.id !== Number(excludeUserId));
 }
 
 export async function getClanFeed(viewerUserId = null, limit = 30) {
@@ -497,6 +587,7 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
             u.username, u.display_name, u.player_tag, u.archetype, u.is_bot, u.streak, u.upgrades_json
      FROM events_log e
      JOIN users u ON u.id = e.user_id
+     WHERE u.is_bot = 0
      ORDER BY e.id DESC
      LIMIT ?`,
     [limit]
@@ -504,8 +595,12 @@ export async function getClanFeed(viewerUserId = null, limit = 30) {
 
   if (rows.length === 0) return [];
 
+  // Indexed scoped query (eliminates full table scan on event_reactions!)
+  const eventIds = rows.map((r) => Number(r.id));
+  const placeholders = eventIds.map(() => '?').join(', ');
   const reactions = await db.all(
-    `SELECT event_id, user_id, reaction FROM event_reactions`
+    `SELECT event_id, user_id, reaction FROM event_reactions WHERE event_id IN (${placeholders})`,
+    eventIds
   );
 
   const byEvent = new Map();
@@ -551,7 +646,7 @@ export async function toggleEventReaction(userId, eventId, reaction) {
   if (reaction !== 'respect' && reaction !== 'shame') {
     throw new Error('Reazione non valida.');
   }
-  const ev = await db.get('SELECT id FROM events_log WHERE id = ?', [eventId]);
+  const ev = await db.get('SELECT id, user_id, title FROM events_log WHERE id = ?', [eventId]);
   if (!ev) throw new Error('Evento non trovato.');
 
   const existing = await db.get(
@@ -560,18 +655,32 @@ export async function toggleEventReaction(userId, eventId, reaction) {
   );
 
   let myReaction = reaction;
+  let notifyNew = false;
   if (existing) {
     if (existing.reaction === reaction) {
       await db.run('DELETE FROM event_reactions WHERE id = ?', [existing.id]);
       myReaction = null;
     } else {
       await db.run('UPDATE event_reactions SET reaction = ? WHERE id = ?', [reaction, existing.id]);
+      notifyNew = true;
     }
   } else {
     await db.run(
       'INSERT INTO event_reactions (event_id, user_id, reaction) VALUES (?, ?, ?)',
       [eventId, userId, reaction]
     );
+    notifyNew = true;
+  }
+
+  if (notifyNew && Number(ev.user_id) !== Number(userId)) {
+    const actor = await db.get('SELECT display_name FROM users WHERE id = ?', [userId]);
+    const actorName = actor?.display_name || 'Un guerriero';
+    sendPushToUser(Number(ev.user_id), {
+      title: reaction === 'shame' ? `💀 ${actorName} TI HA MESSO SHAME!` : `🔥 ${actorName} TI HA MESSO RESPECT!`,
+      body: ev.title,
+      url: '/',
+      tag: `react-${eventId}`,
+    }).catch(() => {});
   }
 
   const allR = await db.all('SELECT reaction FROM event_reactions WHERE event_id = ?', [eventId]);
@@ -579,4 +688,427 @@ export async function toggleEventReaction(userId, eventId, reaction) {
   const shameCount = allR.filter((r) => r.reaction === 'shame').length;
 
   return { eventId, respectCount, shameCount, myReaction };
+}
+
+// ============================================================================
+// FRIEND PACTS ("PATTO TRA AMICI" — 1v1 ACCOUNTABILITY CHALLENGE!)
+// ============================================================================
+const PACT_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+async function generateUniquePactCode() {
+  for (let i = 0; i < 20; i++) {
+    let suffix = '';
+    for (let k = 0; k < 4; k++) suffix += PACT_CHARS[Math.floor(Math.random() * PACT_CHARS.length)];
+    const code = `PT-${suffix}`;
+    const exists = await db.get('SELECT id FROM friend_pacts WHERE code = ?', [code]);
+    if (!exists) return code;
+  }
+  return `PT-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+}
+
+async function applyStakeDeduction(userId, amount, reasonTitle) {
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!userRow) return { downgrades: [] };
+  const upgrades = parseUpgrades(userRow.upgrades_json);
+  let points = Number(userRow.points) - amount;
+  const downgrades = [];
+
+  while (points < 0) {
+    const target = pickUpgradeToDowngrade(upgrades);
+    if (!target) {
+      points = 0;
+      break;
+    }
+    const oldLvl = target.currentLevel;
+    upgrades[target.cfg.id] = oldLvl - 1;
+    points += getUpgradeRefundValue(target.cfg.id, oldLvl);
+    downgrades.push(target.cfg.name);
+  }
+  if (points < 0) points = 0;
+
+  await db.run(
+    `UPDATE users SET points = ?, total_points_lost = total_points_lost + ?, downgrade_count = downgrade_count + ?, upgrades_json = ? WHERE id = ?`,
+    [Math.round(points), amount, downgrades.length, JSON.stringify(upgrades), userId]
+  );
+  await logEvent(
+    userId,
+    downgrades.length > 0 ? 'downgrade' : 'goal_failed',
+    reasonTitle,
+    downgrades.length > 0 ? `-${amount} KP • DOWNGRADE: ${downgrades.join(', ')}` : `-${amount} KP`,
+    -amount
+  );
+  return { downgrades };
+}
+
+async function hydratePactRow(row) {
+  if (!row) return null;
+  const creator = row.creator_id ? await getUserById(row.creator_id) : null;
+  const challenger = row.challenger_id ? await getUserById(row.challenger_id) : null;
+  const target = Number(row.target_goals);
+  const cProg = Number(row.creator_progress || 0);
+  const pProg = Number(row.challenger_progress || 0);
+  const outcome =
+    row.status === 'completed'
+      ? cProg >= target && pProg >= target
+        ? 'both_won'
+        : row.winner_id
+          ? 'single_winner'
+          : 'both_failed'
+      : null;
+
+  return {
+    id: Number(row.id),
+    code: row.code,
+    title: row.title,
+    targetGoals: target,
+    stakeKp: Number(row.stake_kp),
+    durationDays: Number(row.duration_days),
+    creatorId: Number(row.creator_id),
+    challengerId: row.challenger_id ? Number(row.challenger_id) : null,
+    partnerId: row.challenger_id ? Number(row.challenger_id) : null,
+    creatorProgress: cProg,
+    challengerProgress: pProg,
+    partnerProgress: pProg,
+    status: row.status,
+    outcome,
+    winnerId: row.winner_id ? Number(row.winner_id) : null,
+    endsAt: row.ends_at || null,
+    createdAt: row.created_at,
+    settledAt: row.settled_at || null,
+    creator: creator
+      ? {
+          id: creator.id,
+          displayName: creator.displayName,
+          playerTag: creator.playerTag,
+          archetype: creator.archetype,
+          upgrades: creator.upgrades,
+          stats: creator.stats,
+        }
+      : null,
+    challenger: challenger
+      ? {
+          id: challenger.id,
+          displayName: challenger.displayName,
+          playerTag: challenger.playerTag,
+          archetype: challenger.archetype,
+          upgrades: challenger.upgrades,
+          stats: challenger.stats,
+        }
+      : null,
+    partner: challenger
+      ? {
+          id: challenger.id,
+          displayName: challenger.displayName,
+          playerTag: challenger.playerTag,
+          archetype: challenger.archetype,
+          upgrades: challenger.upgrades,
+          stats: challenger.stats,
+        }
+      : null,
+  };
+}
+
+export async function createPact(userId, { title, targetGoals = 5, stakeKp = 100, durationDays = 7 }) {
+  const cleanTitle = String(title || '').trim().slice(0, 100);
+  if (cleanTitle.length < 2) {
+    throw new Error('Inserisci un titolo per il Patto (es. "Palestra 4 volte" o "5 obiettivi in 7 giorni").');
+  }
+  const target = Math.max(1, Math.min(30, Math.floor(Number(targetGoals) || 5)));
+  const stake = Math.max(20, Math.min(500, Math.floor(Number(stakeKp) || 100)));
+  const days = Math.max(1, Math.min(30, Math.floor(Number(durationDays) || 7)));
+
+  const code = await generateUniquePactCode();
+  const info = await db.run(
+    `INSERT INTO friend_pacts (code, creator_id, title, target_goals, stake_kp, duration_days, status)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+    [code, userId, cleanTitle, target, stake, days]
+  );
+  const row = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [info.lastInsertRowid]);
+  return hydratePactRow(row);
+}
+
+export async function getPactByCode(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return null;
+  const row = await db.get('SELECT * FROM friend_pacts WHERE code = ?', [clean]);
+  return hydratePactRow(row);
+}
+
+export async function acceptPact(userId, code) {
+  const clean = String(code || '').trim().toUpperCase();
+  const pact = await db.get('SELECT * FROM friend_pacts WHERE code = ?', [clean]);
+  if (!pact) throw new Error(`Patto "${clean}" non trovato!`);
+  if (pact.status !== 'pending' || pact.challenger_id) {
+    throw new Error('Questo Patto è già stato accettato o concluso!');
+  }
+  if (Number(pact.creator_id) === Number(userId)) {
+    throw new Error('Non puoi accettare il tuo stesso Patto! Condividi il link con un amico.');
+  }
+
+  const endsAt = new Date(Date.now() + Number(pact.duration_days) * 24 * 60 * 60 * 1000).toISOString();
+  await db.run(
+    `UPDATE friend_pacts SET challenger_id = ?, status = 'active', ends_at = ? WHERE id = ?`,
+    [userId, endsAt, pact.id]
+  );
+
+  const creator = await db.get('SELECT display_name FROM users WHERE id = ?', [pact.creator_id]);
+  const challenger = await db.get('SELECT display_name FROM users WHERE id = ?', [userId]);
+
+  await logEvent(
+    userId,
+    'pact_started',
+    `🤝 PATTO ACCETTATO con ${creator?.display_name || 'AMICO'}: ${pact.title}`,
+    `Obiettivo: ${pact.target_goals} goal in ${pact.duration_days}g • Posta: ${pact.stake_kp} KP`,
+    0
+  );
+
+  sendPushToUser(Number(pact.creator_id), {
+    title: `🤝 ${challenger?.display_name || 'UN AMICO'} HA ACCETTATO IL PATTO!`,
+    body: `"${pact.title}" (${pact.target_goals} goal in ${pact.duration_days}g • ${pact.stake_kp} KP in palio!)`,
+    url: `/?pact=${pact.code}`,
+    tag: `pact-accepted-${pact.code}`,
+    urgency: 'high',
+  }).catch(() => {});
+
+  const updated = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pact.id]);
+  return hydratePactRow(updated);
+}
+
+export async function cancelPact(userId, pactId) {
+  const pact = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [pactId]);
+  if (!pact) throw new Error('Patto non trovato.');
+  if (Number(pact.creator_id) !== Number(userId)) throw new Error('Solo chi ha creato il Patto può annullarlo.');
+  if (pact.status !== 'pending') {
+    throw new Error('Patto già attivo! Una volta accettato dal tuo amico non puoi più tirarti indietro.');
+  }
+  await db.run("UPDATE friend_pacts SET status = 'cancelled' WHERE id = ?", [pact.id]);
+  return { ok: true };
+}
+
+async function settleSinglePact(pact) {
+  if (!pact || pact.status !== 'active' || !pact.challenger_id) return null;
+  const target = Number(pact.target_goals);
+  const stake = Number(pact.stake_kp);
+  const cProg = Number(pact.creator_progress || 0);
+  const pProg = Number(pact.challenger_progress || 0);
+  const cHit = cProg >= target;
+  const pHit = pProg >= target;
+
+  const creator = await db.get('SELECT id, display_name FROM users WHERE id = ?', [pact.creator_id]);
+  const challenger = await db.get('SELECT id, display_name FROM users WHERE id = ?', [pact.challenger_id]);
+  if (!creator || !challenger) return null;
+
+  const nowIso = new Date().toISOString();
+  let winnerId = null;
+
+  if (cHit && pHit) {
+    // Both honored the pact! Mutual discipline victory (+50% stake bonus to both!)
+    const bonus = Math.max(20, Math.round(stake * 0.5));
+    for (const u of [creator, challenger]) {
+      const other = u.id === creator.id ? challenger : creator;
+      await db.run('UPDATE users SET points = points + ?, total_points_earned = total_points_earned + ? WHERE id = ?', [
+        bonus,
+        bonus,
+        u.id,
+      ]);
+      await logEvent(
+        u.id,
+        'goal_completed',
+        `🤝 PATTO ONORATO con ${other.display_name}: ${pact.title}`,
+        `Entrambi avete centrato ${target}/${target}! Bonus disciplina +${bonus} KP`,
+        bonus
+      );
+      sendPushToUser(u.id, {
+        title: '🏆 PATTO ONORATO DA ENTRAMBI!',
+        body: `"${pact.title}" completato con ${other.display_name}! +${bonus} KP bonus!`,
+        url: '/',
+        tag: `pact-done-${pact.id}`,
+      }).catch(() => {});
+    }
+  } else if (cHit || (!pHit && cProg > pProg)) {
+    winnerId = creator.id;
+    await db.run('UPDATE users SET points = points + ?, total_points_earned = total_points_earned + ? WHERE id = ?', [
+      stake,
+      stake,
+      creator.id,
+    ]);
+    await logEvent(
+      creator.id,
+      'goal_completed',
+      `🏆 PATTO VINTO vs ${challenger.display_name}: ${pact.title}`,
+      `${cProg}/${target} vs ${pProg}/${target} • Incassati +${stake} KP dal rivale!`,
+      stake
+    );
+    await applyStakeDeduction(
+      challenger.id,
+      stake,
+      `💀 PATTO PERSO vs ${creator.display_name}: ${pact.title}`
+    );
+    sendPushToUser(creator.id, {
+      title: `🏆 HAI VINTO IL PATTO (+${stake} KP)!`,
+      body: `Hai battuto ${challenger.display_name} (${cProg}/${target} vs ${pProg}/${target})!`,
+      url: '/',
+      tag: `pact-done-${pact.id}`,
+    }).catch(() => {});
+    sendPushToUser(challenger.id, {
+      title: `💀 PATTO PERSO (-${stake} KP)!`,
+      body: `${creator.display_name} ha vinto "${pact.title}" (${cProg}/${target} vs ${pProg}/${target}).`,
+      url: '/',
+      tag: `pact-done-${pact.id}`,
+      urgency: 'high',
+    }).catch(() => {});
+  } else if (pHit || (!cHit && pProg > cProg)) {
+    winnerId = challenger.id;
+    await db.run('UPDATE users SET points = points + ?, total_points_earned = total_points_earned + ? WHERE id = ?', [
+      stake,
+      stake,
+      challenger.id,
+    ]);
+    await logEvent(
+      challenger.id,
+      'goal_completed',
+      `🏆 PATTO VINTO vs ${creator.display_name}: ${pact.title}`,
+      `${pProg}/${target} vs ${cProg}/${target} • Incassati +${stake} KP dal rivale!`,
+      stake
+    );
+    await applyStakeDeduction(
+      creator.id,
+      stake,
+      `💀 PATTO PERSO vs ${challenger.display_name}: ${pact.title}`
+    );
+    sendPushToUser(challenger.id, {
+      title: `🏆 HAI VINTO IL PATTO (+${stake} KP)!`,
+      body: `Hai battuto ${creator.display_name} (${pProg}/${target} vs ${cProg}/${target})!`,
+      url: '/',
+      tag: `pact-done-${pact.id}`,
+    }).catch(() => {});
+    sendPushToUser(creator.id, {
+      title: `💀 PATTO PERSO (-${stake} KP)!`,
+      body: `${challenger.display_name} ha vinto "${pact.title}" (${pProg}/${target} vs ${cProg}/${target}).`,
+      url: '/',
+      tag: `pact-done-${pact.id}`,
+      urgency: 'high',
+    }).catch(() => {});
+  } else {
+    // Tie where neither completed target
+    for (const u of [creator, challenger]) {
+      await logEvent(
+        u.id,
+        'goal_failed',
+        `🤝 PATTO PARI (${cProg}/${target}): ${pact.title}`,
+        'Nessuno ha raggiunto il traguardo — posta annullata.',
+        0
+      );
+    }
+  }
+
+  await db.run(`UPDATE friend_pacts SET status = 'completed', winner_id = ?, settled_at = ? WHERE id = ?`, [
+    winnerId,
+    nowIso,
+    pact.id,
+  ]);
+  return pact.id;
+}
+
+export async function settleExpiredPacts() {
+  const nowIso = new Date().toISOString();
+  const duePacts = await db.all(
+    `SELECT * FROM friend_pacts WHERE status = 'active' AND ends_at IS NOT NULL AND ends_at <= ?`,
+    [nowIso]
+  );
+  const settledIds = [];
+  for (const p of duePacts) {
+    const sid = await settleSinglePact(p);
+    if (sid) settledIds.push(sid);
+  }
+  return settledIds;
+}
+
+export async function advanceActivePactsForUser(userId, userName) {
+  const active = await db.all(
+    `SELECT * FROM friend_pacts WHERE status = 'active' AND (creator_id = ? OR challenger_id = ?)`,
+    [userId, userId]
+  );
+  const touched = [];
+  for (const p of active) {
+    const isCreator = Number(p.creator_id) === Number(userId);
+    const col = isCreator ? 'creator_progress' : 'challenger_progress';
+    const nextVal = Number(p[col] || 0) + 1;
+    await db.run(`UPDATE friend_pacts SET ${col} = ? WHERE id = ?`, [nextVal, p.id]);
+    const otherId = isCreator ? Number(p.challenger_id) : Number(p.creator_id);
+    const updatedRow = await db.get('SELECT * FROM friend_pacts WHERE id = ?', [p.id]);
+    if (otherId) {
+      sendPushToUser(otherId, {
+        title: `🔥 ${userName} AVANZA NEL PATTO!`,
+        body: `"${p.title}": ora è a ${nextVal}/${p.target_goals} — non restare indietro!`,
+        url: '/',
+        tag: `pact-prog-${p.id}`,
+      }).catch(() => {});
+    }
+    if (
+      updatedRow &&
+      Number(updatedRow.creator_progress) >= Number(updatedRow.target_goals) &&
+      Number(updatedRow.challenger_progress) >= Number(updatedRow.target_goals)
+    ) {
+      await settleSinglePact(updatedRow);
+    }
+    touched.push(p.id);
+  }
+  return touched;
+}
+
+export async function listUserPacts(userId) {
+  await settleExpiredPacts();
+  const rows = await db.all(
+    `SELECT * FROM friend_pacts
+     WHERE (creator_id = ? OR challenger_id = ?) AND status != 'cancelled'
+     ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id DESC
+     LIMIT 25`,
+    [userId, userId]
+  );
+  const out = [];
+  for (const r of rows) {
+    out.push(await hydratePactRow(r));
+  }
+  return out;
+}
+
+// ============================================================================
+// BACKGROUND MAINTENANCE TICK (runs every 15 min on server)
+// 1. Auto-expires overdue goals across ALL users (even if offline!) + Push
+// 2. Sends 1-time "⏰ 2 ORE RIMASTE!" Push warning before deadlines!
+// 3. Auto-settles expired Friend Pacts!
+// ============================================================================
+export async function runMaintenanceTick() {
+  const nowIso = new Date().toISOString();
+  const twoHoursIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+
+  // 1. Auto-expire overdue active goals for every user
+  const overdueUsers = await db.all(
+    `SELECT DISTINCT user_id FROM goals WHERE status = 'active' AND due_at < ?`,
+    [nowIso]
+  );
+  for (const row of overdueUsers) {
+    await processExpiredGoals(Number(row.user_id)).catch(() => {});
+  }
+
+  // 2. Send 2-hour deadline warnings once per goal
+  const soonGoals = await db.all(
+    `SELECT id, user_id, title, penalty_points FROM goals
+     WHERE status = 'active' AND notified_expiring = 0 AND due_at >= ? AND due_at <= ?`,
+    [nowIso, twoHoursIso]
+  );
+  for (const g of soonGoals) {
+    await db.run('UPDATE goals SET notified_expiring = 1 WHERE id = ?', [g.id]);
+    sendPushToUser(Number(g.user_id), {
+      title: '⏰ SCADENZA TRA MENO DI 2 ORE!',
+      body: `"${g.title}" scade presto (-${g.penalty_points} KP e rischio DOWNGRADE)!`,
+      url: '/',
+      tag: `goal-warn-${g.id}`,
+      urgency: 'high',
+    }).catch(() => {});
+  }
+
+  // 3. Auto-settle expired friend pacts
+  await settleExpiredPacts().catch(() => {});
 }

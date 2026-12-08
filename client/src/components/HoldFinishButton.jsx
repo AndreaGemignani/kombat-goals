@@ -15,12 +15,14 @@ export default function HoldFinishButton({
   const [holding, setHolding] = useState(false);
   const rafRef = useRef(null);
   const startRef = useRef(0);
+  const startPtRef = useRef(null);
   const firedRef = useRef(false);
   const DURATION = 340;
 
   const stopHold = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
+    startPtRef.current = null;
     setHolding(false);
     setProgress(0);
   };
@@ -30,8 +32,10 @@ export default function HoldFinishButton({
   const beginHold = (e) => {
     if (disabled) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
+    // Do NOT preventDefault on touch pointerdown so iOS vertical scrolling across the button still works smoothly!
+    if (e.pointerType === 'mouse') e.preventDefault();
     firedRef.current = false;
+    startPtRef.current = { x: e.clientX, y: e.clientY };
     setHolding(true);
     triggerHaptic(10);
     startRef.current = performance.now();
@@ -51,10 +55,18 @@ export default function HoldFinishButton({
     rafRef.current = requestAnimationFrame(tick);
   };
 
+  const moveHold = (e) => {
+    if (!holding || !startPtRef.current) return;
+    const dx = Math.abs(e.clientX - startPtRef.current.x);
+    const dy = Math.abs(e.clientY - startPtRef.current.y);
+    // Cancel cleanly if the user started scrolling vertically
+    if (dy > 12 || dx > 20) {
+      stopHold();
+    }
+  };
+
   const endHold = () => {
     if (!firedRef.current && holding) {
-      // If user tapped very quickly (< 200ms) still allow completion cleanly on release?
-      // Hold feels awesome when intentional; if released early, snap back with tiny click hint!
       stopHold();
     }
   };
@@ -64,11 +76,21 @@ export default function HoldFinishButton({
       type="button"
       disabled={disabled}
       className={`btn-arcade btn-green btn-sm hold-finish-btn ${holding ? 'is-holding' : ''} ${className}`}
-      style={{ position: 'relative', overflow: 'hidden', touchAction: 'none', userSelect: 'none', ...style }}
+      style={{
+        position: 'relative',
+        overflow: 'hidden',
+        touchAction: 'pan-y',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        ...style,
+      }}
       onPointerDown={beginHold}
+      onPointerMove={moveHold}
       onPointerUp={endHold}
       onPointerLeave={endHold}
       onPointerCancel={endHold}
+      onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
           e.preventDefault();

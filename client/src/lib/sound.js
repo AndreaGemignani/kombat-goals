@@ -1,9 +1,42 @@
-// Procedural Web Audio API retro arcade sound synthesizer (zero external audio files)
+// Procedural Web Audio API retro arcade sound synthesizer
+// + Non-invasive 90s Mortal Kombat Synthwave Battle BGM
+// + Subtle crisp Arcade Announcer Voice (zero external audio files, zero cost!)
+
+const MUSIC_MUTE_KEY = 'kombat_goals_music_muted';
+
+const ANNOUNCER_LINES = {
+  round1: 'Round One',
+  round2: 'Round Two',
+  final: 'Final Round',
+  fight: 'Fight!',
+  finish_him: 'Finish Him!',
+  fatality: 'Fatality!',
+  ko: 'Knockout!',
+  flawless: 'Flawless Victory!',
+};
+
+// Classic dark minor arcade synthwave riff (A minor / Phrygian arcade combat vibe)
+const BGM_BASS_NOTES = [
+  110, 110, 130.81, 110, 146.83, 110, 130.81, 98.0,
+  110, 110, 130.81, 110, 164.81, 146.83, 130.81, 123.47,
+];
+const BGM_LEAD_NOTES = [
+  0, 440, 0, 523.25, 0, 587.33, 523.25, 0,
+  0, 440, 0, 659.25, 587.33, 0, 523.25, 493.88,
+];
 
 class ArcadeSound {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.musicMuted = false;
+    try {
+      this.musicMuted = localStorage.getItem(MUSIC_MUTE_KEY) === '1';
+    } catch {}
+    this.bgmTimer = null;
+    this.bgmStep = 0;
+    this.bgmActive = false;
+    this.lastAnnounceAt = 0;
   }
 
   ensure() {
@@ -20,6 +53,157 @@ class ArcadeSound {
 
   setMuted(val) {
     this.muted = Boolean(val);
+    if (this.muted) {
+      this.stopBattleBgm(false);
+      this.cancelSpeech();
+    } else if (this.bgmActive && !this.musicMuted) {
+      this._scheduleBgmLoop();
+    }
+  }
+
+  isMusicMuted() {
+    return this.musicMuted;
+  }
+
+  setMusicMuted(val) {
+    this.musicMuted = Boolean(val);
+    try {
+      localStorage.setItem(MUSIC_MUTE_KEY, this.musicMuted ? '1' : '0');
+    } catch {}
+    if (this.musicMuted) {
+      this._clearBgmTimer();
+    } else if (this.bgmActive && !this.muted) {
+      this._scheduleBgmLoop();
+    }
+  }
+
+  cancelSpeech() {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
+  }
+
+  // Non-invasive low-volume arcade announcer voice (never spams or overlaps!)
+  announce(cue) {
+    if (this.muted) return;
+    const text = ANNOUNCER_LINES[cue];
+    if (!text) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    const now = Date.now();
+    // Critical cues always play; throttle rapid consecutive calls gently
+    const critical = cue === 'fight' || cue === 'finish_him' || cue === 'fatality';
+    if (!critical && now - this.lastAnnounceAt < 500) return;
+    this.lastAnnounceAt = now;
+
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.pitch = cue === 'fatality' || cue === 'finish_him' ? 0.58 : 0.72;
+      utter.rate = cue === 'fight' ? 1.05 : 0.92;
+      utter.volume = 0.48; // intentionally gentle & non-invasive!
+
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const enVoice =
+        voices.find((v) => /^en[-_](US|GB)/i.test(v.lang) && /male|daniel|david|alex|google/i.test(v.name)) ||
+        voices.find((v) => /^en/i.test(v.lang));
+      if (enVoice) utter.voice = enVoice;
+
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  }
+
+  _clearBgmTimer() {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  _playBgmStep() {
+    if (this.muted || this.musicMuted) return;
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+
+    const step = this.bgmStep % 16;
+    this.bgmStep += 1;
+    const now = ctx.currentTime;
+
+    // Warm low-pass filtered bass pulse (super subtle, non-invasive gain ~0.032)
+    const bassFreq = BGM_BASS_NOTES[step];
+    if (bassFreq) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(bassFreq, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(340, now);
+      gain.gain.setValueAtTime(0.032, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    }
+
+    // Subtle synthwave arpeggio accent (gain ~0.016)
+    const leadFreq = BGM_LEAD_NOTES[step];
+    if (leadFreq) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(leadFreq, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1200, now);
+      gain.gain.setValueAtTime(0.016, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    }
+
+    // Soft rhythmic kick thump on beats 0, 4, 8, 12
+    if (step % 4 === 0) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(105, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
+      gain.gain.setValueAtTime(0.042, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    }
+  }
+
+  _scheduleBgmLoop() {
+    this._clearBgmTimer();
+    // 132 BPM 8th-note groove (~227ms per step)
+    this.bgmTimer = setInterval(() => this._playBgmStep(), 227);
+  }
+
+  startBattleBgm() {
+    this.bgmActive = true;
+    this.bgmStep = 0;
+    if (this.muted || this.musicMuted) return;
+    this.ensure();
+    this._scheduleBgmLoop();
+  }
+
+  stopBattleBgm(markInactive = true) {
+    if (markInactive) this.bgmActive = false;
+    this._clearBgmTimer();
+    if (markInactive) this.cancelSpeech();
   }
 
   tone(freq, duration, type = 'square', gainVal = 0.08, endFreq = null, delay = 0) {
@@ -87,13 +271,29 @@ class ArcadeSound {
   }
 
   punch() {
-    this.noise(0.07, 0.12);
-    this.tone(220, 0.07, 'triangle', 0.1, 70);
+    this.noise(0.07, 0.11);
+    this.tone(220, 0.07, 'triangle', 0.09, 70);
   }
 
   kick() {
-    this.noise(0.11, 0.15);
-    this.tone(180, 0.11, 'sawtooth', 0.11, 45);
+    this.noise(0.11, 0.14);
+    this.tone(180, 0.11, 'sawtooth', 0.1, 45);
+  }
+
+  uppercut() {
+    this.noise(0.14, 0.15);
+    this.tone(170, 0.18, 'sawtooth', 0.11, 560);
+    this.tone(320, 0.12, 'square', 0.07, 780, 0.05);
+  }
+
+  sweep() {
+    this.noise(0.11, 0.12);
+    this.tone(290, 0.13, 'triangle', 0.09, 65);
+  }
+
+  dash() {
+    this.noise(0.06, 0.06);
+    this.tone(540, 0.06, 'sine', 0.045, 220);
   }
 
   block() {

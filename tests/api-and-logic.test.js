@@ -71,7 +71,10 @@ try {
 
   const lbInit = await api('/api/leaderboard');
   assert.equal(lbInit.status, 200);
-  assert.ok(lbInit.data.players.length >= 4, 'Should have seeded arcade rivals');
+  assert.equal(lbInit.data.players.length, 0, 'Global Leaderboard must exclude CPU bots (real users only)');
+  const rivalsInit = await api('/api/rivals');
+  assert.equal(rivalsInit.status, 200);
+  assert.ok(rivalsInit.data.rivals.length >= 4, 'Arena /api/rivals should still include seeded CPU sparring bots');
 
   console.log('2. Register two distinct fighters with different archetypes...');
   const reg1 = await api('/api/auth/register', {
@@ -195,16 +198,17 @@ try {
     'Power level should drop after downgrade'
   );
 
-  console.log('8. Leaderboard & player comparison endpoint...');
+  console.log('8. Leaderboard (real users only) & player comparison endpoint...');
   const lbAfter = await api('/api/leaderboard?sort=powerLevel');
   assert.equal(lbAfter.status, 200);
   assert.ok(lbAfter.data.players.some((p) => p.username === 'ninja_uno'));
+  assert.ok(lbAfter.data.players.every((p) => !p.isBot), 'Global Leaderboard must NEVER include CPU bots');
 
   const profileRes = await api(`/api/players/${reg2.data.user.id}`);
   assert.equal(profileRes.status, 200);
   assert.equal(profileRes.data.player.username, 'cryo_due');
 
-  console.log('8b. Verify battles award ZERO KP and ZERO XP (progression strictly via goals)...');
+  console.log('8b. Verify offline matches award 0 KP/XP and NEVER farm online pvpWins (anti-exploit Bug #3)...');
   const beforeMatch = await api('/api/me', { token: token1 });
   const matchPost = await api('/api/matches', {
     method: 'POST',
@@ -226,7 +230,163 @@ try {
   assert.equal(matchPost.status, 200);
   assert.equal(matchPost.data.user.points, beforeMatch.data.user.points, 'Battle must NOT award KP');
   assert.equal(matchPost.data.user.xp, beforeMatch.data.user.xp, 'Battle must NOT award XP');
-  assert.equal(matchPost.data.user.pvpWins, beforeMatch.data.user.pvpWins + 1, 'Battle should record win count');
+  assert.equal(matchPost.data.user.pvpWins, beforeMatch.data.user.pvpWins, 'Client POST /api/matches must NOT increment online pvpWins');
+  assert.equal(matchPost.data.user.cpuWins, (beforeMatch.data.user.cpuWins || 0) + 1, 'Offline match should increment cpuWins');
+
+  console.log('8b2. Verify Timezone Deadline Fix (Bug #1), Lock Anti-Fuga 15m (Bug #2) & Focus Bonus...');
+  const { computeDueDate, settleExpiredPacts } = await import('../server/gameLogic.js');
+  const dueRome = computeDueDate('today', null, -120);
+  const dueNy = computeDueDate('today', null, 300);
+  assert.notEqual(dueRome, dueNy, 'Local 23:59:59 due_at must respect user tzOffsetMin');
+
+  // Create goal & delete immediately within 15m grace window -> allowed (200)
+  const gGrace = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Test typo goal', difficulty: 'easy', timeframe: 'today', tzOffsetMin: -120 },
+  });
+  assert.equal(gGrace.status, 201);
+  const delGrace = await api(`/api/goals/${gGrace.data.goal.id}`, { method: 'DELETE', token: token1 });
+  assert.equal(delGrace.status, 200);
+
+  // Create goal & age created_at to 30m ago -> LOCKED (403)!
+  const gLocked = await api('/api/goals', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Locked real commitment', difficulty: 'medium', timeframe: 'today', tzOffsetMin: -120 },
+  });
+  assert.equal(gLocked.status, 201);
+  const oldTs = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  await db.run('UPDATE goals SET created_at = ? WHERE id = ?', [oldTs, gLocked.data.goal.id]);
+  const delLocked = await api(`/api/goals/${gLocked.data.goal.id}`, { method: 'DELETE', token: token1 });
+  assert.equal(delLocked.status, 403, 'Active goal older than 15m MUST be blocked by Lock Anti-Fuga');
+
+  // Complete locked goal with Focus Mode (25 min) -> +20% Focus Bonus KP!
+  const focusComp = await api(`/api/goals/${gLocked.data.goal.id}/complete`, {
+    method: 'POST',
+    token: token1,
+    body: { focusMinutes: 25 },
+  });
+  assert.equal(focusComp.status, 200);
+  assert.ok(focusComp.data.focusBonus > 0, 'Focus Mode >= 5 min must award +20% KP Focus Bonus');
+  assert.equal(focusComp.data.earnedPoints, gLocked.data.goal.reward_points + focusComp.data.focusBonus);
+
+  console.log('8b3. Verify Friend Pacts (Patto tra Amici) full lifecycle & settlement...');
+  const pactCreate = await api('/api/pacts', {
+    method: 'POST',
+    token: token1,
+    body: { title: 'Studiare 2 sessioni questa settimana', targetGoals: 2, stakeKp: 50, durationDays: 7 },
+  });
+  assert.equal(pactCreate.status, 201);
+  const pactCode = pactCreate.data.pact.code;
+  assert.match(pactCode, /^PT-[A-Z0-9]{4}$/);
+
+  // Creator cannot accept their own pact
+  const selfAccept = await api(`/api/pacts/${pactCode}/accept`, { method: 'POST', token: token1, body: {} });
+  assert.equal(selfAccept.status, 400);
+
+  // Friend 2 accepts the pact
+  const friendAccept = await api(`/api/pacts/${pactCode}/accept`, { method: 'POST', token: token2, body: {} });
+  assert.equal(friendAccept.status, 200);
+  assert.equal(friendAccept.data.pact.status, 'active');
+
+  // User 1 completes 2 goals -> creatorProgress reaches 2/2 automatically!
+  for (let n = 0; n < 2; n++) {
+    const pg = await api('/api/goals', {
+      method: 'POST',
+      token: token1,
+      body: { title: `Pact goal ${n + 1}`, difficulty: 'easy', timeframe: 'today' },
+    });
+    await api(`/api/goals/${pg.data.goal.id}/complete`, { method: 'POST', token: token1 });
+  }
+  const pactList1 = await api('/api/pacts', { token: token1 });
+  const activePact = pactList1.data.pacts.find((p) => p.code === pactCode);
+  assert.equal(activePact.creatorProgress, 2, 'Completing goals must automatically increment Friend Pact progress');
+  assert.equal(activePact.partnerProgress, 0);
+
+  // Expire pact ends_at -> settleExpiredPacts awards stake to creator & deducts from partner!
+  const beforeWinner = (await api('/api/me', { token: token1 })).data.user.points;
+  const beforeLoser = (await api('/api/me', { token: token2 })).data.user.points;
+  await db.run('UPDATE friend_pacts SET ends_at = ? WHERE code = ?', [
+    new Date(Date.now() - 60000).toISOString(),
+    pactCode,
+  ]);
+  const settledIds = await settleExpiredPacts();
+  assert.ok(settledIds.length >= 1, 'Expired active pact must be settled');
+  const afterWinner = (await api('/api/me', { token: token1 })).data.user.points;
+  const afterLoser = (await api('/api/me', { token: token2 })).data.user.points;
+  assert.equal(afterWinner, beforeWinner + 50, 'Pact winner must receive stake KP');
+  assert.equal(afterLoser, Math.max(0, beforeLoser - 50), 'Pact loser must lose stake KP');
+
+  console.log('8b4. Verify Native Zero-Dependency Web Push VAPID + RFC 8291 aes128gcm crypto...');
+  const cryptoMod = await import('node:crypto');
+  const { encryptWebPushPayload } = await import('../server/webPush.js');
+  const vapidRes = await api('/api/push/vapid-public-key');
+  assert.equal(vapidRes.status, 200);
+  const pubKeyBytes = Buffer.from(vapidRes.data.publicKey, 'base64url');
+  assert.equal(pubKeyBytes.length, 65, 'VAPID public key must be 65-byte uncompressed P-256 point');
+  assert.equal(pubKeyBytes[0], 0x04);
+
+  // Generate mock client ECDH subscription keys and verify RFC 8291 encryption + subscribe/unsubscribe API
+  const clientEcdh = cryptoMod.createECDH('prime256v1');
+  clientEcdh.generateKeys();
+  const mockP256dh = clientEcdh.getPublicKey().toString('base64url');
+  const mockAuth = cryptoMod.randomBytes(16).toString('base64url');
+  const encBody = encryptWebPushPayload(JSON.stringify({ title: 'Test', body: 'Hello' }), mockP256dh, mockAuth);
+  assert.ok(Buffer.isBuffer(encBody) && encBody.length > 86, 'RFC 8291 encrypted payload must include 86-byte header + ciphertext');
+
+  const subRes = await api('/api/push/subscribe', {
+    method: 'POST',
+    token: token1,
+    body: {
+      subscription: {
+        endpoint: 'https://push.example.test/sub/12345',
+        keys: { p256dh: mockP256dh, auth: mockAuth },
+      },
+    },
+  });
+  assert.equal(subRes.status, 200);
+  const pushStatus = await api('/api/push/status', { token: token1 });
+  assert.equal(pushStatus.data.subscribed, true);
+  await api('/api/push/unsubscribe', {
+    method: 'POST',
+    token: token1,
+    body: { endpoint: 'https://push.example.test/sub/12345' },
+  });
+  const pushStatusAfter = await api('/api/push/status', { token: token1 });
+  assert.equal(pushStatusAfter.data.subscribed, false);
+
+  console.log('8b5. Verify MK Arcade Combat 2.0 (1360px stage, camera, 3-hit uppercut, sweep guard-break, dash)...');
+  const { WORLD_W, createMatchState, stepMatch } = await import('../shared/combatCore.js');
+  assert.equal(WORLD_W, 1360, 'Combat 2.0 stage must be 1360px wide');
+  const m2 = createMatchState(reg1.data.user, reg2.data.user, 'neon_pit');
+  assert.ok(m2.fighters[0].maxHp > reg1.data.user.stats.hp * 1.5, 'Combat 2.0 HP pool must be boosted for longer MK fights');
+  // Fast-forward intro phase
+  for (let t = 0; t < 100; t++) stepMatch(m2, {}, {});
+  assert.equal(m2.phase, 'fighting');
+  // Test Dash
+  const xBeforeDash = m2.fighters[0].x;
+  stepMatch(m2, { dash: 1 }, {});
+  assert.equal(m2.fighters[0].state, 'dash');
+  stepMatch(m2, {}, {});
+  assert.ok(m2.fighters[0].x > xBeforeDash + 10, 'Dash must propel fighter rapidly across wide stage');
+  // Put fighters close and test Down+Kick Low Sweep breaking Block!
+  m2.fighters[0].x = 600;
+  m2.fighters[0].state = 'idle';
+  m2.fighters[0].stateTimer = 0;
+  m2.fighters[1].x = 675;
+  m2.fighters[1].state = 'block';
+  m2.fighters[1].stateTimer = 0;
+  let guardBroken = false;
+  stepMatch(m2, { down: true, kick: true }, { block: true });
+  assert.equal(m2.fighters[0].state, 'sweep');
+  for (let t = 0; t < 15; t++) {
+    const evs = stepMatch(m2, {}, { block: true });
+    if (evs.some((e) => e.type === 'hit' && !e.blocked && e.callout === 'GUARD BREAK!')) {
+      guardBroken = true;
+    }
+  }
+  assert.ok(guardBroken, 'Low Leg Sweep (Down+Kick) must break standing Block!');
 
   console.log('8c. Verify Clan Feed & Respect/Shame reactions...');
   const feedRes = await api('/api/feed', { token: token2 });

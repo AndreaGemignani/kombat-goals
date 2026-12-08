@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { initDb } from './db.js';
+import { initWebPush } from './webPush.js';
+import { runMaintenanceTick } from './gameLogic.js';
 import { router as apiRouter } from './routes.js';
 import { attachPvpServer } from './pvpServer.js';
 import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
@@ -13,6 +15,7 @@ const __dirname = path.dirname(__filename);
 
 export async function createAppServer() {
   await initDb();
+  await initWebPush();
 
   const app = express();
   app.set('trust proxy', 1);
@@ -61,5 +64,8 @@ if (isMain) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[KOMBAT GOALS] Arcade Server LIVE on http://localhost:${PORT}`);
     initTelegramBot().catch(() => {});
+    // Background maintenance every 15 minutes: auto-expire overdue goals, 2h deadline push warnings & Friend Pact settlements!
+    runMaintenanceTick().catch(() => {});
+    setInterval(() => runMaintenanceTick().catch(() => {}), 15 * 60 * 1000);
   });
 }

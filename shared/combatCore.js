@@ -1,16 +1,26 @@
 import { ARCHETYPES, computeFighterStats } from './constants.js';
 
-export const ARENA_W = 800;
+// KOMBAT GOALS — MK Arcade Combat 2.0 Engine
+// Wider 1360px scrollable stage + dynamic smooth camera + 3-hit Uppercut combo
+// + Down+Kick Low Leg Sweep (guard-break) + Flying Air Kick + Dash/Backdash!
+export const ARENA_W = 900;
 export const ARENA_H = 420;
+export const WORLD_W = 1360;
 export const GROUND_Y = 354;
-export const LEFT_BOUND = 58;
-export const RIGHT_BOUND = 742;
+export const LEFT_BOUND = 64;
+export const RIGHT_BOUND = WORLD_W - 64;
+export const MAX_FIGHTER_SPAN = ARENA_W - 140; // keeps both fighters framed inside camera
 export const FPS = 60;
+
+const START_P1_X = Math.round(WORLD_W / 2 - 195); // 485
+const START_P2_X = Math.round(WORLD_W / 2 + 195); // 875
+const INITIAL_CAMERA_X = Math.round((WORLD_W - ARENA_W) / 2); // 230
 
 export function createFighterState(side, profile) {
   const archetype = ARCHETYPES[profile.archetype] ? profile.archetype : 'scorch_wraith';
   const stats = profile.stats || computeFighterStats(archetype, profile.upgrades || {});
-  const maxHp = Math.max(100, Math.round(stats.hp));
+  // Longer, authentic Mortal Kombat arcade round pacing (~1.85x base HP in combat)
+  const maxHp = Math.max(190, Math.round(stats.hp * 1.85));
 
   return {
     side,
@@ -19,7 +29,7 @@ export function createFighterState(side, profile) {
     archetype,
     upgrades: profile.upgrades || {},
     stats,
-    x: side === 1 ? 210 : ARENA_W - 210,
+    x: side === 1 ? START_P1_X : START_P2_X,
     y: GROUND_Y,
     vx: 0,
     vy: 0,
@@ -33,6 +43,10 @@ export function createFighterState(side, profile) {
     attackHitApplied: false,
     comboCount: 0,
     comboTimer: 0,
+    punchStep: 0,
+    punchChainTimer: 0,
+    dashCooldown: 0,
+    invulnTimer: 0,
     freezeTimer: 0,
     burnTimer: 0,
     burnTick: 0,
@@ -50,6 +64,7 @@ export function createMatchState(p1Profile, p2Profile, stage = 'neon_pit') {
     phase: 'intro', // intro | fighting | finish_him | fatality_fx | round_over | match_over
     phaseTimer: 95,
     roundTimer: 99 * FPS,
+    cameraX: INITIAL_CAMERA_X,
     bannerText: 'ROUND 1',
     subBannerText: 'GET READY!',
     hitstop: 0,
@@ -59,14 +74,14 @@ export function createMatchState(p1Profile, p2Profile, stage = 'neon_pit') {
     tick: 0,
     fighters: [createFighterState(1, p1Profile), createFighterState(2, p2Profile)],
     projectiles: [],
-    pendingEvents: [],
+    pendingEvents: [{ type: 'round_start', round: 1 }],
   };
 }
 
 export function resetRound(match) {
   const [f1, f2] = match.fighters;
   const resetF = (f, side) => {
-    f.x = side === 1 ? 210 : ARENA_W - 210;
+    f.x = side === 1 ? START_P1_X : START_P2_X;
     f.y = GROUND_Y;
     f.vx = 0;
     f.vy = 0;
@@ -79,6 +94,10 @@ export function resetRound(match) {
     f.attackHitApplied = false;
     f.comboCount = 0;
     f.comboTimer = 0;
+    f.punchStep = 0;
+    f.punchChainTimer = 0;
+    f.dashCooldown = 0;
+    f.invulnTimer = 0;
     f.freezeTimer = 0;
     f.burnTimer = 0;
     f.burnTick = 0;
@@ -87,6 +106,7 @@ export function resetRound(match) {
   resetF(f1, 1);
   resetF(f2, 2);
   match.projectiles = [];
+  match.cameraX = INITIAL_CAMERA_X;
   match.phase = 'intro';
   match.phaseTimer = 95;
   match.roundTimer = 99 * FPS;
@@ -95,17 +115,37 @@ export function resetRound(match) {
   match.pendingEvents.push({ type: 'round_start', round: match.round });
 }
 
+function updateCamera(match) {
+  const [f1, f2] = match.fighters;
+  const midX = (f1.x + f2.x) / 2;
+  const target = Math.max(0, Math.min(WORLD_W - ARENA_W, midX - ARENA_W / 2));
+  if (typeof match.cameraX !== 'number' || Number.isNaN(match.cameraX)) {
+    match.cameraX = target;
+  } else {
+    match.cameraX += (target - match.cameraX) * 0.14;
+  }
+}
+
 function applyDamage(match, attacker, defender, rawDamage, opts = {}) {
-  const { isSpecial = false, heavy = false, color = '#ff2a85', unblockable = false, knockback = 7 } = opts;
+  const {
+    isSpecial = false,
+    heavy = false,
+    color = '#ff2a85',
+    unblockable = false,
+    knockback = 7,
+    launchVy = 0,
+    callout = null,
+    hitstun = null,
+  } = opts;
 
   const isBlocking = !unblockable && defender.state === 'block' && defender.freezeTimer <= 0;
   const critRoll = Math.random() < attacker.stats.critChance;
-  let dmg = rawDamage * (critRoll && !isBlocking ? 1.45 : 1.0);
+  let dmg = rawDamage * (critRoll && !isBlocking ? 1.4 : 1.0);
 
   // Defense mitigation
   dmg *= 1 - defender.stats.damageReduction * 0.85;
   if (isBlocking) {
-    dmg *= 0.24;
+    dmg *= 0.22;
   }
 
   dmg = Math.max(2, Math.round(dmg));
@@ -114,19 +154,22 @@ function applyDamage(match, attacker, defender, rawDamage, opts = {}) {
 
   // Super meter gains
   const spiritGainMult = 1 + (attacker.stats.spc - 10) * 0.03;
-  attacker.superMeter = Math.min(100, attacker.superMeter + (isBlocking ? 5 : 11) * spiritGainMult);
-  defender.superMeter = Math.min(100, defender.superMeter + (isBlocking ? 8 : 13));
+  attacker.superMeter = Math.min(100, attacker.superMeter + (isBlocking ? 4.5 : 9.5) * spiritGainMult);
+  defender.superMeter = Math.min(100, defender.superMeter + (isBlocking ? 7 : 12));
 
   if (!isBlocking) {
     defender.state = 'hit';
-    defender.stateTimer = heavy ? 18 : 12;
+    defender.stateTimer = hitstun || (heavy ? 19 : 12);
     defender.vx = attacker.facing * knockback;
-    if (heavy && defender.onGround) {
-      defender.vy = -5.2;
+    if (launchVy < 0) {
+      defender.vy = launchVy;
+      defender.onGround = false;
+    } else if (heavy && defender.onGround) {
+      defender.vy = -5.4;
       defender.onGround = false;
     }
     attacker.comboCount += 1;
-    attacker.comboTimer = 95;
+    attacker.comboTimer = 98;
     match.hitstop = heavy || critRoll ? 5 : 3;
   } else {
     defender.vx = attacker.facing * (knockback * 0.45);
@@ -144,18 +187,19 @@ function applyDamage(match, attacker, defender, rawDamage, opts = {}) {
     color,
     combo: !isBlocking ? attacker.comboCount : 0,
     attackerSide: attacker.side,
+    callout: !isBlocking ? callout : null,
   });
 
   // Special status effects when not blocked
   if (!isBlocking && opts.effect === 'freeze') {
-    defender.freezeTimer = attacker.stats.hasOverdrive ? 100 : 72;
+    defender.freezeTimer = attacker.stats.hasOverdrive ? 95 : 68;
     match.pendingEvents.push({ type: 'status', status: 'FROZEN!', x: defender.x, y: defender.y - 95, color: '#00f0ff' });
   }
   if (!isBlocking && opts.effect === 'burn') {
-    defender.burnTimer = attacker.stats.hasOverdrive ? 180 : 120;
+    defender.burnTimer = attacker.stats.hasOverdrive ? 170 : 115;
     defender.burnTick = 30;
     // Scorpion spear pull!
-    defender.vx = -attacker.facing * 9.5;
+    defender.vx = -attacker.facing * 10.5;
     match.pendingEvents.push({ type: 'status', status: 'GET OVER HERE!', x: defender.x, y: defender.y - 95, color: '#ff6d00' });
   }
 
@@ -190,8 +234,8 @@ function finishRoundNow(match, winner, loser, wasFatality) {
   loser.hp = 0;
   loser.state = 'ko';
   loser.stateTimer = 999;
-  loser.vx = winner.facing * 8;
-  loser.vy = -6;
+  loser.vx = winner.facing * 9;
+  loser.vy = -6.8;
   loser.onGround = false;
   winner.roundsWon += 1;
   winner.state = 'victory';
@@ -230,7 +274,11 @@ function finishRoundNow(match, winner, loser, wasFatality) {
     match.phaseTimer = 105;
     match.bannerText = `${winner.name} WINS`;
     match.subBannerText = winner.hp === winner.maxHp ? 'FLAWLESS VICTORY!' : `ROUND ${match.round} COMPLETE`;
-    match.pendingEvents.push({ type: 'ko', winnerSide: winner.side });
+    match.pendingEvents.push({
+      type: 'ko',
+      winnerSide: winner.side,
+      flawless: winner.hp === winner.maxHp,
+    });
   }
 }
 
@@ -245,7 +293,7 @@ function spawnSpecial(match, fighter, opponent) {
   fighter.stateTimer = 22;
   fighter.vx = 0;
 
-  const baseDmg = (14 + fighter.stats.atk * 0.72) * fighter.stats.specialPower * (isOverdrive ? 1.25 : 1.0);
+  const baseDmg = (13 + fighter.stats.atk * 0.66) * fighter.stats.specialPower * (isOverdrive ? 1.24 : 1.0);
   const stype = arch.specialType;
 
   match.pendingEvents.push({
@@ -260,7 +308,6 @@ function spawnSpecial(match, fighter, opponent) {
   });
 
   if (stype === 'thunder_bolt') {
-    // Raiden-style sky lightning targeting opponent's current X!
     match.projectiles.push({
       id: `${match.tick}_${fighter.side}_bolt`,
       ownerSide: fighter.side,
@@ -268,7 +315,7 @@ function spawnSpecial(match, fighter, opponent) {
       x: opponent.x,
       y: GROUND_Y,
       vx: 0,
-      radius: isOverdrive ? 46 : 34,
+      radius: isOverdrive ? 48 : 36,
       damage: baseDmg * 1.05,
       color: arch.primaryColor,
       accent: arch.secondaryColor,
@@ -282,10 +329,10 @@ function spawnSpecial(match, fighter, opponent) {
         id: `${match.tick}_${fighter.side}_bolt2`,
         ownerSide: fighter.side,
         subtype: 'thunder_bolt',
-        x: Math.max(LEFT_BOUND + 30, Math.min(RIGHT_BOUND - 30, opponent.x + fighter.facing * 70)),
+        x: Math.max(LEFT_BOUND + 30, Math.min(RIGHT_BOUND - 30, opponent.x + fighter.facing * 75)),
         y: GROUND_Y,
         vx: 0,
-        radius: 34,
+        radius: 36,
         damage: baseDmg * 0.65,
         color: '#00f0ff',
         accent: '#ffffff',
@@ -296,7 +343,6 @@ function spawnSpecial(match, fighter, opponent) {
       });
     }
   } else if (stype === 'neon_fans') {
-    // Multi-hit boomerang fan blades
     const count = isOverdrive ? 2 : 1;
     for (let i = 0; i < count; i++) {
       match.projectiles.push({
@@ -305,23 +351,22 @@ function spawnSpecial(match, fighter, opponent) {
         subtype: 'neon_fans',
         x: fighter.x + fighter.facing * (34 + i * 24),
         y: fighter.y - (58 + i * 16),
-        vx: fighter.facing * (9.5 + i * 1.2),
+        vx: fighter.facing * (10.5 + i * 1.2),
         radius: 22,
-        damage: baseDmg * (count === 2 ? 0.68 : 1.0),
+        damage: baseDmg * (count === 2 ? 0.66 : 1.0),
         color: arch.primaryColor,
         accent: arch.accentColor,
         delay: 0,
-        life: 62,
+        life: 74,
         hit: false,
         overdrive: isOverdrive,
       });
     }
   } else {
-    // fire_spear | ice_freeze | dragon_wave
     const speedMap = {
-      fire_spear: 11.5,
-      ice_freeze: 8.6,
-      dragon_wave: 11.0,
+      fire_spear: 12.2,
+      ice_freeze: 9.2,
+      dragon_wave: 11.6,
     };
     match.projectiles.push({
       id: `${match.tick}_${fighter.side}_${stype}`,
@@ -330,13 +375,13 @@ function spawnSpecial(match, fighter, opponent) {
       originX: fighter.x,
       x: fighter.x + fighter.facing * 36,
       y: fighter.y - 58,
-      vx: fighter.facing * (speedMap[stype] || 9.5),
+      vx: fighter.facing * (speedMap[stype] || 10.2),
       radius: isOverdrive ? 26 : 20,
       damage: baseDmg,
       color: arch.primaryColor,
       accent: arch.secondaryColor,
       delay: 0,
-      life: 68,
+      life: 78,
       hit: false,
       overdrive: isOverdrive,
     });
@@ -350,6 +395,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
   match.tick += 1;
 
   if (match.phase === 'match_over') {
+    updateCamera(match);
     return match.pendingEvents;
   }
 
@@ -363,6 +409,9 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
 
   // Phase management
   if (match.phase === 'intro') {
+    if (match.tick === 1 && match.round === 1) {
+      match.pendingEvents.push({ type: 'round_start', round: 1 });
+    }
     match.phaseTimer -= 1;
     if (match.phaseTimer === 30) {
       match.bannerText = 'FIGHT!';
@@ -376,6 +425,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
     }
     f1.animTick += 1;
     f2.animTick += 1;
+    updateCamera(match);
     return match.pendingEvents;
   }
 
@@ -396,6 +446,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
         flawless: winner.hp === winner.maxHp,
       });
     }
+    updateCamera(match);
     return match.pendingEvents;
   }
 
@@ -415,6 +466,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
         }
       }
     }
+    updateCamera(match);
     if (match.phaseTimer <= 0) {
       match.round += 1;
       resetRound(match);
@@ -426,7 +478,6 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
   if (match.phase === 'fighting') {
     match.roundTimer = Math.max(0, match.roundTimer - 1);
     if (match.roundTimer === 0) {
-      // Time over! Higher HP% wins the round
       const p1Pct = f1.hp / f1.maxHp;
       const p2Pct = f2.hp / f2.maxHp;
       const winner = p1Pct >= p2Pct ? f1 : f2;
@@ -444,13 +495,19 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
     }
   }
 
-  // Auto-face each other when neutral on ground
+  // Fighter step & controls
   for (let i = 0; i < 2; i++) {
     const f = match.fighters[i];
     const opp = match.fighters[1 - i];
     const inp = inputs[i];
     f.animTick += 1;
     if (f.flashTimer > 0) f.flashTimer -= 1;
+    if (f.dashCooldown > 0) f.dashCooldown -= 1;
+    if (f.invulnTimer > 0) f.invulnTimer -= 1;
+    if (f.punchChainTimer > 0) {
+      f.punchChainTimer -= 1;
+      if (f.punchChainTimer === 0) f.punchStep = 0;
+    }
     if (f.comboTimer > 0) {
       f.comboTimer -= 1;
       if (f.comboTimer === 0) f.comboCount = 0;
@@ -481,7 +538,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
 
     // Passive tiny super meter regen from spirit stat
     if (match.phase === 'fighting') {
-      f.superMeter = Math.min(100, f.superMeter + 0.03 + f.stats.spc * 0.002);
+      f.superMeter = Math.min(100, f.superMeter + 0.032 + f.stats.spc * 0.0022);
     }
 
     // Frozen or Dizzy skips controls
@@ -505,13 +562,21 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
     }
 
     const canAct = f.state === 'idle' || f.state === 'walk' || f.state === 'jump' || f.state === 'block';
+    // Allow snappy punch->punch->uppercut chain cancel near end of punch recovery!
+    const canPunchCancel = f.state === 'punch' && f.stateTimer <= 5 && f.punchStep < 2 && inp.punch;
+
     if (canAct) {
       f.facing = opp.x >= f.x ? 1 : -1;
     }
 
-    if (canAct && (match.phase === 'fighting' || (match.phase === 'finish_him' && f.side !== match.fatalityVictimSide))) {
+    if (
+      (canAct || canPunchCancel) &&
+      (match.phase === 'fighting' || (match.phase === 'finish_him' && f.side !== match.fatalityVictimSide))
+    ) {
+      const wantsDown = Boolean(inp.down || inp.block);
+
       // Special move (or Fatality during FINISH HIM!)
-      if (inp.special && f.onGround) {
+      if (inp.special && f.onGround && canAct) {
         if (match.phase === 'finish_him') {
           finishRoundNow(match, f, opp, true);
           return match.pendingEvents;
@@ -521,30 +586,86 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
         }
       }
 
-      if (inp.kick) {
+      // Quick Dash / Backdash (double-flick or Shift)
+      const dashDir = inp.dash === -1 || inp.dash === 1 ? inp.dash : 0;
+      if (dashDir !== 0 && f.onGround && f.dashCooldown <= 0 && canAct) {
+        f.state = 'dash';
+        f.stateTimer = 11;
+        f.dashCooldown = 26;
+        f.invulnTimer = 8; // brief dodge i-frames through projectiles!
+        f.vx = dashDir * Math.max(12.2, f.stats.moveSpeed * 2.45);
+        match.pendingEvents.push({
+          type: 'dash',
+          side: f.side,
+          x: f.x,
+          y: f.y,
+          facing: f.facing,
+          archetype: f.archetype,
+        });
+        continue;
+      }
+
+      // Airborne Flying Dragon Jump Kick!
+      if (!f.onGround && (inp.kick || inp.punch) && f.state === 'jump') {
+        f.state = 'air_kick';
+        f.stateTimer = 18;
+        f.attackHitApplied = false;
+        f.vx = f.facing * Math.max(5.0, f.stats.moveSpeed * 1.15);
+        continue;
+      }
+
+      // Grounded Low Leg Sweep (Down/Block + Kick — Guard Breaker!)
+      if (inp.kick && wantsDown && f.onGround && canAct) {
+        if (match.phase === 'finish_him' && Math.abs(f.x - opp.x) < 130) {
+          finishRoundNow(match, f, opp, false);
+          return match.pendingEvents;
+        }
+        f.state = 'sweep';
+        f.stateTimer = 22;
+        f.attackHitApplied = false;
+        f.vx = f.facing * 4.2;
+        match.pendingEvents.push({ type: 'sweep', side: f.side, x: f.x, y: f.y });
+        continue;
+      }
+
+      if (inp.kick && canAct) {
         if (match.phase === 'finish_him' && Math.abs(f.x - opp.x) < 120) {
           finishRoundNow(match, f, opp, false);
           return match.pendingEvents;
         }
         f.state = 'kick';
-        f.stateTimer = 20;
+        f.stateTimer = 19;
         f.attackHitApplied = false;
-        if (f.onGround) f.vx = f.facing * 2.2;
+        if (f.onGround) f.vx = f.facing * 2.6;
       } else if (inp.punch) {
-        if (match.phase === 'finish_him' && Math.abs(f.x - opp.x) < 110) {
+        if (match.phase === 'finish_him' && Math.abs(f.x - opp.x) < 115) {
           finishRoundNow(match, f, opp, false);
           return match.pendingEvents;
         }
-        f.state = 'punch';
-        f.stateTimer = 14;
+        const nextStep = f.punchChainTimer > 0 ? Math.min(2, f.punchStep + 1) : 0;
+        f.punchStep = nextStep;
+        f.punchChainTimer = 30;
         f.attackHitApplied = false;
-        if (f.onGround) f.vx = f.facing * 1.4;
+        if (nextStep === 2) {
+          // 3rd Hit Auto-Combo: CLASSIC MK RISING UPPERCUT LAUNCHER!
+          f.state = 'uppercut';
+          f.stateTimer = 22;
+          f.punchStep = 0;
+          f.punchChainTimer = 0;
+          if (f.onGround) f.vx = f.facing * 3.4;
+          match.pendingEvents.push({ type: 'uppercut', side: f.side, x: f.x, y: f.y - 60 });
+        } else {
+          f.state = 'punch';
+          f.stateTimer = nextStep === 1 ? 15 : 13;
+          if (f.onGround) f.vx = f.facing * (nextStep === 1 ? 2.4 : 1.5);
+        }
       } else if (inp.block && f.onGround) {
         f.state = 'block';
         f.vx = 0;
-      } else {
+      } else if (canAct) {
         if (f.state === 'block') f.state = 'idle';
-        const spd = f.stats.moveSpeed;
+        // Slightly snappier horizontal movement for the wider 1360px stage!
+        const spd = f.stats.moveSpeed * 1.15;
         if (inp.left && !inp.right) {
           f.vx = -spd;
           if (f.onGround) f.state = 'walk';
@@ -552,25 +673,32 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
           f.vx = spd;
           if (f.onGround) f.state = 'walk';
         } else {
-          f.vx *= 0.65;
+          f.vx *= 0.66;
           if (Math.abs(f.vx) < 0.3) f.vx = 0;
           if (f.onGround) f.state = 'idle';
         }
 
         if (inp.jump && f.onGround) {
-          f.vy = -13.6;
+          f.vy = -14.0;
           f.onGround = false;
           f.state = 'jump';
         }
       }
     } else if (f.state === 'hit') {
-      f.vx *= 0.84;
-    } else if (f.state === 'punch' || f.state === 'kick') {
+      f.vx *= 0.85;
+    } else if (f.state === 'dash') {
+      f.vx *= 0.9;
+    } else if (
+      f.state === 'punch' ||
+      f.state === 'kick' ||
+      f.state === 'sweep' ||
+      f.state === 'uppercut'
+    ) {
       f.vx *= 0.82;
     }
   }
 
-  // Physics integration + fighter-to-fighter pushbox separation
+  // Physics integration + world bounds
   for (const f of match.fighters) {
     f.x += f.vx;
     if (!f.onGround) {
@@ -580,7 +708,11 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
         f.y = GROUND_Y;
         f.vy = 0;
         f.onGround = true;
-        if (f.state === 'jump') f.state = 'idle';
+        if (f.state === 'jump' || f.state === 'air_kick') {
+          f.state = 'idle';
+          f.stateTimer = 0;
+          f.attackHitApplied = false;
+        }
       }
     }
     f.x = Math.max(LEFT_BOUND, Math.min(RIGHT_BOUND, f.x));
@@ -596,25 +728,94 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
     f2.x = Math.min(RIGHT_BOUND, f2.x + dir * push);
   }
 
-  // Melee hitboxes
+  // Keep fighters within viewable camera span so neither can walk off-screen!
+  const span = Math.abs(f2.x - f1.x);
+  if (span > MAX_FIGHTER_SPAN) {
+    const excess = (span - MAX_FIGHTER_SPAN) / 2;
+    const dir = f2.x >= f1.x ? 1 : -1;
+    f1.x = Math.max(LEFT_BOUND, Math.min(RIGHT_BOUND, f1.x + dir * excess));
+    f2.x = Math.max(LEFT_BOUND, Math.min(RIGHT_BOUND, f2.x - dir * excess));
+  }
+
+  updateCamera(match);
+
+  // Melee hitboxes (punch, kick, uppercut, sweep, air_kick)
   if (match.phase === 'fighting') {
     for (let i = 0; i < 2; i++) {
       const atk = match.fighters[i];
       const def = match.fighters[1 - i];
-      if ((atk.state === 'punch' || atk.state === 'kick') && !atk.attackHitApplied) {
-        const activeWindow = atk.state === 'punch' ? atk.stateTimer <= 10 && atk.stateTimer >= 5 : atk.stateTimer <= 14 && atk.stateTimer >= 7;
+      const isMelee =
+        atk.state === 'punch' ||
+        atk.state === 'kick' ||
+        atk.state === 'uppercut' ||
+        atk.state === 'sweep' ||
+        atk.state === 'air_kick';
+
+      if (isMelee && !atk.attackHitApplied) {
+        let activeWindow = false;
+        let reach = 86;
+        let dmgMult = 0.64;
+        let heavy = false;
+        let unblockable = false;
+        let knockback = 5.5;
+        let launchVy = 0;
+        let callout = null;
+        let maxYDiff = 78;
+
+        if (atk.state === 'punch') {
+          activeWindow = atk.stateTimer <= 10 && atk.stateTimer >= 5;
+          reach = 86;
+          dmgMult = atk.punchStep === 1 ? 0.78 : 0.62;
+          knockback = atk.punchStep === 1 ? 6.2 : 4.5;
+        } else if (atk.state === 'uppercut') {
+          activeWindow = atk.stateTimer <= 17 && atk.stateTimer >= 8;
+          reach = 96;
+          dmgMult = 1.24;
+          heavy = true;
+          knockback = 11.2;
+          launchVy = -9.6;
+          callout = 'UPPERCUT!';
+          maxYDiff = 110;
+        } else if (atk.state === 'kick') {
+          activeWindow = atk.stateTimer <= 14 && atk.stateTimer >= 7;
+          reach = 108;
+          dmgMult = 0.96;
+          heavy = true;
+          knockback = 9.5;
+        } else if (atk.state === 'sweep') {
+          activeWindow = atk.stateTimer <= 15 && atk.stateTimer >= 6;
+          reach = 114;
+          dmgMult = 0.86;
+          heavy = true;
+          unblockable = true; // LOW SWEEP BREAKS HIGH BLOCK!
+          knockback = 7.2;
+          launchVy = -4.2;
+          callout = def.state === 'block' ? 'GUARD BREAK!' : 'SWEEP!';
+          maxYDiff = 46; // hits grounded targets (jumping avoids sweep!)
+        } else if (atk.state === 'air_kick') {
+          activeWindow = atk.stateTimer <= 15 && atk.stateTimer >= 4;
+          reach = 104;
+          dmgMult = 0.92;
+          heavy = true;
+          knockback = 8.4;
+          callout = 'AIR STRIKE!';
+          maxYDiff = 98;
+        }
+
         if (activeWindow) {
-          const reach = atk.state === 'kick' ? 104 : 84;
           const distX = (def.x - atk.x) * atk.facing;
           const distY = Math.abs(def.y - atk.y);
-          if (distX > -12 && distX <= reach && distY < 76) {
+          if (distX > -14 && distX <= reach && distY < maxYDiff) {
             atk.attackHitApplied = true;
             const arch = ARCHETYPES[atk.archetype] || ARCHETYPES.scorch_wraith;
-            const dmg = atk.state === 'kick' ? atk.stats.atk * 1.15 : atk.stats.atk * 0.78;
-            applyDamage(match, atk, def, dmg, {
-              heavy: atk.state === 'kick',
+            applyDamage(match, atk, def, atk.stats.atk * dmgMult, {
+              heavy,
+              unblockable,
               color: arch.primaryColor,
-              knockback: atk.state === 'kick' ? 9.5 : 5.5,
+              knockback,
+              launchVy,
+              callout,
+              hitstun: atk.state === 'sweep' ? 22 : atk.state === 'uppercut' ? 24 : null,
             });
             if (match.phase !== 'fighting') return match.pendingEvents;
           }
@@ -636,12 +837,12 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
     }
 
     p.x += p.vx;
-    if (p.x < LEFT_BOUND - 40 || p.x > RIGHT_BOUND + 40) continue;
+    if (p.x < LEFT_BOUND - 60 || p.x > RIGHT_BOUND + 60) continue;
 
     const attacker = p.ownerSide === 1 ? f1 : f2;
     const defender = p.ownerSide === 1 ? f2 : f1;
 
-    if (!p.hit && match.phase === 'fighting') {
+    if (!p.hit && match.phase === 'fighting' && defender.invulnTimer <= 0) {
       const hitX = Math.abs(p.x - defender.x) < p.radius + 26;
       const hitY = p.subtype === 'thunder_bolt' ? true : Math.abs(p.y - (defender.y - 54)) < p.radius + 44;
 
@@ -656,7 +857,7 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
           effect,
         });
         if (match.phase !== 'fighting') return match.pendingEvents;
-        if (p.subtype !== 'thunder_bolt') continue; // projectile consumed on hit
+        if (p.subtype !== 'thunder_bolt') continue;
       }
     }
 
@@ -667,13 +868,24 @@ export function stepMatch(match, input1 = {}, input2 = {}) {
   return match.pendingEvents;
 }
 
-// Smart arcade AI opponent for solo sparring vs Leaderboard Rival Ghosts
+// Smart MK Arcade AI opponent for solo sparring vs Rival Ghosts & CPU Bots
 export function computeAiInput(match, aiSide = 2, difficulty = 'warrior') {
   const me = match.fighters[aiSide - 1];
   const opp = match.fighters[aiSide === 1 ? 1 : 0];
   const dist = opp.x - me.x;
   const absDist = Math.abs(dist);
-  const inp = { left: false, right: false, jump: false, block: false, punch: false, kick: false, special: false };
+  const dirToOpp = dist >= 0 ? 1 : -1;
+  const inp = {
+    left: false,
+    right: false,
+    jump: false,
+    block: false,
+    down: false,
+    dash: 0,
+    punch: false,
+    kick: false,
+    special: false,
+  };
 
   if (match.phase === 'finish_him' && match.fatalityVictimSide !== aiSide) {
     if (absDist > 160) {
@@ -687,15 +899,25 @@ export function computeAiInput(match, aiSide = 2, difficulty = 'warrior') {
 
   if (match.phase !== 'fighting') return inp;
 
-  const aggression = difficulty === 'master' ? 0.14 : difficulty === 'warrior' ? 0.085 : 0.045;
-  const blockSkill = difficulty === 'master' ? 0.65 : difficulty === 'warrior' ? 0.38 : 0.15;
+  const aggression = difficulty === 'master' ? 0.145 : difficulty === 'warrior' ? 0.09 : 0.048;
+  const blockSkill = difficulty === 'master' ? 0.64 : difficulty === 'warrior' ? 0.38 : 0.16;
 
-  // Dodge or block incoming projectiles
+  // Airborne follow-up kick!
+  if (!me.onGround && absDist < 135 && Math.random() < 0.18) {
+    inp.kick = true;
+    return inp;
+  }
+
+  // Dodge or dash through incoming projectiles
   const incoming = match.projectiles.find(
-    (p) => p.ownerSide !== aiSide && Math.abs(p.x - me.x) < 130
+    (p) => p.ownerSide !== aiSide && Math.abs(p.x - me.x) < 145
   );
   if (incoming) {
-    if (incoming.subtype !== 'thunder_bolt' && Math.random() < blockSkill * 0.45 && me.onGround) {
+    if (me.dashCooldown <= 0 && Math.random() < blockSkill * 0.38 && me.onGround) {
+      inp.dash = dirToOpp;
+      return inp;
+    }
+    if (incoming.subtype !== 'thunder_bolt' && Math.random() < blockSkill * 0.42 && me.onGround) {
       inp.jump = true;
       return inp;
     }
@@ -706,25 +928,51 @@ export function computeAiInput(match, aiSide = 2, difficulty = 'warrior') {
   }
 
   // Block melee if opponent is attacking close
-  if (absDist < 105 && (opp.state === 'punch' || opp.state === 'kick') && Math.random() < blockSkill) {
+  if (
+    absDist < 112 &&
+    (opp.state === 'punch' || opp.state === 'kick' || opp.state === 'uppercut') &&
+    Math.random() < blockSkill
+  ) {
     inp.block = true;
     return inp;
   }
 
+  // Counter-sweep if player is camping in Block!
+  if (absDist < 114 && opp.state === 'block' && me.onGround && Math.random() < aggression * 1.45) {
+    inp.down = true;
+    inp.kick = true;
+    return inp;
+  }
+
+  // Continue 3-hit Punch -> Uppercut combo if already chaining!
+  if (me.punchChainTimer > 12 && absDist < 98 && Math.random() < aggression * 3.8) {
+    inp.punch = true;
+    return inp;
+  }
+
   // Special move at mid/long range when meter ready
-  if (me.superMeter >= 40 && absDist > 130 && absDist < 520 && Math.random() < aggression * 0.45) {
+  if (me.superMeter >= 40 && absDist > 140 && absDist < 580 && Math.random() < aggression * 0.44) {
     inp.special = true;
     return inp;
   }
 
-  // Close range attacks
-  if (absDist < 94) {
+  // Close range attacks (punch combos, kicks, occasional sweep)
+  if (absDist < 100) {
     if (Math.random() < aggression) {
-      if (Math.random() < 0.55) inp.punch = true;
-      else inp.kick = true;
+      const roll = Math.random();
+      if (roll < 0.54) inp.punch = true;
+      else if (roll < 0.82) inp.kick = true;
+      else {
+        inp.down = true;
+        inp.kick = true;
+      }
       return inp;
     }
-    // Slight spacing dance
+    // Tactical backdash or spacing dance
+    if (me.dashCooldown <= 0 && Math.random() < 0.012) {
+      inp.dash = -dirToOpp;
+      return inp;
+    }
     if (Math.sin(match.tick * 0.07) > 0.55) {
       inp.left = dist > 0;
       inp.right = dist < 0;
@@ -732,11 +980,15 @@ export function computeAiInput(match, aiSide = 2, difficulty = 'warrior') {
     return inp;
   }
 
-  // Approach opponent
-  if (absDist >= 94) {
+  // Approach opponent (use forward dash across wide stage!)
+  if (absDist >= 100) {
+    if (absDist > 260 && me.dashCooldown <= 0 && me.onGround && Math.random() < aggression * 0.35) {
+      inp.dash = dirToOpp;
+      return inp;
+    }
     inp.left = dist < 0;
     inp.right = dist > 0;
-    if (absDist < 220 && Math.random() < 0.014 && me.onGround) {
+    if (absDist < 230 && Math.random() < 0.018 && me.onGround) {
       inp.jump = true;
     }
   }

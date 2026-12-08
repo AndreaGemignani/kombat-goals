@@ -1,13 +1,23 @@
 import React, { useRef, useState } from 'react';
 import { triggerHaptic } from '../lib/useIsMobile.js';
 
-// Smooth continuous sliding thumb pad for mobile fighting (slide left <-> right seamlessly,
-// slide UP to jump, slide DOWN to block — never lose control while thumb stays down!)
-export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLIDE', rotated90 = false }) {
+// Smooth continuous sliding thumb pad for mobile fighting:
+// - Slide Left/Right to walk; quick double-flick Left/Right to DASH / BACKDASH!
+// - Slide UP to jump (tap Punch/Kick in air for Flying Air Kick!)
+// - Slide DOWN to block (or hold Down + tap Kick for Low Leg Sweep guard-break!)
+export default function SlidingThumbPad({
+  onMoveChange,
+  onJump,
+  onDash,
+  hintLabel = 'SLIDE',
+  rotated90 = false,
+}) {
   const baseRef = useRef(null);
   const pointerIdRef = useRef(null);
   const jumpArmedRef = useRef(true);
-  const lastMoveRef = useRef({ left: false, right: false, block: false });
+  const lastMoveRef = useRef({ left: false, right: false, block: false, down: false });
+  const lastFlickRef = useRef({ dir: 0, time: 0 });
+  const prevHorizRef = useRef(0);
 
   const [active, setActive] = useState(false);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -15,12 +25,33 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
 
   const MAX_RADIUS = 44;
 
-  const emitIfChanged = (left, right, block) => {
+  const emitIfChanged = (left, right, block, down) => {
     const prev = lastMoveRef.current;
-    if (prev.left !== left || prev.right !== right || prev.block !== block) {
-      lastMoveRef.current = { left, right, block };
-      onMoveChange({ left, right, block });
+    if (
+      prev.left !== left ||
+      prev.right !== right ||
+      prev.block !== block ||
+      prev.down !== down
+    ) {
+      lastMoveRef.current = { left, right, block, down };
+      onMoveChange({ left, right, block, down });
     }
+  };
+
+  const checkDoubleFlickDash = (horizDir) => {
+    // Only trigger when transitioning from neutral -> left/right
+    if (horizDir !== 0 && prevHorizRef.current === 0) {
+      const now = Date.now();
+      const prev = lastFlickRef.current;
+      if (prev.dir === horizDir && now - prev.time < 320) {
+        lastFlickRef.current = { dir: 0, time: 0 };
+        triggerHaptic(14);
+        onDash?.(horizDir);
+      } else {
+        lastFlickRef.current = { dir: horizDir, time: now };
+      }
+    }
+    prevHorizRef.current = horizDir;
   };
 
   const updateFromClientPoint = (clientX, clientY) => {
@@ -47,7 +78,11 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
     const left = dx < -13;
     const right = dx > 13;
     const up = dy < -26;
-    const block = dy > 24 && Math.abs(dx) < 34;
+    const down = dy > 22;
+    const block = down && Math.abs(dx) < 34;
+
+    const horizDir = left && !block ? -1 : right && !block ? 1 : 0;
+    checkDoubleFlickDash(horizDir);
 
     if (up && jumpArmedRef.current) {
       jumpArmedRef.current = false;
@@ -57,15 +92,17 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
       jumpArmedRef.current = true;
     }
 
-    setDirState({ left, right, up, block });
-    emitIfChanged(left && !block, right && !block, block);
+    setDirState({ left, right, up, block: down });
+    emitIfChanged(left && !block, right && !block, block, down);
   };
 
   const handlePointerDown = (e) => {
     e.preventDefault();
     if (pointerIdRef.current !== null) return;
     pointerIdRef.current = e.pointerId;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
     setActive(true);
     triggerHaptic(8);
     updateFromClientPoint(e.clientX, e.clientY);
@@ -80,12 +117,18 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
   const releasePad = (e) => {
     if (pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
     pointerIdRef.current = null;
     jumpArmedRef.current = true;
+    prevHorizRef.current = 0;
     setActive(false);
     setKnob({ x: 0, y: 0 });
     setDirState({ left: false, right: false, up: false, block: false });
-    emitIfChanged(false, false, false);
+    emitIfChanged(false, false, false, false);
   };
 
   return (
@@ -96,6 +139,8 @@ export default function SlidingThumbPad({ onMoveChange, onJump, hintLabel = 'SLI
       onPointerMove={handlePointerMove}
       onPointerUp={releasePad}
       onPointerCancel={releasePad}
+      onLostPointerCapture={releasePad}
+      onContextMenu={(e) => e.preventDefault()}
       role="application"
       aria-label="Arcade Movement Pad"
     >

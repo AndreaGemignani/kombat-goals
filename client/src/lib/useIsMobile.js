@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { triggerTelegramHaptic } from './telegramMiniApp.js';
 
-const MOBILE_QUERY = '(max-width: 860px), (max-height: 520px) and (max-width: 960px)';
+const MOBILE_QUERY = '(max-width: 860px), (max-height: 560px) and (max-width: 1024px)';
 
 export function useIsMobile() {
   const [isMobile, setIsMobile] = useState(() => {
@@ -25,54 +25,99 @@ export function useIsMobile() {
   return isMobile;
 }
 
-// Locks --app-height & --app-width to the REAL visible viewport (fixes Safari/Chrome
-// browser address-bar clipping & jumping so web browser feels 100% identical to native app!)
+const lastViewportMetrics = { w: 0, h: 0, top: -1, left: -1 };
+
+function readExactViewport() {
+  const vv = window.visualViewport;
+  const isStandalone =
+    window.navigator?.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches;
+  const activeTag = document.activeElement?.tagName;
+  const keyboardOpen = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+
+  // In iOS Standalone Home Screen Web App with keyboard closed, innerWidth/innerHeight
+  // match the exact full physical screen (avoiding iOS visualViewport safe-area drift!).
+  const w = Math.round(isStandalone && !keyboardOpen ? window.innerWidth : vv?.width || window.innerWidth);
+  const h = Math.round(isStandalone && !keyboardOpen ? window.innerHeight : vv?.height || window.innerHeight);
+  const top = Math.round(isStandalone && !keyboardOpen ? 0 : vv?.offsetTop || 0);
+  const left = Math.round(isStandalone && !keyboardOpen ? 0 : vv?.offsetLeft || 0);
+  return { w, h, top, left };
+}
+
+export function syncMobileViewportNow(force = false) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const { w, h, top, left } = readExactViewport();
+  const rootStyle = document.documentElement.style;
+
+  // Only mutate CSS custom properties when metrics actually change — prevents iOS Safari
+  // from invalidating scroll-container layout and swallowing button taps right after scrolling!
+  if (force || h !== lastViewportMetrics.h) {
+    lastViewportMetrics.h = h;
+    rootStyle.setProperty('--app-height', `${h}px`);
+  }
+  if (force || w !== lastViewportMetrics.w) {
+    lastViewportMetrics.w = w;
+    rootStyle.setProperty('--app-width', `${w}px`);
+  }
+  if (force || top !== lastViewportMetrics.top) {
+    lastViewportMetrics.top = top;
+    rootStyle.setProperty('--app-offset-top', `${top}px`);
+  }
+  if (force || left !== lastViewportMetrics.left) {
+    lastViewportMetrics.left = left;
+    rootStyle.setProperty('--app-offset-left', `${left}px`);
+  }
+}
+
+// Locks --app-height / --app-width / --app-offset-* to the REAL visible viewport without
+// triggering scroll-reset jumps or swallowed button taps on iOS Safari / Standalone PWA!
 export function useSyncMobileViewport() {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
     let raf = 0;
-    const sync = () => {
+    const scheduleSync = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const vv = window.visualViewport;
-        const h = Math.round(vv?.height || window.innerHeight);
-        const w = Math.round(vv?.width || window.innerWidth);
-        document.documentElement.style.setProperty('--app-height', `${h}px`);
-        document.documentElement.style.setProperty('--app-width', `${w}px`);
-        if (window.scrollY !== 0) {
-          window.scrollTo(0, 0);
-        }
-      });
+      raf = requestAnimationFrame(() => syncMobileViewportNow(false));
     };
 
     const onOrientation = () => {
-      sync();
-      setTimeout(sync, 140);
-      setTimeout(sync, 380);
+      syncMobileViewportNow(true);
+      setTimeout(() => syncMobileViewportNow(true), 120);
+      setTimeout(() => syncMobileViewportNow(true), 360);
     };
 
-    const onFocusOut = () => {
+    // Only reset document scroll when an actual keyboard input blurs (never when tapping buttons!)
+    const onFocusOut = (e) => {
+      const tag = e?.target?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return;
       setTimeout(() => {
-        window.scrollTo(0, 0);
-        sync();
-      }, 100);
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+        syncMobileViewportNow(false);
+      }, 120);
     };
 
-    sync();
-    window.addEventListener('resize', sync);
+    syncMobileViewportNow(true);
+    const onVvScroll = () => {
+      if (document.body.classList.contains('in-battle-mode')) {
+        scheduleSync();
+      }
+    };
+    window.addEventListener('resize', scheduleSync);
     window.addEventListener('orientationchange', onOrientation);
     window.addEventListener('focusout', onFocusOut);
-    window.visualViewport?.addEventListener('resize', sync);
-    window.visualViewport?.addEventListener('scroll', sync);
+    window.visualViewport?.addEventListener('resize', scheduleSync);
+    window.visualViewport?.addEventListener('scroll', onVvScroll);
 
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('resize', sync);
+      window.removeEventListener('resize', scheduleSync);
       window.removeEventListener('orientationchange', onOrientation);
       window.removeEventListener('focusout', onFocusOut);
-      window.visualViewport?.removeEventListener('resize', sync);
-      window.visualViewport?.removeEventListener('scroll', sync);
+      window.visualViewport?.removeEventListener('resize', scheduleSync);
+      window.visualViewport?.removeEventListener('scroll', onVvScroll);
     };
   }, []);
 }
@@ -86,19 +131,24 @@ export function useIsPortraitViewport() {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const check = () => {
-      const vv = window.visualViewport;
-      const w = vv?.width || window.innerWidth;
-      const h = vv?.height || window.innerHeight;
+      const { w, h } = readExactViewport();
       setIsPortrait(h > w);
+    };
+    const onOrientation = () => {
+      check();
+      setTimeout(check, 120);
+      setTimeout(check, 360);
     };
     check();
     window.addEventListener('resize', check);
-    window.addEventListener('orientationchange', check);
+    window.addEventListener('orientationchange', onOrientation);
     window.visualViewport?.addEventListener('resize', check);
+    window.screen?.orientation?.addEventListener?.('change', onOrientation);
     return () => {
       window.removeEventListener('resize', check);
-      window.removeEventListener('orientationchange', check);
+      window.removeEventListener('orientationchange', onOrientation);
       window.visualViewport?.removeEventListener('resize', check);
+      window.screen?.orientation?.removeEventListener?.('change', onOrientation);
     };
   }, []);
 

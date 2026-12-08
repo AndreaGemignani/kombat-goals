@@ -2,13 +2,20 @@ import express from 'express';
 import { db, generateUniquePlayerTag } from './db.js';
 import { createToken, extractToken, hashPassword, verifyPassword, verifyToken } from './auth.js';
 import {
+  acceptPact,
   applyGoalFailure,
+  cancelPact,
   completeGoal,
   createGoal,
+  createPact,
+  deleteGoal,
   failGoal,
+  getArenaRivals,
   getClanFeed,
   getLeaderboard,
+  getPactByCode,
   getUserById,
+  listUserPacts,
   logEvent,
   processExpiredGoals,
   purchaseUpgrade,
@@ -16,6 +23,13 @@ import {
   serializeUser,
   toggleEventReaction,
 } from './gameLogic.js';
+import {
+  getUserPushCount,
+  getVapidPublicKey,
+  removePushSubscription,
+  savePushSubscription,
+  sendPushToUser,
+} from './webPush.js';
 import { ARCHETYPES, DEFAULT_UPGRADES } from '../shared/constants.js';
 import { getTelegramBotStatus } from './telegramBot.js';
 import { getOnlinePlayerCount, getRecentChatMessages } from './pvpServer.js';
@@ -165,10 +179,12 @@ router.post('/goals', requireAuth, async (req, res) => {
   }
 });
 
-// Complete goal
+// Complete goal (supports optional Focus Mode bonus!)
 router.post('/goals/:id/complete', requireAuth, async (req, res) => {
   try {
-    const result = await completeGoal(req.userId, Number(req.params.id));
+    const result = await completeGoal(req.userId, Number(req.params.id), {
+      focusMinutes: req.body?.focusMinutes || 0,
+    });
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -186,18 +202,13 @@ router.post('/goals/:id/fail', requireAuth, async (req, res) => {
   }
 });
 
-// Delete a goal
+// Delete a goal (protected by 15-minute Anti-Escape Lock on active goals!)
 router.delete('/goals/:id', requireAuth, async (req, res) => {
   try {
-    const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [
-      Number(req.params.id),
-      req.userId,
-    ]);
-    if (!goal) return res.status(404).json({ error: 'Obiettivo non trovato.' });
-    await db.run('DELETE FROM goals WHERE id = ?', [goal.id]);
-    res.json({ ok: true });
+    const result = await deleteGoal(req.userId, Number(req.params.id));
+    res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 400).json({ error: err.message });
   }
 });
 
@@ -239,12 +250,122 @@ router.post('/upgrades/buy', requireAuth, async (req, res) => {
   }
 });
 
-// Leaderboard
+// Global Leaderboard — REAL HUMAN PLAYERS ONLY (no CPU bots!)
 router.get('/leaderboard', async (req, res) => {
   try {
     const sortBy = String(req.query.sort || 'kombatScore');
-    const players = await getLeaderboard(sortBy);
+    const players = await getLeaderboard(sortBy, 100);
     res.json({ players });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Arena VS IA sparring list (real players + arcade CPU bots for solo practice)
+router.get('/rivals', async (req, res) => {
+  try {
+    const token = extractToken(req);
+    const payload = verifyToken(token);
+    const rivals = await getArenaRivals(payload?.uid || null);
+    res.json({ rivals });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ============================================================================
+// FRIEND PACTS ("PATTO TRA AMICI" — 1v1 ACCOUNTABILITY CHALLENGES)
+// ============================================================================
+router.get('/pacts', requireAuth, async (req, res) => {
+  try {
+    const pacts = await listUserPacts(req.userId);
+    res.json({ pacts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/pacts/:code', async (req, res) => {
+  try {
+    const pact = await getPactByCode(req.params.code);
+    if (!pact) return res.status(404).json({ error: 'Patto non trovato.' });
+    res.json({ pact });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/pacts', requireAuth, async (req, res) => {
+  try {
+    const pact = await createPact(req.userId, req.body || {});
+    res.status(201).json({ pact });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/pacts/:code/accept', requireAuth, async (req, res) => {
+  try {
+    const pact = await acceptPact(req.userId, req.params.code);
+    res.json({ pact, user: await getUserById(req.userId) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/pacts/:id', requireAuth, async (req, res) => {
+  try {
+    const resObj = await cancelPact(req.userId, Number(req.params.id));
+    res.json(resObj);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ============================================================================
+// WEB PUSH NOTIFICATIONS (VAPID — Android & iOS 16.4+ PWA)
+// ============================================================================
+router.get('/push/vapid-public-key', (_req, res) => {
+  const publicKey = getVapidPublicKey();
+  res.json({ enabled: Boolean(publicKey), publicKey });
+});
+
+router.get('/push/status', requireAuth, async (req, res) => {
+  try {
+    const count = await getUserPushCount(req.userId);
+    res.json({ subscribed: count > 0, count, publicKey: getVapidPublicKey() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/push/subscribe', requireAuth, async (req, res) => {
+  try {
+    await savePushSubscription(req.userId, req.body?.subscription || req.body);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/push/unsubscribe', requireAuth, async (req, res) => {
+  try {
+    await removePushSubscription(req.userId, req.body?.endpoint || null);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/push/test', requireAuth, async (req, res) => {
+  try {
+    const out = await sendPushToUser(req.userId, {
+      title: '🔔 NOTIFICHE KOMBAT GOALS ATTIVE!',
+      body: 'Ti avviseremo prima delle scadenze, sulle sfide e sui Patti tra amici!',
+      url: '/',
+      tag: 'kg-test-push',
+    });
+    res.json({ ok: true, sent: out.sent });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -299,12 +420,13 @@ router.get('/players/:id', async (req, res) => {
   }
 });
 
-// Record offline (vs CPU / Local 2P) match result
+// Record offline (vs CPU / Local 2P) match result — NEVER inflates real Live PvP rank!
 router.post('/matches', requireAuth, async (req, res) => {
   try {
     const body = req.body || {};
+    const safeMode = body.mode === 'local_2p' ? 'local_2p' : 'vs_ai';
     await recordMatchResult({
-      mode: body.mode || 'vs_ai',
+      mode: safeMode,
       stage: body.stage || 'neon_pit',
       p1Id: req.userId,
       p1Name: body.p1Name || 'PLAYER 1',
@@ -316,6 +438,7 @@ router.post('/matches', requireAuth, async (req, res) => {
       p1Rounds: Number(body.p1Rounds || 0),
       p2Rounds: Number(body.p2Rounds || 0),
       fatality: Boolean(body.fatality),
+      serverAuthoritative: false,
     });
     res.json({ ok: true, user: await getUserById(req.userId) });
   } catch (err) {

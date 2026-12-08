@@ -147,6 +147,8 @@ const SQLITE_SCHEMA = [
     downgrade_count INTEGER NOT NULL DEFAULT 0,
     pvp_wins INTEGER NOT NULL DEFAULT 0,
     pvp_losses INTEGER NOT NULL DEFAULT 0,
+    cpu_wins INTEGER NOT NULL DEFAULT 0,
+    cpu_losses INTEGER NOT NULL DEFAULT 0,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -164,6 +166,7 @@ const SQLITE_SCHEMA = [
     penalty_points INTEGER NOT NULL,
     due_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    notified_expiring INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -222,6 +225,40 @@ const SQLITE_SCHEMA = [
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_global_chat_id ON global_chat_messages(id DESC)`,
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS friend_pacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    creator_id INTEGER NOT NULL,
+    challenger_id INTEGER,
+    title TEXT NOT NULL,
+    target_goals INTEGER NOT NULL DEFAULT 5,
+    stake_kp INTEGER NOT NULL DEFAULT 100,
+    duration_days INTEGER NOT NULL DEFAULT 7,
+    creator_progress INTEGER NOT NULL DEFAULT 0,
+    challenger_progress INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    winner_id INTEGER,
+    ends_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    settled_at TEXT,
+    FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (challenger_id) REFERENCES users(id) ON DELETE SET NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pacts_status ON friend_pacts(status, ends_at)`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -243,6 +280,8 @@ const POSTGRES_SCHEMA = [
     downgrade_count INTEGER NOT NULL DEFAULT 0,
     pvp_wins INTEGER NOT NULL DEFAULT 0,
     pvp_losses INTEGER NOT NULL DEFAULT 0,
+    cpu_wins INTEGER NOT NULL DEFAULT 0,
+    cpu_losses INTEGER NOT NULL DEFAULT 0,
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -260,6 +299,7 @@ const POSTGRES_SCHEMA = [
     penalty_points INTEGER NOT NULL,
     due_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    notified_expiring INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     failed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -313,6 +353,37 @@ const POSTGRES_SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_global_chat_id ON global_chat_messages(id DESC)`,
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS friend_pacts (
+    id SERIAL PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    challenger_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    target_goals INTEGER NOT NULL DEFAULT 5,
+    stake_kp INTEGER NOT NULL DEFAULT 100,
+    duration_days INTEGER NOT NULL DEFAULT 7,
+    creator_progress INTEGER NOT NULL DEFAULT 0,
+    challenger_progress INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    winner_id INTEGER,
+    ends_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
+    settled_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pacts_status ON friend_pacts(status, ends_at)`,
 ];
 
 const TAG_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -340,13 +411,26 @@ export async function initDb() {
     await db.run(stmt);
   }
 
-  // Safe migration for existing SQLite / Neon PostgreSQL databases missing player_tag
+  // Safe migrations for existing SQLite / Neon PostgreSQL databases
   if (USE_POSTGRES) {
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS player_tag TEXT');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS cpu_wins INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS cpu_losses INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS notified_expiring INTEGER NOT NULL DEFAULT 0');
   } else {
-    const cols = await db.all('PRAGMA table_info(users)');
-    if (!cols.some((c) => c.name === 'player_tag')) {
+    const userCols = await db.all('PRAGMA table_info(users)');
+    if (!userCols.some((c) => c.name === 'player_tag')) {
       await db.run('ALTER TABLE users ADD COLUMN player_tag TEXT');
+    }
+    if (!userCols.some((c) => c.name === 'cpu_wins')) {
+      await db.run('ALTER TABLE users ADD COLUMN cpu_wins INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!userCols.some((c) => c.name === 'cpu_losses')) {
+      await db.run('ALTER TABLE users ADD COLUMN cpu_losses INTEGER NOT NULL DEFAULT 0');
+    }
+    const goalCols = await db.all('PRAGMA table_info(goals)');
+    if (!goalCols.some((c) => c.name === 'notified_expiring')) {
+      await db.run('ALTER TABLE goals ADD COLUMN notified_expiring INTEGER NOT NULL DEFAULT 0');
     }
   }
   await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_player_tag ON users(player_tag)');

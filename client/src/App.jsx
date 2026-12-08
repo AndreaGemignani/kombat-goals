@@ -8,6 +8,13 @@ import {
   useLiveSocket,
 } from './lib/liveSocket.js';
 import { LangToggleButton, useI18n } from './lib/i18n.jsx';
+import {
+  getCurrentPushSubscription,
+  sendTestWebPush,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+} from './lib/pushClient.js';
+import { shareStoryCard } from './lib/shareCard.js';
 import { sfx } from './lib/sound.js';
 import { triggerHaptic, useIsMobile, useSyncMobileViewport } from './lib/useIsMobile.js';
 import AuthScreen from './components/AuthScreen.jsx';
@@ -15,6 +22,8 @@ import MobileHomeLobby from './components/MobileHomeLobby.jsx';
 import DashboardGoals from './components/DashboardGoals.jsx';
 import DojoUpgrades from './components/DojoUpgrades.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
+import { PactInviteModal } from './components/FriendPactsPanel.jsx';
+import FocusModeModal from './components/FocusModeModal.jsx';
 import ArenaPvP from './components/ArenaPvP.jsx';
 import RulesModal from './components/RulesModal.jsx';
 import GoalActionOverlay from './components/GoalActionOverlay.jsx';
@@ -32,6 +41,16 @@ function readInitialRoomParam() {
   }
 }
 
+function readInitialPactParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get('pact') || '').trim().toUpperCase();
+    return code || null;
+  } catch {
+    return null;
+  }
+}
+
 function readInitialArenaModeParam() {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -43,7 +62,7 @@ function readInitialArenaModeParam() {
 }
 
 export default function App() {
-  const { t, formatDowngrade, translateError } = useI18n();
+  const { lang, t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
   useSyncMobileViewport();
 
@@ -54,12 +73,18 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(() => (isMobile ? 'home' : 'goals'));
   const [pendingRival, setPendingRival] = useState(null);
   const [pendingRoomCode, setPendingRoomCode] = useState(readInitialRoomParam);
+  const [pendingPactCode, setPendingPactCode] = useState(readInitialPactParam);
+  const [pendingClanView, setPendingClanView] = useState(null);
   const [pendingArenaMode, setPendingArenaMode] = useState(readInitialArenaModeParam);
   const [openCreateSignal, setOpenCreateSignal] = useState(0);
   const [busyHomeGoalId, setBusyHomeGoalId] = useState(null);
+  const [focusGoal, setFocusGoal] = useState(null);
   const [goalActionFx, setGoalActionFx] = useState(null);
   const [scanlines, setScanlines] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(() => sfx.isMusicMuted());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showMobileSettings, setShowMobileSettings] = useState(false);
   const [inArenaMatch, setInArenaMatch] = useState(false);
@@ -83,7 +108,7 @@ export default function App() {
     }
   }, [isMobile, activeTab]);
 
-  // Deep-link ?room=MK-XXXX or ?mode=pvp auto-jump to Live PvP Arena once logged in!
+  // Deep-link ?room=MK-XXXX or ?mode=pvp or ?pact=PT-XXXX
   useEffect(() => {
     if (user && (pendingRoomCode || pendingArenaMode === 'pvp_online')) {
       setActiveTab('arena');
@@ -93,8 +118,23 @@ export default function App() {
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {}
+    } else if (user && pendingPactCode) {
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {}
     }
-  }, [user, pendingRoomCode, pendingArenaMode, notify, t]);
+  }, [user, pendingRoomCode, pendingArenaMode, pendingPactCode, notify, t]);
+
+  // Check current browser Web Push subscription status once authenticated
+  useEffect(() => {
+    if (!user) {
+      setPushSubscribed(false);
+      return;
+    }
+    getCurrentPushSubscription()
+      .then((sub) => setPushSubscribed(Boolean(sub)))
+      .catch(() => setPushSubscribed(false));
+  }, [user]);
 
   const loadSessionData = useCallback(async () => {
     const token = getStoredToken();
@@ -160,18 +200,19 @@ export default function App() {
     }
   };
 
-  const handleCompleteFromHome = async (goal) => {
+  const handleCompleteFromHome = async (goal, extraBody = {}) => {
     setBusyHomeGoalId(goal.id);
     try {
-      const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST' });
+      const res = await apiRequest(`/goals/${goal.id}/complete`, { method: 'POST', body: extraBody });
       sfx.goalComplete();
       triggerHaptic(28);
       setUser(res.user);
       setGoals((prev) => prev.map((g) => (g.id === goal.id ? res.goal : g)));
+      const focusTag = res.focusBonus > 0 ? ` • 📖 +${res.focusBonus} FOCUS!` : '';
       setGoalActionFx({
         kind: 'complete',
         banner: t.goalCompletedTitle,
-        deltaText: `+${res.earnedPoints} KP • 🔥 STREAK ${res.user.streak}`,
+        deltaText: `+${res.earnedPoints} KP${focusTag} • 🔥 STREAK ${res.user.streak}`,
         subText: goal.title,
       });
       loadSessionData();
@@ -179,6 +220,66 @@ export default function App() {
       notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
     } finally {
       setBusyHomeGoalId(null);
+    }
+  };
+
+  const toggleMusicMute = () => {
+    const next = !musicMuted;
+    setMusicMuted(next);
+    sfx.setMusicMuted(next);
+    sfx.click();
+  };
+
+  const handleTogglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (pushSubscribed) {
+        await unsubscribeFromWebPush();
+        setPushSubscribed(false);
+        sfx.click();
+        notify({ tone: 'cyan', title: t.mPushDisabledTitle, body: t.mPushDisabledBody });
+      } else {
+        await subscribeToWebPush();
+        setPushSubscribed(true);
+        sfx.coin();
+        triggerHaptic(18);
+        notify({ tone: 'green', title: t.mPushEnabledTitle, body: t.mPushEnabledBody });
+      }
+    } catch (err) {
+      sfx.downgrade();
+      notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    try {
+      await sendTestWebPush();
+      sfx.coin();
+      notify({ tone: 'cyan', title: t.mPushTestSentTitle, body: t.mPushTestSentBody });
+    } catch (err) {
+      notify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    }
+  };
+
+  const handleShareProfileCard = async () => {
+    if (!user) return;
+    sfx.click();
+    triggerHaptic(14);
+    try {
+      const res = await shareStoryCard({
+        kind: 'profile',
+        user,
+        subheadline: `${user.pvpWins}W-${user.pvpLosses}L PvP • ${user.goalsCompleted} Goals`,
+        lang,
+      });
+      if (res.method === 'download') {
+        notify({ tone: 'cyan', title: t.mStorySavedTitle, body: t.mStorySavedBody });
+      }
+    } catch (err) {
+      notify({ tone: 'red', title: t.errorTitle, body: err.message });
     }
   };
 
@@ -406,6 +507,7 @@ export default function App() {
                   goals={goals}
                   busyGoalId={busyHomeGoalId}
                   onCompleteGoal={handleCompleteFromHome}
+                  onStartFocus={(g) => setFocusGoal(g)}
                   onOpenNewGoal={() => {
                     setActiveTab('goals');
                     setOpenCreateSignal((n) => n + 1);
@@ -416,6 +518,7 @@ export default function App() {
                     setPendingArenaMode('pvp_online');
                     setActiveTab('arena');
                   }}
+                  onNotify={notify}
                 />
               )}
 
@@ -431,6 +534,7 @@ export default function App() {
                   }}
                   onNotify={notify}
                   onGoalActionFx={setGoalActionFx}
+                  onStartFocus={(g) => setFocusGoal(g)}
                 />
               )}
 
@@ -462,7 +566,14 @@ export default function App() {
               )}
 
               {activeTab === 'leaderboard' && (
-                <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} onNotify={notify} />
+                <Leaderboard
+                  currentUser={user}
+                  initialViewMode={pendingClanView}
+                  onClearInitialViewMode={() => setPendingClanView(null)}
+                  onChallengeRival={handleChallengeRival}
+                  onNotify={notify}
+                  onRefreshUser={loadSessionData}
+                />
               )}
             </main>
 
@@ -606,6 +717,59 @@ export default function App() {
                     padding: '10px 12px',
                   }}
                 >
+                  <span style={{ fontSize: '0.72rem', color: '#e2e8f0' }}>{t.mMusicLabel}</span>
+                  <button type="button" className="btn-arcade btn-sm" onClick={toggleMusicMute}>
+                    {musicMuted ? t.mMusicOff : t.mMusicOn}
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: '#080412',
+                    border: '1px solid #36235e',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <span style={{ fontSize: '0.72rem', color: '#e2e8f0' }}>{t.mPushLabel}</span>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <button
+                      type="button"
+                      className={`btn-arcade btn-sm ${pushSubscribed ? 'btn-green' : 'btn-gold'}`}
+                      disabled={pushBusy}
+                      onClick={handleTogglePush}
+                    >
+                      {pushSubscribed ? t.mPushOnBtn : t.mPushOffBtn}
+                    </button>
+                    {pushSubscribed && (
+                      <button type="button" className="btn-arcade btn-sm" onClick={handleTestPush}>
+                        {t.mPushTestBtn}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-arcade btn-pink btn-sm"
+                  onClick={handleShareProfileCard}
+                >
+                  {t.mStoryCardSettingsBtn}
+                </button>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    background: '#080412',
+                    border: '1px solid #36235e',
+                    padding: '10px 12px',
+                  }}
+                >
                   <span style={{ fontSize: '0.72rem', color: '#e2e8f0' }}>{t.mCrtLabel}</span>
                   <button type="button" className="btn-arcade btn-sm" onClick={() => setScanlines((v) => !v)}>
                     📺 {scanlines ? 'ON' : 'OFF'}
@@ -634,8 +798,29 @@ export default function App() {
           </div>
         )}
 
+        {focusGoal && user && (
+          <FocusModeModal
+            user={user}
+            goal={focusGoal}
+            onCompleteGoal={handleCompleteFromHome}
+            onClose={() => setFocusGoal(null)}
+          />
+        )}
+        {pendingPactCode && user && (
+          <PactInviteModal
+            code={pendingPactCode}
+            currentUser={user}
+            onAccepted={() => {
+              setPendingClanView('pacts');
+              setActiveTab('leaderboard');
+              loadSessionData();
+            }}
+            onClose={() => setPendingPactCode(null)}
+            onNotify={notify}
+          />
+        )}
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
-        <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings} />
+        <InstallAppCoach hidden={inArenaMatch || showRules || showMobileSettings || Boolean(focusGoal)} />
       </div>
     );
   }
@@ -726,6 +911,31 @@ export default function App() {
               <button
                 type="button"
                 className="btn-arcade btn-sm"
+                onClick={toggleMusicMute}
+                title={t.mMusicLabel}
+              >
+                {musicMuted ? t.mMusicOff : t.mMusicOn}
+              </button>
+              <button
+                type="button"
+                className={`btn-arcade btn-sm ${pushSubscribed ? 'btn-green' : ''}`}
+                disabled={pushBusy}
+                onClick={handleTogglePush}
+                title={t.mPushLabel}
+              >
+                {pushSubscribed ? t.mPushOnBtn : t.mPushOffBtn}
+              </button>
+              <button
+                type="button"
+                className="btn-arcade btn-pink btn-sm"
+                onClick={handleShareProfileCard}
+                title={t.mStoryCardSettingsBtn}
+              >
+                📤 {t.mStoryBtnShort}
+              </button>
+              <button
+                type="button"
+                className="btn-arcade btn-sm"
                 onClick={() => setScanlines((v) => !v)}
                 title={t.crtTitle}
               >
@@ -781,6 +991,7 @@ export default function App() {
                   loadSessionData();
                 }}
                 onNotify={notify}
+                onStartFocus={(g) => setFocusGoal(g)}
               />
             )}
 
@@ -812,10 +1023,38 @@ export default function App() {
             )}
 
             {activeTab === 'leaderboard' && (
-              <Leaderboard currentUser={user} onChallengeRival={handleChallengeRival} onNotify={notify} />
+              <Leaderboard
+                currentUser={user}
+                initialViewMode={pendingClanView}
+                onClearInitialViewMode={() => setPendingClanView(null)}
+                onChallengeRival={handleChallengeRival}
+                onNotify={notify}
+                onRefreshUser={loadSessionData}
+              />
             )}
           </main>
         </div>
+      )}
+      {focusGoal && user && (
+        <FocusModeModal
+          user={user}
+          goal={focusGoal}
+          onCompleteGoal={handleCompleteFromHome}
+          onClose={() => setFocusGoal(null)}
+        />
+      )}
+      {pendingPactCode && user && (
+        <PactInviteModal
+          code={pendingPactCode}
+          currentUser={user}
+          onAccepted={() => {
+            setPendingClanView('pacts');
+            setActiveTab('leaderboard');
+            loadSessionData();
+          }}
+          onClose={() => setPendingPactCode(null)}
+          onNotify={notify}
+        />
       )}
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
     </div>

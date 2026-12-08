@@ -180,7 +180,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
                     }}
                   />
                 </div>
-                <span style={{ color: row.delta > 0 ? '#39ff14' : row.color, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                <span style={{ color: row.delta > 0 ? '#39ff14' : row.color, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {row.delta > 0 ? `${row.val}+${row.delta}` : row.val}
                 </span>
               </div>

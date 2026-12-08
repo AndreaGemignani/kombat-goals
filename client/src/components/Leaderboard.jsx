@@ -6,13 +6,21 @@ import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
 import GlobalChat from './GlobalChat.jsx';
+import FriendPactsPanel from './FriendPactsPanel.jsx';
 import PlayerProfileModal from './PlayerProfileModal.jsx';
 
-export default function Leaderboard({ currentUser, onChallengeRival, onNotify }) {
+export default function Leaderboard({
+  currentUser,
+  initialViewMode = null,
+  onClearInitialViewMode,
+  onChallengeRival,
+  onNotify,
+  onRefreshUser,
+}) {
   const { t, localizeEvent } = useI18n();
   const isMobile = useIsMobile();
 
-  const [viewMode, setViewMode] = useState('chat'); // chat | rankings | feed
+  const [viewMode, setViewMode] = useState(initialViewMode || 'chat'); // chat | pacts | rankings | feed
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
   const [feed, setFeed] = useState([]);
@@ -47,6 +55,13 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (initialViewMode) {
+      setViewMode(initialViewMode);
+      onClearInitialViewMode?.();
+    }
+  }, [initialViewMode, onClearInitialViewMode]);
 
   useEffect(() => {
     if (viewMode === 'rankings') loadLeaderboard(sortBy);
@@ -312,12 +327,12 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* Top 3-Tab Switcher: GLOBAL CHAT | RANKINGS | FEED */}
-        <div className="m-seg-bar" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+        {/* Top 4-Tab Switcher: GLOBAL CHAT | FRIEND PACTS | RANKINGS | FEED */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'chat' ? 'active-cyan' : ''}`}
-            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
+            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setViewMode('chat');
@@ -327,30 +342,45 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
           </button>
           <button
             type="button"
+            className={`m-seg-btn ${viewMode === 'pacts' ? 'active-gold' : ''}`}
+            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
+            onClick={() => {
+              sfx.click();
+              setViewMode('pacts');
+            }}
+          >
+            {t.mClanTabPacts}
+          </button>
+          <button
+            type="button"
             className={`m-seg-btn ${viewMode === 'rankings' ? 'active-gold' : ''}`}
-            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
+            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setViewMode('rankings');
             }}
           >
-            {t.mClanTabRank}
+            🏆 RANK
           </button>
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'feed' ? 'active-pink' : ''}`}
-            style={{ fontSize: '0.48rem', padding: '7px 4px' }}
+            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
             onClick={() => {
               sfx.click();
               setViewMode('feed');
             }}
           >
-            {t.mClanTabFeed}
+            📢 FEED
           </button>
         </div>
 
         {viewMode === 'chat' ? (
           <GlobalChat currentUser={currentUser} onNotify={onNotify} onInspectPlayer={openProfile} />
+        ) : viewMode === 'pacts' ? (
+          <div className="m-scroll-area">
+            <FriendPactsPanel currentUser={currentUser} onNotify={onNotify} onRefreshUser={onRefreshUser} />
+          </div>
         ) : (
           <>
             {viewMode === 'rankings' && (
@@ -458,9 +488,6 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
                             {isMe && (
                               <span style={{ fontSize: '0.48rem', color: '#ff2a85', flexShrink: 0 }}>• {t.youBadge}</span>
                             )}
-                            {p.isBot && (
-                              <span style={{ fontSize: '0.48rem', color: '#64748b', flexShrink: 0 }}>CPU</span>
-                            )}
                           </div>
                           <div style={{ fontSize: '0.52rem', color: '#94a3b8', display: 'flex', gap: 6 }}>
                             <span style={{ color: p.stats.rank.color }}>{p.stats.rank.badge}</span>
@@ -538,6 +565,16 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
             </button>
             <button
               type="button"
+              className={`btn-arcade btn-sm ${viewMode === 'pacts' ? 'btn-gold' : ''}`}
+              onClick={() => {
+                sfx.click();
+                setViewMode('pacts');
+              }}
+            >
+              {t.mClanTabPacts}
+            </button>
+            <button
+              type="button"
               className={`btn-arcade btn-sm ${viewMode === 'rankings' ? 'btn-gold' : ''}`}
               onClick={() => {
                 sfx.click();
@@ -561,6 +598,8 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
 
         {viewMode === 'chat' ? (
           <GlobalChat currentUser={currentUser} onNotify={onNotify} onInspectPlayer={openProfile} />
+        ) : viewMode === 'pacts' ? (
+          <FriendPactsPanel currentUser={currentUser} onNotify={onNotify} onRefreshUser={onRefreshUser} />
         ) : viewMode === 'feed' ? (
           renderFeedList()
         ) : (
@@ -638,7 +677,6 @@ export default function Leaderboard({ currentUser, onChallengeRival, onNotify })
                               <div>
                                 <div style={{ fontWeight: 700, color: isMe ? '#ff2a85' : '#fff', fontSize: '0.76rem' }}>
                                   {p.displayName} {isMe && <span className="pixel-badge" style={{ color: '#ff2a85' }}>{t.youBadge}</span>}
-                                  {p.isBot && <span className="pixel-badge" style={{ color: '#94a3b8', marginLeft: 5 }}>CPU</span>}
                                 </div>
                                 <div style={{ fontSize: '0.6rem', color: arch.primaryColor }}>
                                   {arch.name}

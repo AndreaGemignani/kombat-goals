@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ARCHETYPES, GEAR_UPGRADES, GOAL_CATEGORIES, GOAL_DIFFICULTIES, RANK_TIERS } from '@shared/constants.js';
 import { useI18n } from '../lib/i18n.jsx';
+import { shareStoryCard } from '../lib/shareCard.js';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic } from '../lib/useIsMobile.js';
 import FighterPreview from '../game/FighterPreview.jsx';
@@ -12,12 +13,14 @@ export default function MobileHomeLobby({
   goals,
   busyGoalId,
   onCompleteGoal,
+  onStartFocus,
   onOpenNewGoal,
   onOpenAllGoals,
   onOpenDojo,
   onChallengeFriend,
+  onNotify,
 }) {
-  const { t, localizeArchetype, localizeCategory, localizeDifficulty, localizeGearUpgrade } = useI18n();
+  const { lang, t, localizeArchetype, localizeCategory, localizeDifficulty, localizeGearUpgrade } = useI18n();
   const [pose, setPose] = useState('idle');
 
   const arch = localizeArchetype(ARCHETYPES[user.archetype] || ARCHETYPES.scorch_wraith);
@@ -120,10 +123,42 @@ export default function MobileHomeLobby({
             minHeight: 0,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', flexShrink: 0 }}>
-            <span className="pixel-badge" style={{ color: arch.primaryColor, fontSize: '0.46rem' }}>
-              {arch.name}
-            </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', flexShrink: 0, gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span className="pixel-badge" style={{ color: arch.primaryColor, fontSize: '0.46rem' }}>
+                {arch.name}
+              </span>
+              <button
+                type="button"
+                className="pixel-badge"
+                style={{
+                  color: '#00f0ff',
+                  background: 'rgba(8,4,18,0.85)',
+                  fontSize: '0.42rem',
+                  cursor: 'pointer',
+                }}
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  sfx.click();
+                  triggerHaptic(14);
+                  try {
+                    const res = await shareStoryCard({
+                      kind: 'profile',
+                      user,
+                      subheadline: `${arch.name} • ${user.pvpWins}W-${user.pvpLosses}L PvP`,
+                      lang,
+                    });
+                    if (res.method === 'download') {
+                      onNotify?.({ tone: 'cyan', title: t.mStorySavedTitle, body: t.mStorySavedBody });
+                    }
+                  } catch (err) {
+                    onNotify?.({ tone: 'red', title: t.errorTitle, body: err.message });
+                  }
+                }}
+              >
+                📤 {t.mStoryBtnShort}
+              </button>
+            </div>
             {nextGear ? (
               <button
                 type="button"
@@ -245,13 +280,30 @@ export default function MobileHomeLobby({
                       <span style={{ color: diff.color }}>{diff.label}</span>
                     </div>
                   </div>
-                  <HoldFinishButton
-                    label={`⚡ +${goal.reward_points}`}
-                    chargingLabel="⚡..."
-                    disabled={busyGoalId === goal.id}
-                    onComplete={() => onCompleteGoal(goal)}
-                    style={{ padding: '7px 9px', fontSize: '0.5rem', flexShrink: 0 }}
-                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                    {onStartFocus && (
+                      <button
+                        type="button"
+                        className="btn-arcade btn-sm"
+                        style={{ padding: '7px 7px', fontSize: '0.62rem', borderColor: '#00f0ff', color: '#00f0ff' }}
+                        disabled={busyGoalId === goal.id}
+                        onClick={() => {
+                          sfx.click();
+                          onStartFocus(goal);
+                        }}
+                        title={t.mFocusTitle}
+                      >
+                        📖
+                      </button>
+                    )}
+                    <HoldFinishButton
+                      label={`⚡ +${goal.reward_points}`}
+                      chargingLabel="⚡..."
+                      disabled={busyGoalId === goal.id}
+                      onComplete={() => onCompleteGoal(goal)}
+                      style={{ padding: '7px 9px', fontSize: '0.5rem', flexShrink: 0 }}
+                    />
+                  </div>
                 </div>
               );
             })}

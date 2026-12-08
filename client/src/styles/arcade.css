@@ -147,18 +147,14 @@ body {
   background: linear-gradient(180deg, #1b1236, #0d081d);
   color: var(--neon-cyan);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
   box-shadow: 3px 3px 0 #04020a, 0 0 12px rgba(0, 240, 255, 0.25);
   transition: transform 0.08s ease, box-shadow 0.12s ease, background 0.12s ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-}
-
-.btn-arcade:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
-  background: linear-gradient(180deg, #271a4d, #130b29);
-  box-shadow: 4px 4px 0 #04020a, 0 0 18px rgba(0, 240, 255, 0.5);
 }
 
 .btn-arcade:active:not(:disabled) {
@@ -177,20 +173,12 @@ body {
   background: linear-gradient(180deg, #b8155a, #690934);
   box-shadow: 3px 3px 0 #04020a, 0 0 14px rgba(255, 42, 133, 0.45);
 }
-.btn-pink:hover:not(:disabled) {
-  background: linear-gradient(180deg, #e01d70, #8a0d45);
-  box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(255, 42, 133, 0.7);
-}
 
 .btn-gold {
   border-color: var(--neon-gold);
   color: #130a00;
   background: linear-gradient(180deg, #ffe047, #d69600);
   box-shadow: 3px 3px 0 #04020a, 0 0 14px rgba(255, 208, 0, 0.45);
-}
-.btn-gold:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ffeb7a, #f0ae00);
-  box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(255, 208, 0, 0.75);
 }
 
 .btn-green {
@@ -199,10 +187,6 @@ body {
   background: linear-gradient(180deg, #52ff33, #17a800);
   box-shadow: 3px 3px 0 #04020a, 0 0 14px rgba(57, 255, 20, 0.45);
 }
-.btn-green:hover:not(:disabled) {
-  background: linear-gradient(180deg, #7aff63, #24c900);
-  box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(57, 255, 20, 0.75);
-}
 
 .btn-red {
   border-color: var(--neon-red);
@@ -210,9 +194,30 @@ body {
   background: linear-gradient(180deg, #b8112a, #630614);
   box-shadow: 3px 3px 0 #04020a, 0 0 12px rgba(255, 30, 60, 0.4);
 }
-.btn-red:hover:not(:disabled) {
-  background: linear-gradient(180deg, #de1836, #87091b);
-  box-shadow: 4px 4px 0 #04020a, 0 0 20px rgba(255, 30, 60, 0.7);
+
+/* Hover-only styles guarded so iOS touch devices NEVER swallow the first tap into sticky :hover! */
+@media (hover: hover) and (pointer: fine) {
+  .btn-arcade:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    background: linear-gradient(180deg, #271a4d, #130b29);
+    box-shadow: 4px 4px 0 #04020a, 0 0 18px rgba(0, 240, 255, 0.5);
+  }
+  .btn-pink:hover:not(:disabled) {
+    background: linear-gradient(180deg, #e01d70, #8a0d45);
+    box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(255, 42, 133, 0.7);
+  }
+  .btn-gold:hover:not(:disabled) {
+    background: linear-gradient(180deg, #ffeb7a, #f0ae00);
+    box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(255, 208, 0, 0.75);
+  }
+  .btn-green:hover:not(:disabled) {
+    background: linear-gradient(180deg, #7aff63, #24c900);
+    box-shadow: 4px 4px 0 #04020a, 0 0 22px rgba(57, 255, 20, 0.75);
+  }
+  .btn-red:hover:not(:disabled) {
+    background: linear-gradient(180deg, #de1836, #87091b);
+    box-shadow: 4px 4px 0 #04020a, 0 0 20px rgba(255, 30, 60, 0.7);
+  }
 }
 
 .btn-sm {
@@ -379,9 +384,11 @@ body {
   gap: 6px;
 }
 
-.char-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--neon-cyan);
+@media (hover: hover) and (pointer: fine) {
+  .char-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--neon-cyan);
+  }
 }
 
 .char-card.selected {
@@ -427,8 +434,10 @@ body {
   transition: border-color 0.12s;
 }
 
-.goal-card:hover {
-  border-color: #543794;
+@media (hover: hover) and (pointer: fine) {
+  .goal-card:hover {
+    border-color: #543794;
+  }
 }
 
 .goal-card.completed {

@@ -1,11 +1,20 @@
 import { ARENA_STAGES, ARCHETYPES } from '@shared/constants.js';
-import { ARENA_H, ARENA_W, FPS, GROUND_Y } from '@shared/combatCore.js';
+import {
+  ARENA_H,
+  ARENA_W,
+  FPS,
+  GROUND_Y,
+  LEFT_BOUND,
+  RIGHT_BOUND,
+  WORLD_W,
+} from '@shared/combatCore.js';
 import { drawPixelFighter } from './pixelSprites.js';
 
 export class ArenaFxState {
   constructor() {
     this.particles = [];
     this.floatingTexts = [];
+    this.afterimages = [];
     this.shake = 0;
     this.drainHp = [1, 1]; // normalized delayed damage bars for P1 & P2
   }
@@ -34,16 +43,34 @@ export class ArenaFxState {
       text,
       color,
       scale,
-      life: 48,
-      maxLife: 48,
+      life: 52,
+      maxLife: 52,
+    });
+  }
+
+  spawnAfterimage(x, y, facing, archetype, color) {
+    this.afterimages.push({
+      x,
+      y,
+      facing,
+      archetype,
+      color,
+      life: 14,
+      maxLife: 14,
     });
   }
 
   processEvents(events = [], sfx = null) {
     for (const ev of events) {
       if (ev.type === 'hit') {
-        this.spawnHitParticles(ev.x, ev.y, ev.blocked ? '#00f0ff' : ev.color, ev.heavy ? 20 : 11, ev.heavy ? 7 : 4.8);
-        this.shake = Math.max(this.shake, ev.heavy || ev.crit ? 9 : 4);
+        this.spawnHitParticles(
+          ev.x,
+          ev.y,
+          ev.blocked ? '#00f0ff' : ev.color,
+          ev.heavy ? 22 : 12,
+          ev.heavy ? 7.4 : 4.8
+        );
+        this.shake = Math.max(this.shake, ev.heavy || ev.crit ? 10 : 4);
         const label = ev.blocked ? `BLOCK -${ev.damage}` : ev.crit ? `CRIT! -${ev.damage}` : `-${ev.damage}`;
         this.addFloatingText(
           ev.x,
@@ -52,34 +79,66 @@ export class ArenaFxState {
           ev.blocked ? '#00f0ff' : ev.crit ? '#ffd000' : '#ff2a85',
           ev.crit ? 1.25 : 1
         );
-        if (ev.combo >= 2) {
+        if (ev.callout) {
+          this.addFloatingText(ev.x, ev.y - 44, ev.callout, '#ffd000', 1.18);
+        } else if (ev.combo >= 2) {
           this.addFloatingText(ev.x, ev.y - 42, `${ev.combo} HIT COMBO!`, '#39ff14', 1.15);
         }
         if (sfx) {
           if (ev.blocked) sfx.block();
+          else if (ev.callout === 'UPPERCUT!') sfx.uppercut?.();
+          else if (ev.callout === 'SWEEP!' || ev.callout === 'GUARD BREAK!') sfx.sweep?.();
           else if (ev.heavy) sfx.kick();
           else sfx.punch();
         }
+      } else if (ev.type === 'dash') {
+        const arch = ARCHETYPES[ev.archetype] || ARCHETYPES.scorch_wraith;
+        this.spawnAfterimage(ev.x, ev.y, ev.facing, ev.archetype, arch.primaryColor);
+        this.spawnHitParticles(ev.x, ev.y - 26, arch.accentColor || '#00f0ff', 7, 3.6);
+        if (sfx) sfx.dash?.();
+      } else if (ev.type === 'sweep') {
+        if (sfx) sfx.sweep?.();
+      } else if (ev.type === 'uppercut') {
+        this.spawnHitParticles(ev.x, ev.y, '#ffd000', 12, 5.5);
+        if (sfx) sfx.uppercut?.();
       } else if (ev.type === 'status') {
         this.addFloatingText(ev.x, ev.y - 26, ev.status, ev.color, 1.05);
       } else if (ev.type === 'special') {
-        this.spawnHitParticles(ev.x, ev.y, ev.color, 16, 4.5);
+        this.spawnHitParticles(ev.x, ev.y, ev.color, 18, 4.8);
         this.addFloatingText(ev.x, ev.y - 52, ev.name, ev.color, 0.95);
         if (sfx) sfx.special();
+      } else if (ev.type === 'round_start') {
+        if (sfx) {
+          const cue = ev.round >= 3 ? 'final' : ev.round === 2 ? 'round2' : 'round1';
+          sfx.announce?.(cue);
+        }
       } else if (ev.type === 'fight') {
         this.shake = 7;
-        if (sfx) sfx.fightGong();
+        if (sfx) {
+          sfx.fightGong();
+          sfx.announce?.('fight');
+        }
       } else if (ev.type === 'finish_him') {
         this.shake = 12;
-        if (sfx) sfx.finishHim();
+        if (sfx) {
+          sfx.finishHim();
+          sfx.announce?.('finish_him');
+        }
       } else if (ev.type === 'fatality') {
         this.shake = 22;
-        this.spawnHitParticles(ev.x, ev.y, ev.color || '#ff1e3c', 55, 11);
-        this.spawnHitParticles(ev.x, ev.y, '#ffd000', 30, 9);
-        if (sfx) sfx.fatality();
+        this.spawnHitParticles(ev.x, ev.y, ev.color || '#ff1e3c', 58, 11.5);
+        this.spawnHitParticles(ev.x, ev.y, '#ffd000', 32, 9);
+        if (sfx) {
+          sfx.fatality();
+          sfx.announce?.('fatality');
+        }
       } else if (ev.type === 'ko' || ev.type === 'match_end') {
         this.shake = 12;
-        if (sfx) sfx.victory();
+        if (sfx) {
+          sfx.victory();
+          if (ev.flawless) sfx.announce?.('flawless');
+          else if (!ev.fatality) sfx.announce?.('ko');
+        }
       }
     }
   }
@@ -98,141 +157,177 @@ export class ArenaFxState {
       t.life -= 1;
       return t.life > 0;
     });
+    this.afterimages = this.afterimages.filter((a) => {
+      a.life -= 1;
+      return a.life > 0;
+    });
   }
 }
 
-function drawStageBackground(ctx, stageId, tick, darkenForFatality = false) {
+function drawStageBackground(ctx, stageId, tick, camX, darkenForFatality = false) {
   const stage = ARENA_STAGES.find((s) => s.id === stageId) || ARENA_STAGES[0];
 
-  // Sky gradient
+  // 1. Sky gradient (viewport space)
   const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
   sky.addColorStop(0, darkenForFatality ? '#030108' : stage.skyTop);
   sky.addColorStop(1, darkenForFatality ? '#14030c' : stage.skyBottom);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, ARENA_W, GROUND_Y);
 
-  // Pixel stars
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  for (let i = 0; i < 34; i++) {
-    const sx = (i * 97 + 23) % ARENA_W;
-    const sy = (i * 41 + 17) % 160;
+  // 2. Slow Parallax Pixel Stars (0.18x camera)
+  const starOffset = camX * 0.18;
+  ctx.fillStyle = 'rgba(255,255,255,0.48)';
+  for (let i = 0; i < 48; i++) {
+    const sx = ((i * 97 + 23) % (ARENA_W + 240)) - starOffset * 0.5;
+    const sy = (i * 41 + 17) % 165;
     const twinkle = (tick + i * 7) % 40 < 28 ? 2 : 1;
-    ctx.fillRect(sx, sy, twinkle, twinkle);
+    ctx.fillRect(Math.round(sx), sy, twinkle, twinkle);
   }
 
+  // 3. Mid-depth Parallax Landmarks + Full World Stage Layer
+  const farShift = Math.round(camX * 0.42);
+
   if (stage.id === 'neon_pit') {
-    // Giant pixelated neon blood-gold moon
-    const mx = 400;
-    const my = 125;
+    // Giant pixelated neon blood-gold moon (0.2x parallax)
+    const mx = Math.round(ARENA_W / 2 - (camX - (WORLD_W - ARENA_W) / 2) * 0.22);
+    const my = 122;
     ctx.fillStyle = darkenForFatality ? '#5c071b' : '#ff2a85';
-    ctx.fillRect(mx - 44, my - 44, 88, 88);
+    ctx.fillRect(mx - 48, my - 48, 96, 96);
     ctx.fillStyle = darkenForFatality ? '#8f0a25' : '#ffd000';
-    ctx.fillRect(mx - 36, my - 36, 72, 72);
-    // Synthwave horizontal stripes across moon
+    ctx.fillRect(mx - 39, my - 39, 78, 78);
     ctx.fillStyle = stage.skyBottom;
     for (let s = 0; s < 5; s++) {
-      ctx.fillRect(mx - 44, my + 4 + s * 9, 88, 3);
+      ctx.fillRect(mx - 48, my + 4 + s * 9, 96, 3);
     }
 
-    // Distant cyber skyline silhouettes
-    const towers = [40, 110, 185, 250, 520, 600, 680, 745];
+    // Panoramic distant cyber skyline silhouettes across full world!
+    const towers = [30, 105, 190, 270, 360, 480, 595, 690, 785, 895, 995, 1090, 1185];
     towers.forEach((tx, idx) => {
-      const h = 80 + ((idx * 37) % 90);
+      const drawX = tx - farShift;
+      if (drawX < -70 || drawX > ARENA_W + 70) return;
+      const h = 76 + ((idx * 37) % 96);
       ctx.fillStyle = '#0e0620';
-      ctx.fillRect(tx, GROUND_Y - 50 - h, 46, h + 50);
+      ctx.fillRect(drawX, GROUND_Y - 50 - h, 48, h + 50);
       ctx.fillStyle = idx % 2 === 0 ? '#00f0ff66' : '#ff2a8566';
       for (let wy = GROUND_Y - 44 - h; wy < GROUND_Y - 56; wy += 12) {
-        ctx.fillRect(tx + 8, wy, 8, 5);
-        ctx.fillRect(tx + 26, wy, 8, 5);
+        ctx.fillRect(drawX + 8, wy, 8, 5);
+        ctx.fillRect(drawX + 28, wy, 8, 5);
       }
     });
 
-    // Bridge pillars & neon rails
+    // World-space Bridge pillars & neon rails (1.0x camera)
+    ctx.save();
+    ctx.translate(-Math.round(camX), 0);
     ctx.fillStyle = '#1c1033';
-    ctx.fillRect(0, GROUND_Y - 26, ARENA_W, 26);
+    ctx.fillRect(0, GROUND_Y - 26, WORLD_W, 26);
     ctx.fillStyle = '#00f0ff';
-    ctx.fillRect(0, GROUND_Y - 26, ARENA_W, 3);
-    for (let bx = 30; bx < ARENA_W; bx += 95) {
+    ctx.fillRect(0, GROUND_Y - 26, WORLD_W, 3);
+    for (let bx = 30; bx < WORLD_W; bx += 96) {
       ctx.fillStyle = '#2c184d';
-      ctx.fillRect(bx, GROUND_Y - 54, 16, 54);
+      ctx.fillRect(bx, GROUND_Y - 56, 16, 56);
       ctx.fillStyle = (tick + bx) % 40 < 20 ? '#ff2a85' : '#ffd000';
-      ctx.fillRect(bx + 4, GROUND_Y - 50, 8, 8);
+      ctx.fillRect(bx + 4, GROUND_Y - 51, 8, 8);
     }
+    ctx.restore();
   } else if (stage.id === 'cyber_dojo') {
-    // Glowing Neon Torii Temple Gate
-    ctx.fillStyle = '#0c1f33';
-    ctx.fillRect(140, 120, 22, GROUND_Y - 120);
-    ctx.fillRect(638, 120, 22, GROUND_Y - 120);
-    ctx.fillRect(105, 115, 590, 18);
-    ctx.fillRect(128, 148, 544, 12);
-    ctx.fillStyle = '#00f0ff';
-    ctx.fillRect(105, 115, 590, 4);
-    ctx.fillRect(140, 133, 4, GROUND_Y - 133);
-    ctx.fillRect(656, 133, 4, GROUND_Y - 133);
+    // Panoramic Glowing Neon Torii Temple Gates (mid-parallax)
+    ctx.save();
+    ctx.translate(-farShift, 0);
+    [220, 780].forEach((gx) => {
+      ctx.fillStyle = '#0c1f33';
+      ctx.fillRect(gx, 120, 22, GROUND_Y - 120);
+      ctx.fillRect(gx + 340, 120, 22, GROUND_Y - 120);
+      ctx.fillRect(gx - 30, 114, 422, 18);
+      ctx.fillRect(gx - 10, 146, 382, 12);
+      ctx.fillStyle = '#00f0ff';
+      ctx.fillRect(gx - 30, 114, 422, 4);
+      ctx.fillRect(gx, 132, 4, GROUND_Y - 132);
+      ctx.fillRect(gx + 358, 132, 4, GROUND_Y - 132);
+    });
+    ctx.restore();
 
-    // Floating holographic lantern panels
-    [250, 400, 550].forEach((lx, i) => {
+    // World-space floating holographic lanterns
+    ctx.save();
+    ctx.translate(-Math.round(camX), 0);
+    [240, 460, 680, 900, 1120].forEach((lx, i) => {
       const bob = Math.sin(tick * 0.06 + i) * 4;
       ctx.fillStyle = '#091a2e';
       ctx.fillRect(lx - 18, 175 + bob, 36, 46);
-      ctx.strokeStyle = i === 1 ? '#39ff14' : '#00f0ff';
+      ctx.strokeStyle = i % 2 === 1 ? '#39ff14' : '#00f0ff';
       ctx.lineWidth = 2;
       ctx.strokeRect(lx - 18, 175 + bob, 36, 46);
-      ctx.fillStyle = i === 1 ? '#39ff14' : '#00f0ff';
+      ctx.fillStyle = i % 2 === 1 ? '#39ff14' : '#00f0ff';
       ctx.fillRect(lx - 8, 190 + bob, 16, 4);
       ctx.fillRect(lx - 4, 200 + bob, 8, 12);
     });
+    ctx.restore();
   } else {
-    // Nether Forge — Volcanic lava & runic obsidian pillars
+    // Nether Forge — Volcanic lava & runic obsidian pillars across panoramic stage
     const lavaGlow = 0.65 + 0.35 * Math.sin(tick * 0.09);
     ctx.fillStyle = `rgba(255, 80, 0, ${lavaGlow * 0.45})`;
     ctx.fillRect(0, GROUND_Y - 64, ARENA_W, 64);
 
-    // Pillars with glowing runes
-    [90, 260, 520, 690].forEach((px, i) => {
+    ctx.save();
+    ctx.translate(-farShift, 0);
+    [90, 290, 510, 740, 960, 1180].forEach((px, i) => {
       ctx.fillStyle = '#1b090c';
-      ctx.fillRect(px, 95, 34, GROUND_Y - 95);
+      ctx.fillRect(px, 92, 36, GROUND_Y - 92);
       ctx.fillStyle = i % 2 === 0 ? '#ff6d00' : '#ffd000';
-      for (let ry = 120; ry < GROUND_Y - 40; ry += 32) {
-        ctx.fillRect(px + 12, ry, 10, 12);
+      for (let ry = 118; ry < GROUND_Y - 40; ry += 32) {
+        ctx.fillRect(px + 13, ry, 10, 12);
       }
     });
+    ctx.restore();
 
-    // Animated lava surface behind arena floor
-    for (let lx = 0; lx < ARENA_W; lx += 24) {
+    ctx.save();
+    ctx.translate(-Math.round(camX), 0);
+    for (let lx = 0; lx < WORLD_W; lx += 24) {
       const h = 8 + Math.sin(tick * 0.1 + lx * 0.05) * 4;
       ctx.fillStyle = '#ff3d00';
       ctx.fillRect(lx, GROUND_Y - h, 24, h);
       ctx.fillStyle = '#ffd000';
       ctx.fillRect(lx + 4, GROUND_Y - h, 10, 3);
     }
+    ctx.restore();
   }
 
-  // Perspective Arcade Floor + Neon Grid
+  // 4. Perspective Scrolling Arcade Floor + Neon Grid (World Space!)
   ctx.fillStyle = stage.floorColor;
   ctx.fillRect(0, GROUND_Y, ARENA_W, ARENA_H - GROUND_Y);
 
-  // Horizon bright line
   ctx.fillStyle = stage.gridColor;
   ctx.fillRect(0, GROUND_Y, ARENA_W, 3);
 
   ctx.save();
   ctx.strokeStyle = `${stage.gridColor}55`;
   ctx.lineWidth = 2;
-  // Horizontal floor lines
+  // Horizontal floor depth lines
   for (let fy = GROUND_Y + 14; fy < ARENA_H; fy += 16) {
     ctx.beginPath();
     ctx.moveTo(0, fy);
     ctx.lineTo(ARENA_W, fy);
     ctx.stroke();
   }
-  // Perspective vertical rays
-  for (let i = -8; i <= 8; i++) {
+  // Scrolling perspective vertical rays tied to world X!
+  const vanishX = ARENA_W / 2;
+  for (let wx = 0; wx <= WORLD_W; wx += 72) {
+    const sx = wx - camX;
+    if (sx < -160 || sx > ARENA_W + 160) continue;
+    const bottomX = vanishX + (sx - vanishX) * 2.15;
     ctx.beginPath();
-    ctx.moveTo(ARENA_W / 2 + i * 50, GROUND_Y);
-    ctx.lineTo(ARENA_W / 2 + i * 115, ARENA_H);
+    ctx.moveTo(sx, GROUND_Y);
+    ctx.lineTo(bottomX, ARENA_H);
     ctx.stroke();
   }
+
+  // Glowing Arena Corner Boundary Markers (LEFT_BOUND & RIGHT_BOUND)
+  ctx.translate(-Math.round(camX), 0);
+  [LEFT_BOUND - 24, RIGHT_BOUND + 12].forEach((bx) => {
+    ctx.fillStyle = '#ff2a85';
+    ctx.fillRect(bx, GROUND_Y - 120, 10, 120);
+    ctx.fillStyle = '#ffd000';
+    ctx.fillRect(bx + 3, GROUND_Y - 116, 4, 112);
+  });
   ctx.restore();
 }
 
@@ -241,13 +336,11 @@ function drawProjectiles(ctx, projectiles, tick) {
     ctx.save();
     if (p.subtype === 'thunder_bolt') {
       if (p.delay > 0) {
-        // Telegraph warning zone
         ctx.globalAlpha = 0.45 + 0.35 * Math.sin(tick * 0.8);
         ctx.fillStyle = '#00f0ff';
         ctx.fillRect(p.x - 16, GROUND_Y - 12, 32, 12);
         ctx.fillRect(p.x - 2, 70, 4, GROUND_Y - 70);
       } else {
-        // Jagged neon lightning bolt from the heavens!
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = p.overdrive ? 10 : 6;
         ctx.shadowColor = '#00f0ff';
@@ -263,7 +356,6 @@ function drawProjectiles(ctx, projectiles, tick) {
         ctx.fillRect(p.x - p.radius, GROUND_Y - 18, p.radius * 2, 18);
       }
     } else if (p.subtype === 'fire_spear') {
-      // Glowing chain connecting caster origin to spearhead!
       ctx.strokeStyle = '#ffbe0b';
       ctx.lineWidth = 4;
       ctx.setLineDash([8, 5]);
@@ -272,7 +364,6 @@ function drawProjectiles(ctx, projectiles, tick) {
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
       ctx.setLineDash([]);
-      // Blazing spearhead
       ctx.fillStyle = '#ff2a00';
       ctx.fillRect(p.x - 14, p.y - 9, 28, 18);
       ctx.fillStyle = '#ffd000';
@@ -296,7 +387,6 @@ function drawProjectiles(ctx, projectiles, tick) {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-4, -4, 8, 8);
     } else {
-      // dragon_wave
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - 20, p.y - 14, 40, 28);
       ctx.fillStyle = '#ff9500';
@@ -310,7 +400,7 @@ function drawProjectiles(ctx, projectiles, tick) {
 
 function drawHud(ctx, match, fx, lang = 'it') {
   const [f1, f2] = match.fighters;
-  const barW = 300;
+  const barW = 340;
   const barH = 22;
   const topY = 26;
 
@@ -324,7 +414,6 @@ function drawHud(ctx, match, fx, lang = 'it') {
     const x = isLeft ? 28 : ARENA_W - 28 - barW;
     const arch = ARCHETYPES[fighter.archetype] || ARCHETYPES.scorch_wraith;
 
-    // Name & Rank
     ctx.font = 'bold 12px "Press Start 2P", monospace';
     ctx.textAlign = isLeft ? 'left' : 'right';
     ctx.fillStyle = '#04020a';
@@ -362,7 +451,7 @@ function drawHud(ctx, match, fx, lang = 'it') {
 
     // Super Meter below HP
     const superY = topY + barH + 7;
-    const superW = 210;
+    const superW = 240;
     const sx = isLeft ? x : x + (barW - superW);
     const superReady = fighter.superMeter >= 35;
     ctx.fillStyle = '#090414';
@@ -402,15 +491,28 @@ function drawHud(ctx, match, fx, lang = 'it') {
   // Center Timer Box
   const secs = Math.ceil(match.roundTimer / FPS);
   ctx.fillStyle = '#090414';
-  ctx.fillRect(ARENA_W / 2 - 32, 14, 64, 42);
+  ctx.fillRect(ARENA_W / 2 - 34, 14, 68, 42);
   ctx.strokeStyle = '#ff2a85';
   ctx.lineWidth = 2.5;
-  ctx.strokeRect(ARENA_W / 2 - 32, 14, 64, 42);
+  ctx.strokeRect(ARENA_W / 2 - 34, 14, 68, 42);
 
   ctx.font = 'bold 20px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.fillStyle = secs <= 15 ? '#ff1e3c' : '#ffd000';
   ctx.fillText(String(secs).padStart(2, '0'), ARENA_W / 2, 44);
+
+  // Subtle Mini Stage Radar Bar under timer (shows fighter positions on the 1360px stage!)
+  const radW = 104;
+  const radX = ARENA_W / 2 - radW / 2;
+  const radY = 60;
+  ctx.fillStyle = 'rgba(8, 4, 18, 0.72)';
+  ctx.fillRect(radX, radY, radW, 5);
+  const p1Dot = radX + Math.round(((f1.x - LEFT_BOUND) / (RIGHT_BOUND - LEFT_BOUND)) * (radW - 6));
+  const p2Dot = radX + Math.round(((f2.x - LEFT_BOUND) / (RIGHT_BOUND - LEFT_BOUND)) * (radW - 6));
+  ctx.fillStyle = '#00f0ff';
+  ctx.fillRect(p1Dot, radY, 6, 5);
+  ctx.fillStyle = '#ff2a85';
+  ctx.fillRect(p2Dot, radY, 6, 5);
 
   // Center Arcade Banners (ROUND 1 / FIGHT! / FINISH HIM! / FATALITY!)
   if (match.bannerText) {
@@ -421,7 +523,7 @@ function drawHud(ctx, match, fx, lang = 'it') {
     ctx.translate(ARENA_W / 2, 175);
     ctx.scale(pulse, pulse);
 
-    ctx.font = 'bold 34px "Press Start 2P", monospace';
+    ctx.font = 'bold 36px "Press Start 2P", monospace';
     ctx.lineWidth = 7;
     ctx.strokeStyle = '#090212';
     ctx.strokeText(match.bannerText, 0, 0);
@@ -444,6 +546,11 @@ function drawHud(ctx, match, fx, lang = 'it') {
 }
 
 export function renderArenaFrame(ctx, match, fx, lang = 'it') {
+  const camX =
+    typeof match.cameraX === 'number'
+      ? Math.max(0, Math.min(WORLD_W - ARENA_W, match.cameraX))
+      : Math.round((WORLD_W - ARENA_W) / 2);
+
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
@@ -455,7 +562,11 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
   }
 
   const isFatality = match.phase === 'fatality_fx';
-  drawStageBackground(ctx, match.stage, match.tick, isFatality);
+  drawStageBackground(ctx, match.stage, match.tick, camX, isFatality);
+
+  // WORLD SPACE ENTITIES (shifted by -camX!)
+  ctx.save();
+  ctx.translate(-Math.round(camX), 0);
 
   // Cinematic vertical neon laser pillar during Fatality!
   if (isFatality) {
@@ -469,9 +580,35 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
     ctx.restore();
   }
 
-  // Draw fighters (3x high-definition 16-bit sprites, larger & punchier in combat!)
+  // Draw Dash Neon Afterimages!
+  for (const ghost of fx.afterimages) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.08, (ghost.life / ghost.maxLife) * 0.42);
+    drawPixelFighter(
+      ctx,
+      {
+        x: ghost.x,
+        y: ghost.y,
+        facing: ghost.facing,
+        scale: 4.35,
+        state: 'dash',
+        animTick: 0,
+        archetype: ghost.archetype,
+        upgrades: {},
+        stats: {},
+      },
+      { minimalAura: true, hideShadow: true }
+    );
+    ctx.restore();
+  }
+
+  // Draw fighters (3x high-definition 16-bit sprites!)
   for (const fighter of match.fighters) {
-    drawPixelFighter(ctx, { ...fighter, scale: 4.35 }, { heroAura: Boolean(fighter.stats?.hasAura || fighter.stats?.hasOverdrive) });
+    drawPixelFighter(
+      ctx,
+      { ...fighter, scale: 4.35 },
+      { heroAura: Boolean(fighter.stats?.hasAura || fighter.stats?.hasOverdrive) }
+    );
   }
 
   // Draw special projectiles
@@ -486,7 +623,7 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
     ctx.restore();
   }
 
-  // Draw floating damage / combo texts
+  // Draw floating damage / combo / move callouts
   for (const t of fx.floatingTexts) {
     ctx.save();
     ctx.globalAlpha = Math.min(1, t.life / 18);
@@ -500,9 +637,10 @@ export function renderArenaFrame(ctx, match, fx, lang = 'it') {
     ctx.restore();
   }
 
-  ctx.restore();
+  ctx.restore(); // end world camera shift
+  ctx.restore(); // end screen shake
 
-  // Draw Mortal Kombat HUD overlay outside camera hit-shake so names/HP bars never clip!
+  // Draw Mortal Kombat HUD overlay outside camera & hit-shake so names/HP bars never clip!
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   drawHud(ctx, match, fx, lang);

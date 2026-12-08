@@ -4,17 +4,16 @@
    Preserves 100% of our 90s Neon CRT pixel aesthetic & desktop layout!
    ========================================================================= */
 
-@media (max-width: 860px), (max-height: 520px) and (max-width: 960px) {
+@media (max-width: 860px), (max-height: 560px) and (max-width: 1024px) {
   html,
   body {
-    height: 100%;
     height: var(--app-height, 100dvh);
+    min-height: 0 !important;
     width: 100%;
     overflow: hidden;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
-    position: fixed;
-    inset: 0;
+    position: relative;
   }
 
   #root {
@@ -22,6 +21,11 @@
     width: 100%;
     overflow: hidden;
     overscroll-behavior: none;
+  }
+
+  button,
+  [role="button"] {
+    touch-action: manipulation;
   }
 
   .arcade-toast {
@@ -259,7 +263,8 @@
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   padding: 9px 10px;
   display: flex;
   flex-direction: column;
@@ -642,12 +647,14 @@
   box-shadow: 0 0 10px rgba(57, 255, 20, 0.3);
 }
 
-/* Internal smooth scrollable list area */
+/* Internal smooth scrollable list area (native iOS momentum without scroll-jump or swallowed taps!) */
 .m-scroll-area {
+  position: relative;
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   padding: 10px;
   scrollbar-width: thin;
   scrollbar-color: rgba(168, 85, 247, 0.5) transparent;
@@ -774,7 +781,7 @@
 
 .m-mini-stat-row {
   display: grid;
-  grid-template-columns: 44px 1fr 48px;
+  grid-template-columns: 40px 1fr 56px;
   align-items: center;
   gap: 6px;
   font-size: 0.62rem;
@@ -943,6 +950,7 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   box-shadow: 0 4px 0 #04020a, 0 0 12px rgba(0, 240, 255, 0.25);
   transition: transform 0.05s ease, filter 0.05s ease;
 }
@@ -1199,6 +1207,7 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   flex-shrink: 0;
 }
 
@@ -1361,11 +1370,21 @@
 
 /* ULTRA-SMOOTH LANDSCAPE HANDHELD BATTLE OVERRIDES (phone rotated horizontally!) */
 @media (max-height: 560px) and (orientation: landscape) {
+  .m-fight-screen {
+    top: var(--app-offset-top, 0px);
+    left: var(--app-offset-left, 0px);
+    right: auto;
+    bottom: auto;
+    width: var(--app-width, 100vw);
+    height: var(--app-height, 100dvh);
+    padding: 0;
+  }
+
   .m-fight-topbar {
     position: static;
     flex: 0 0 28px;
     height: 28px;
-    padding: 2px calc(env(safe-area-inset-right, 0px) + 10px) 2px calc(env(safe-area-inset-left, 0px) + 10px);
+    padding: 2px calc(env(safe-area-inset-right, 0px) + 12px) 2px calc(env(safe-area-inset-left, 0px) + 12px);
     background: #070311;
     border-bottom: 1px solid rgba(255, 42, 133, 0.5);
   }
@@ -1377,12 +1396,14 @@
   .m-fight-canvas-stage {
     padding: 0;
     justify-content: center;
+    background: radial-gradient(ellipse at 50% 52%, #240c45 0%, #100624 62%, #070312 100%);
   }
 
   .m-fight-canvas-frame {
     height: 100%;
     border: none;
     box-shadow: none;
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1392,6 +1413,7 @@
     height: 100%;
     width: auto;
     max-width: 100%;
+    box-shadow: 0 0 28px rgba(0, 240, 255, 0.22);
   }
 
   .m-fightstick-deck {
@@ -1402,7 +1424,11 @@
     height: auto;
     background: transparent;
     border-top: none;
-    padding: 6px calc(env(safe-area-inset-right, 0px) + 18px) 10px calc(env(safe-area-inset-left, 0px) + 18px);
+    padding:
+      6px
+      calc(env(safe-area-inset-right, 0px) + 18px)
+      calc(env(safe-area-inset-bottom, 0px) + 12px)
+      calc(env(safe-area-inset-left, 0px) + 18px);
     pointer-events: none;
     z-index: 16;
   }
@@ -1410,17 +1436,17 @@
   .m-slide-pad,
   .m-action-cluster {
     pointer-events: auto;
-    opacity: 0.86;
+    opacity: 0.88;
   }
 
   .m-slide-pad {
-    width: clamp(106px, 32vh, 130px);
-    height: clamp(106px, 32vh, 130px);
+    width: clamp(104px, 31vh, 126px);
+    height: clamp(104px, 31vh, 126px);
   }
 
   .m-slide-knob {
-    width: clamp(42px, 13vh, 50px);
-    height: clamp(42px, 13vh, 50px);
+    width: clamp(42px, 13vh, 48px);
+    height: clamp(42px, 13vh, 48px);
   }
 
   .m-action-cluster {
@@ -1431,27 +1457,32 @@
 }
 
 /* AUTO-LANDSCAPE VIRTUAL HANDHELD MODE (works on iPhone Safari/Web App where OS blocks orientation.lock!) */
+/* Uses exact top-left pixel origin + translate3d(--app-width) + rotate(90deg) so ZERO iOS 50%-viewport drift,
+   ZERO black bands on the joystick side, and exact Dynamic Island / Notch & Home Indicator safe-area clearance! */
 .m-fight-screen.m-virtual-landscape {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  top: var(--app-offset-top, 0px);
+  left: var(--app-offset-left, 0px);
   right: auto;
   bottom: auto;
   width: var(--app-height, 100dvh);
   height: var(--app-width, 100vw);
-  transform: translate(-50%, -50%) rotate(90deg);
-  transform-origin: center center;
-  padding-top: 0;
-  padding-bottom: 0;
-  padding-right: env(safe-area-inset-top, 0px);
-  padding-left: env(safe-area-inset-bottom, 0px);
+  transform-origin: 0 0;
+  transform: translate3d(var(--app-width, 100vw), 0, 0) rotate(90deg);
+  padding: 0;
+  background: #070312;
 }
 
 .m-fight-screen.m-virtual-landscape .m-fight-topbar {
   position: static;
   flex: 0 0 28px;
   height: 28px;
-  padding: 2px 10px;
+  /* After 90deg clockwise rotation: game LEFT = physical TOP (Dynamic Island), game RIGHT = physical BOTTOM (Home Indicator) */
+  padding:
+    2px
+    calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)) + 12px)
+    2px
+    calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px)) + 12px);
   background: #070311;
   border-bottom: 1px solid rgba(255, 42, 133, 0.5);
 }
@@ -1463,12 +1494,14 @@
 .m-fight-screen.m-virtual-landscape .m-fight-canvas-stage {
   padding: 0;
   justify-content: center;
+  background: radial-gradient(ellipse at 50% 52%, #240c45 0%, #100624 62%, #070312 100%);
 }
 
 .m-fight-screen.m-virtual-landscape .m-fight-canvas-frame {
   height: 100%;
   border: none;
   box-shadow: none;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1478,6 +1511,7 @@
   height: 100%;
   width: auto;
   max-width: 100%;
+  box-shadow: 0 0 28px rgba(0, 240, 255, 0.22);
 }
 
 .m-fight-screen.m-virtual-landscape .m-fightstick-deck {
@@ -1488,7 +1522,12 @@
   height: auto;
   background: transparent;
   border-top: none;
-  padding: 6px 18px 10px;
+  /* Keeps the left joystick completely clear of iPhone Dynamic Island/Notch and right buttons clear of Home Indicator! */
+  padding:
+    6px
+    calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)) + 18px)
+    calc(env(safe-area-inset-left, 0px) + 12px)
+    calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px)) + 18px);
   pointer-events: none;
   z-index: 16;
 }
@@ -1496,21 +1535,66 @@
 .m-fight-screen.m-virtual-landscape .m-slide-pad,
 .m-fight-screen.m-virtual-landscape .m-action-cluster {
   pointer-events: auto;
-  opacity: 0.86;
+  opacity: 0.88;
 }
 
 .m-fight-screen.m-virtual-landscape .m-slide-pad {
-  width: 122px;
-  height: 122px;
+  width: clamp(104px, 29vw, 122px);
+  height: clamp(104px, 29vw, 122px);
 }
 
 .m-fight-screen.m-virtual-landscape .m-slide-knob {
-  width: 48px;
-  height: 48px;
+  width: clamp(42px, 12vw, 48px);
+  height: clamp(42px, 12vw, 48px);
 }
 
 .m-fight-screen.m-virtual-landscape .m-action-cluster {
-  grid-template-columns: 62px 62px;
-  grid-template-rows: 56px 44px;
+  grid-template-columns: clamp(56px, 16vw, 64px) clamp(56px, 16vw, 64px);
+  grid-template-rows: clamp(50px, 14vw, 58px) clamp(40px, 11.5vw, 46px);
   gap: 6px;
+}
+
+/* =========================================================================
+   DOJO FOCUS MODE SANCTUARY MODAL (Levitating Book-Reading Warrior!)
+   ========================================================================= */
+.focus-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+  background: radial-gradient(circle at 50% 35%, rgba(16, 12, 46, 0.96), rgba(4, 2, 12, 0.98));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(14px, env(safe-area-inset-top, 14px)) 14px max(14px, env(safe-area-inset-bottom, 14px));
+  overflow-y: auto;
+}
+
+.focus-modal-card {
+  width: 100%;
+  max-width: 410px;
+  padding: 14px;
+  position: relative;
+}
+
+.focus-sanctuary-stage {
+  position: relative;
+  border: 2px solid #2b1f54;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(0, 240, 255, 0.16), transparent 62%),
+    radial-gradient(circle at 50% 82%, rgba(255, 208, 0, 0.12), transparent 58%),
+    linear-gradient(180deg, #060314 0%, #11082d 68%, #070312 100%);
+  padding: 10px 6px 4px;
+  overflow: hidden;
+}
+
+.focus-stars-bg {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 18% 22%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(2px 2px at 78% 16%, rgba(0, 240, 255, 0.7), transparent),
+    radial-gradient(2px 2px at 34% 64%, rgba(255, 208, 0, 0.55), transparent),
+    radial-gradient(2px 2px at 84% 58%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(2px 2px at 12% 76%, rgba(0, 240, 255, 0.5), transparent);
+  pointer-events: none;
 }

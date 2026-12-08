@@ -2,6 +2,7 @@ import { WebSocketServer } from 'ws';
 import { db } from './db.js';
 import { verifyToken } from './auth.js';
 import { getUserById, recordMatchResult, serializeUser } from './gameLogic.js';
+import { sendPushToUser } from './webPush.js';
 import { ARENA_STAGES } from '../shared/constants.js';
 import { createMatchState, stepMatch } from '../shared/combatCore.js';
 
@@ -250,12 +251,14 @@ async function startRoomMatch(room, wss) {
       room.slots[1].input.kick = false;
       room.slots[1].input.special = false;
       room.slots[1].input.jump = false;
+      room.slots[1].input.dash = 0;
     }
     if (room.slots[2]?.input) {
       room.slots[2].input.punch = false;
       room.slots[2].input.kick = false;
       room.slots[2].input.special = false;
       room.slots[2].input.jump = false;
+      room.slots[2].input.dash = 0;
     }
 
     frameCounter += 1;
@@ -290,6 +293,7 @@ async function startRoomMatch(room, wss) {
         p1Rounds: f1.roundsWon,
         p2Rounds: f2.roundsWon,
         fatality: room.match.fatalityExecuted,
+        serverAuthoritative: true,
       }).catch((err) => console.error('[PvP] Failed to record match:', err.message));
 
       if (room.chatMessageId) {
@@ -509,6 +513,15 @@ export function attachPvpServer(httpServer) {
           ws.side = 2;
 
           safeSend(ws, { type: 'room_joined', side: 2, room: serializeRoom(room) });
+          if (room.slots[1]?.user?.id) {
+            sendPushToUser(room.slots[1].user.id, {
+              title: `⚔ ${freshUser.displayName} HA ACCETTATO LA SFIDA!`,
+              body: `Il match PvP Live nella stanza ${code} sta iniziando ORA!`,
+              url: '/',
+              tag: `pvp-accept-${code}`,
+              urgency: 'high',
+            }).catch(() => {});
+          }
           // Instant Clash-of-Clans Friendly Challenge launch: BOTH players jump straight into live match!
           await startRoomMatch(room, wss);
           return;
@@ -615,7 +628,9 @@ export function attachPvpServer(httpServer) {
             left: Boolean(inp.left),
             right: Boolean(inp.right),
             block: Boolean(inp.block),
+            down: Boolean(inp.down) || Boolean(inp.block),
             jump: Boolean(inp.jump) || Boolean(slot.input?.jump),
+            dash: inp.dash === -1 || inp.dash === 1 ? inp.dash : slot.input?.dash || 0,
             punch: Boolean(inp.punch) || Boolean(slot.input?.punch),
             kick: Boolean(inp.kick) || Boolean(slot.input?.kick),
             special: Boolean(inp.special) || Boolean(slot.input?.special),

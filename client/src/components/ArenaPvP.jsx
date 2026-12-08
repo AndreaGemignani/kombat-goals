@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ARENA_STAGES, ARCHETYPES } from '@shared/constants.js';
 import { ARENA_H, ARENA_W, computeAiInput, createMatchState, stepMatch } from '@shared/combatCore.js';
 import { apiRequest } from '../lib/api.js';
@@ -9,10 +10,12 @@ import {
   useLiveSocket,
 } from '../lib/liveSocket.js';
 import { useI18n } from '../lib/i18n.jsx';
+import { shareStoryCard } from '../lib/shareCard.js';
 import { sfx } from '../lib/sound.js';
 import {
   enterBattleLandscape,
   exitBattleLandscape,
+  syncMobileViewportNow,
   triggerHaptic,
   useIsMobile,
   useIsPortraitViewport,
@@ -57,6 +60,7 @@ export default function ArenaPvP({
 
   const [inMatch, setInMatch] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
+  const [musicMuted, setMusicMuted] = useState(() => sfx.isMusicMuted());
 
   // Shared persistent Live WebSocket state (synced with Global Chat challenges!)
   const live = useLiveSocket();
@@ -76,10 +80,58 @@ export default function ArenaPvP({
   const keysRef = useRef({});
   const edgeP1Ref = useRef({});
   const edgeP2Ref = useRef({});
+  const lastTapRef = useRef({ p1Dir: 0, p1Time: 0, p2Dir: 0, p2Time: 0 });
   const matchSavedRef = useRef(false);
   const onlineStateRef = useRef(null);
   const mySideRef = useRef(null);
   mySideRef.current = mySide;
+
+  const toggleBattleMusic = () => {
+    const next = !musicMuted;
+    setMusicMuted(next);
+    sfx.setMusicMuted(next);
+    sfx.click();
+  };
+
+  const handleShareVictoryCard = async () => {
+    if (!matchResult) return;
+    sfx.click();
+    triggerHaptic(16);
+    const activeState = arenaMode === 'pvp_online' ? onlineStateRef.current : matchRef.current;
+    const f1 = activeState?.fighters?.[0];
+    const f2 = activeState?.fighters?.[1];
+    const winFighter = matchResult.winnerSide === 2 ? f2 : f1;
+    const loseFighter = matchResult.winnerSide === 2 ? f1 : f2;
+    const scoreStr = f1 && f2 ? `${f1.roundsWon}-${f2.roundsWon}` : '2-0';
+
+    try {
+      const res = await shareStoryCard({
+        kind: 'victory',
+        user: {
+          ...currentUser,
+          displayName: winFighter?.name || matchResult.winnerName,
+          archetype: winFighter?.archetype || currentUser.archetype,
+          upgrades: winFighter?.upgrades || currentUser.upgrades,
+          stats: winFighter?.stats || currentUser.stats,
+        },
+        opponent: loseFighter || selectedRival,
+        fatality: Boolean(matchResult.fatality),
+        headline: matchResult.fatality ? '💀 FATALITY!' : `🏆 ${matchResult.winnerName} WINS!`,
+        subheadline: `VS ${loseFighter?.name || selectedRival?.displayName || 'RIVAL'} • ${scoreStr}`,
+        badges: [
+          { label: 'SCORE', value: scoreStr, color: '#ffd000' },
+          { label: 'POWER', value: `⚡ ${winFighter?.stats?.powerLevel || currentUser.stats.powerLevel}`, color: '#00f0ff' },
+          { label: 'STREAK', value: `🔥 ${currentUser.streak}`, color: '#39ff14' },
+        ],
+        lang,
+      });
+      if (res.method === 'download') {
+        onNotify?.({ tone: 'cyan', title: t.mStorySavedTitle, body: t.mStorySavedBody });
+      }
+    } catch (err) {
+      onNotify?.({ tone: 'red', title: t.errorTitle, body: err.message });
+    }
+  };
 
   // Handle incoming deep-linked room or challenge mode
   useEffect(() => {
@@ -94,26 +146,44 @@ export default function ArenaPvP({
     }
   }, [initialRoomCode, initialMode, onClearInitialRoom]);
 
-  // Notify parent App shell & auto-rotate to Landscape on match start, restore Portrait on match exit!
+  // Notify parent App shell, manage non-invasive Battle BGM, & auto-rotate to Landscape on match start!
   useEffect(() => {
     if (onMatchActiveChange) onMatchActiveChange(inMatch);
+    let t1;
+    let t2;
+    if (inMatch) {
+      setMusicMuted(sfx.isMusicMuted());
+      sfx.startBattleBgm();
+    } else {
+      sfx.stopBattleBgm();
+    }
     if (isMobile && inMatch) {
+      document.body.classList.add('in-battle-mode');
       setAutoLandscape(true);
+      syncMobileViewportNow(true);
+      t1 = setTimeout(() => syncMobileViewportNow(true), 120);
+      t2 = setTimeout(() => syncMobileViewportNow(true), 360);
       enterBattleLandscape();
     } else if (isMobile) {
+      document.body.classList.remove('in-battle-mode');
       exitBattleLandscape();
+      syncMobileViewportNow(true);
     }
     return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      sfx.stopBattleBgm();
+      document.body.classList.remove('in-battle-mode');
       if (onMatchActiveChange) onMatchActiveChange(false);
       if (isMobile) exitBattleLandscape();
     };
   }, [inMatch, isMobile, onMatchActiveChange]);
 
-  // Load rivals from leaderboard
+  // Load sparring rivals (real users + CPU arcade bosses from /api/rivals!)
   useEffect(() => {
-    apiRequest('/leaderboard')
+    apiRequest('/rivals')
       .then((res) => {
-        const list = (res.players || []).filter((p) => p.id !== currentUser.id);
+        const list = (res.rivals || []).filter((p) => p.id !== currentUser.id);
         setRivals(list);
         if (initialRival) {
           setSelectedRivalId(initialRival.id);
@@ -212,10 +282,13 @@ export default function ArenaPvP({
       if (arenaMode !== 'pvp_online') return;
       const k = keysRef.current;
       const e1 = edgeP1Ref.current;
+      const downHeld = Boolean(k.KeyS || k.ArrowDown);
       const input = {
         left: Boolean(k.KeyA || k.ArrowLeft),
         right: Boolean(k.KeyD || k.ArrowRight),
-        block: Boolean(k.KeyS || k.ArrowDown),
+        block: downHeld,
+        down: downHeld,
+        dash: e1.dash || 0,
         jump: Boolean(e1.jump),
         punch: Boolean(e1.punch),
         kick: Boolean(e1.kick),
@@ -225,6 +298,7 @@ export default function ArenaPvP({
       e1.punch = false;
       e1.kick = false;
       e1.special = false;
+      e1.dash = 0;
       sendLiveMessage({ type: 'input', input });
     };
 
@@ -235,6 +309,24 @@ export default function ArenaPvP({
       }
       if (!keysRef.current[code]) {
         keysRef.current[code] = true;
+        const now = Date.now();
+        // Double-tap A/D (or Left/Right) or Shift to Dash/Backdash!
+        const p1LeftKey = code === 'KeyA' || (arenaMode !== 'local_2p' && code === 'ArrowLeft');
+        const p1RightKey = code === 'KeyD' || (arenaMode !== 'local_2p' && code === 'ArrowRight');
+        if (p1LeftKey || p1RightKey) {
+          const dir = p1LeftKey ? -1 : 1;
+          if (lastTapRef.current.p1Dir === dir && now - lastTapRef.current.p1Time < 280) {
+            edgeP1Ref.current.dash = dir;
+            lastTapRef.current.p1Dir = 0;
+          } else {
+            lastTapRef.current.p1Dir = dir;
+            lastTapRef.current.p1Time = now;
+          }
+        }
+        if (code === 'ShiftLeft' || (arenaMode !== 'local_2p' && code === 'ShiftRight')) {
+          const k = keysRef.current;
+          edgeP1Ref.current.dash = k.KeyA || k.ArrowLeft ? -1 : 1;
+        }
         if (code === 'KeyW' || (arenaMode !== 'local_2p' && code === 'ArrowUp')) edgeP1Ref.current.jump = true;
         if (code === 'KeyF' || (arenaMode !== 'local_2p' && code === 'KeyJ')) edgeP1Ref.current.punch = true;
         if (code === 'KeyG' || (arenaMode !== 'local_2p' && code === 'KeyK')) edgeP1Ref.current.kick = true;
@@ -242,6 +334,16 @@ export default function ArenaPvP({
           edgeP1Ref.current.special = true;
         }
         if (arenaMode === 'local_2p') {
+          if (code === 'ArrowLeft' || code === 'ArrowRight') {
+            const dir = code === 'ArrowLeft' ? -1 : 1;
+            if (lastTapRef.current.p2Dir === dir && now - lastTapRef.current.p2Time < 280) {
+              edgeP2Ref.current.dash = dir;
+              lastTapRef.current.p2Dir = 0;
+            } else {
+              lastTapRef.current.p2Dir = dir;
+              lastTapRef.current.p2Time = now;
+            }
+          }
           if (code === 'ArrowUp') edgeP2Ref.current.jump = true;
           if (code === 'KeyJ') edgeP2Ref.current.punch = true;
           if (code === 'KeyK') edgeP2Ref.current.kick = true;
@@ -308,10 +410,13 @@ export default function ArenaPvP({
         while (accumulator >= STEP && matchRef.current) {
           const k = keysRef.current;
           const e1 = edgeP1Ref.current;
+          const p1Down = Boolean(k.KeyS || (arenaMode === 'vs_ai' && k.ArrowDown));
           const input1 = {
             left: Boolean(k.KeyA || (arenaMode === 'vs_ai' && k.ArrowLeft)),
             right: Boolean(k.KeyD || (arenaMode === 'vs_ai' && k.ArrowRight)),
-            block: Boolean(k.KeyS || (arenaMode === 'vs_ai' && k.ArrowDown)),
+            block: p1Down,
+            down: p1Down,
+            dash: e1.dash || 0,
             jump: Boolean(e1.jump),
             punch: Boolean(e1.punch),
             kick: Boolean(e1.kick),
@@ -321,14 +426,18 @@ export default function ArenaPvP({
           e1.punch = false;
           e1.kick = false;
           e1.special = false;
+          e1.dash = 0;
 
           let input2;
           if (arenaMode === 'local_2p') {
             const e2 = edgeP2Ref.current;
+            const p2Down = Boolean(k.ArrowDown);
             input2 = {
               left: Boolean(k.ArrowLeft),
               right: Boolean(k.ArrowRight),
-              block: Boolean(k.ArrowDown),
+              block: p2Down,
+              down: p2Down,
+              dash: e2.dash || 0,
               jump: Boolean(e2.jump),
               punch: Boolean(e2.punch),
               kick: Boolean(e2.kick),
@@ -338,6 +447,7 @@ export default function ArenaPvP({
             e2.punch = false;
             e2.kick = false;
             e2.special = false;
+            e2.dash = 0;
           } else {
             input2 = computeAiInput(matchRef.current, 2, aiDifficulty);
           }
@@ -418,12 +528,14 @@ export default function ArenaPvP({
 
     if (arenaMode === 'pvp_online') {
       const k = keysRef.current;
+      const downHeld = Boolean(k.KeyS || k.ArrowDown);
       sendLiveMessage({
         type: 'input',
         input: {
           left: Boolean(k.KeyA || k.ArrowLeft),
           right: Boolean(k.KeyD || k.ArrowRight),
-          block: Boolean(k.KeyS || k.ArrowDown),
+          block: downHeld,
+          down: downHeld,
           [action]: true,
         },
       });
@@ -431,11 +543,29 @@ export default function ArenaPvP({
     }
   };
 
-  // Continuous sliding thumb pad handler (zero gap between left <-> right <-> block!)
-  const handleSlideMove = ({ left, right, block }) => {
+  const triggerTouchDash = (dir) => {
+    edgeP1Ref.current.dash = dir;
+    if (arenaMode === 'pvp_online') {
+      const k = keysRef.current;
+      sendLiveMessage({
+        type: 'input',
+        input: {
+          left: Boolean(k.KeyA),
+          right: Boolean(k.KeyD),
+          block: Boolean(k.KeyS),
+          down: Boolean(k.KeyS),
+          dash: dir,
+        },
+      });
+      edgeP1Ref.current.dash = 0;
+    }
+  };
+
+  // Continuous sliding thumb pad handler (zero gap between left <-> right <-> block/down!)
+  const handleSlideMove = ({ left, right, block, down }) => {
     keysRef.current.KeyA = Boolean(left);
     keysRef.current.KeyD = Boolean(right);
-    keysRef.current.KeyS = Boolean(block);
+    keysRef.current.KeyS = Boolean(block || down);
 
     if (arenaMode === 'pvp_online') {
       sendLiveMessage({
@@ -444,6 +574,7 @@ export default function ArenaPvP({
           left: Boolean(left),
           right: Boolean(right),
           block: Boolean(block),
+          down: Boolean(down || block),
         },
       });
     }
@@ -525,7 +656,7 @@ export default function ArenaPvP({
     // and smoothly hands off to native landscape if the physical phone is rotated horizontally!
     const isVirtualLandscape = autoLandscape && isPortraitViewport;
 
-    return (
+    const fightOverlay = (
       <div className={`m-fight-screen ${isVirtualLandscape ? 'm-virtual-landscape' : ''}`}>
         <div className="m-fight-topbar">
           <div className="font-arcade glow-cyan" style={{ fontSize: '0.48rem' }}>
@@ -549,6 +680,14 @@ export default function ArenaPvP({
                 {autoLandscape ? t.mRotateVertBtn : t.mRotateLandBtn}
               </button>
             )}
+            <button
+              type="button"
+              className="btn-arcade btn-sm"
+              style={{ padding: '4px 7px', fontSize: '0.44rem' }}
+              onClick={toggleBattleMusic}
+            >
+              {musicMuted ? '🔇' : '🎵'}
+            </button>
             <button
               type="button"
               className="btn-arcade btn-sm"
@@ -581,7 +720,7 @@ export default function ArenaPvP({
           </div>
 
           <div className="m-fight-bezel-strip" style={{ justifyContent: 'center', gap: 8 }}>
-            <span className="glow-pink">{t.mRotateTip}</span>
+            <span className="glow-pink">{t.mCombat2Hint}</span>
           </div>
 
           {matchResult && (
@@ -593,6 +732,9 @@ export default function ArenaPvP({
                 {t.matchRecordedNote}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', maxWidth: 270 }}>
+                <button type="button" className="btn-arcade btn-pink" onClick={handleShareVictoryCard}>
+                  {t.mStoryBtn}
+                </button>
                 {arenaMode !== 'pvp_online' ? (
                   <button type="button" className="btn-arcade btn-gold" onClick={startOfflineMatch}>
                     {t.instantRematchBtn}
@@ -626,10 +768,11 @@ export default function ArenaPvP({
 
         {/* ULTRA-SMOOTH CONTINUOUS SLIDING THUMB PAD + REACTIVE ACTION BUTTONS */}
         <div className="m-fightstick-deck">
-          {/* Left Thumb: Continuous Analog-Style Sliding Pad */}
+          {/* Left Thumb: Continuous Analog-Style Sliding Pad (double-flick = Dash, Down+Kick = Low Sweep!) */}
           <SlidingThumbPad
             onMoveChange={handleSlideMove}
             onJump={() => triggerTouchAction('jump')}
+            onDash={triggerTouchDash}
             hintLabel={t.mPadSlideHint}
             rotated90={isVirtualLandscape}
           />
@@ -639,6 +782,7 @@ export default function ArenaPvP({
             <button
               type="button"
               className={`m-pad-key m-pad-punch ${pressedPad.punch ? 'pressed' : ''}`}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 e.preventDefault();
                 triggerTouchAction('punch');
@@ -651,6 +795,7 @@ export default function ArenaPvP({
             <button
               type="button"
               className={`m-pad-key m-pad-kick ${pressedPad.kick ? 'pressed' : ''}`}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 e.preventDefault();
                 triggerTouchAction('kick');
@@ -671,6 +816,7 @@ export default function ArenaPvP({
                       ? 'state-ready'
                       : 'state-charging'
               } ${pressedPad.special ? 'pressed' : ''}`}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 e.preventDefault();
                 triggerTouchAction('special');
@@ -697,6 +843,8 @@ export default function ArenaPvP({
         </div>
       </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(fightOverlay, document.body) : fightOverlay;
   }
 
   // =========================================================================
@@ -1156,6 +1304,13 @@ export default function ArenaPvP({
               <button
                 type="button"
                 className="btn-arcade btn-sm"
+                onClick={toggleBattleMusic}
+              >
+                {musicMuted ? t.mMusicOff : t.mMusicOn}
+              </button>
+              <button
+                type="button"
+                className="btn-arcade btn-sm"
                 onClick={() => setShowTouchPad((v) => !v)}
               >
                 🕹 {showTouchPad ? t.hidePad : t.showPad}
@@ -1240,6 +1395,7 @@ export default function ArenaPvP({
               <strong className="glow-cyan">P1:</strong> {t.legendP1Move}{' '}
               <strong className="glow-gold">{t.legendP1Special}</strong>
               {arenaMode !== 'local_2p' && t.legendP1Alt}
+              <span style={{ color: '#ffd000', marginLeft: 8 }}>• {t.mCombat2Hint}</span>
             </div>
             {arenaMode === 'local_2p' && (
               <div>
@@ -1267,6 +1423,9 @@ export default function ArenaPvP({
               </div>
               <div style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>{t.matchRecordedNote}</div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button type="button" className="btn-arcade btn-pink" onClick={handleShareVictoryCard}>
+                  {t.mStoryBtn}
+                </button>
                 {arenaMode !== 'pvp_online' ? (
                   <button type="button" className="btn-arcade btn-gold" onClick={startOfflineMatch}>
                     {t.instantRematchBtn}

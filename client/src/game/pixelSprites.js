@@ -159,6 +159,8 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
   const ACCENT = isFlash ? '#ffffff' : arch.accentColor;
   const OUT = '#05020c';
 
+  const isMeditate = state === 'meditate';
+  const floatY = isMeditate ? -18 + Math.sin(animTick * 0.085) * 6.5 : 0;
   const breathe = state === 'idle' ? Math.sin(animTick * 0.14) * 2.2 : 0;
   const walkCycle = state === 'walk' ? Math.sin(animTick * 0.34) : 0;
   const dizzySway = state === 'dizzy' ? Math.sin(animTick * 0.24) * 6 : 0;
@@ -174,11 +176,38 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
   // 1. 100x BLAZING MULTI-LAYER PIXEL AURA (BACK LAYERS)
   // =========================================================================
   if (!opts.hideShadow) {
-    rect(-36, -5, 72, 10, 'rgba(0, 0, 0, 0.68)');
-    rect(-28, -8, 56, 15, 'rgba(0, 0, 0, 0.38)');
+    const shScale = isMeditate ? 0.68 - Math.sin(animTick * 0.085) * 0.08 : 1;
+    const sw1 = Math.round(72 * shScale);
+    const sw2 = Math.round(56 * shScale);
+    rect(-sw1 / 2, -5, sw1, 10, 'rgba(0, 0, 0, 0.65)');
+    rect(-sw2 / 2, -8, sw2, 14, 'rgba(0, 0, 0, 0.34)');
   }
 
-  if (!opts.minimalAura) {
+  if (isMeditate) {
+    // Serene levitating zen rings & warm floating study motes (calm non-aggressive aura!)
+    const zenGlow = 72 * u;
+    const rad = ctx.createRadialGradient(0, (-62 + floatY) * u, 6 * u, 0, (-62 + floatY) * u, zenGlow);
+    rad.addColorStop(0, `${arch.primaryColor}55`);
+    rad.addColorStop(0.5, '#00f0ff26');
+    rad.addColorStop(1, 'transparent');
+    ctx.fillStyle = rad;
+    ctx.fillRect(-zenGlow, (-62 + floatY) * u - zenGlow, zenGlow * 2, zenGlow * 2);
+
+    ctx.save();
+    const rPulse = 32 + Math.sin(animTick * 0.09) * 5;
+    ctx.globalAlpha = 0.55 + pulse * 0.25;
+    rect(-rPulse, -4, rPulse * 2, 2, '#00f0ff');
+    rect(-(rPulse - 10), 1, (rPulse - 10) * 2, 2, '#ffd000');
+    // Rising concentric levitation rings under floating fighter
+    for (let ring = 0; ring < 3; ring++) {
+      const prog = ((animTick * 0.45 + ring * 16) % 48) / 48;
+      const rw = 26 - prog * 10;
+      const ry = -4 - prog * 28;
+      ctx.globalAlpha = (1 - prog) * 0.55;
+      rect(-rw, ry, rw * 2, 2, ring % 2 === 0 ? '#00f0ff' : arch.primaryColor);
+    }
+    ctx.restore();
+  } else if (!opts.minimalAura) {
     // 1A. Massive deep multi-stop atmospheric neon backlight
     const glowR = (heroAura ? 96 : hasAura ? 68 : 48) * u + auraLevel * 4 * u;
     const rad = ctx.createRadialGradient(0, -56 * u, 4 * u, 0, -56 * u, glowR);
@@ -320,13 +349,95 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
     block(-24, -79, 14, 6, '#ffd000');
   }
 
-  const torsoY = -75 + breathe + (state === 'block' ? 5 : 0) + (state === 'jump' ? -7 : 0) + (state === 'hit' ? 3 : 0);
-  const leanX = state === 'punch' ? 5 : state === 'kick' ? -4 : state === 'hit' ? -6 : 0;
+  const torsoY =
+    -75 +
+    breathe +
+    floatY +
+    (state === 'block' ? 5 : 0) +
+    (state === 'jump' || state === 'air_kick' ? -7 : 0) +
+    (state === 'hit' ? 3 : 0) +
+    (state === 'sweep' ? 24 : 0) +
+    (state === 'uppercut' ? -10 : 0);
+  const leanX =
+    state === 'punch'
+      ? 5
+      : state === 'kick'
+        ? -4
+        : state === 'hit'
+          ? -6
+          : state === 'dash'
+            ? 10
+            : state === 'sweep'
+              ? -8
+              : state === 'uppercut'
+                ? 4
+                : 0;
 
   // =========================================================================
   // 3. ATHLETIC WIDE MARTIAL ARTS STANCE — SCULPTED LEGS, KNEEPADS & BOOTS
   // =========================================================================
-  if (state === 'kick') {
+  if (isMeditate) {
+    // Cute floating cross-legged lotus meditation posture!
+    const ly = torsoY + 31;
+    // Left & right crossed lotus knees
+    tapered(
+      [
+        [-26, ly, 52, 8],
+        [-22, ly + 7, 44, 7],
+      ],
+      DARK
+    );
+    // Crossed knee guards
+    block(-25, ly + 1, 10, 7, P_LO);
+    block(15, ly + 1, 10, 7, P_MAIN);
+    // Tucked martial boots peeking symmetrically under crossed legs
+    block(-16, ly + 9, 14, 7, P_MAIN);
+    block(3, ly + 9, 14, 7, P_HI);
+    rect(-12, ly + 11, 6, 2, ACCENT);
+    rect(7, ly + 11, 6, 2, ACCENT);
+  } else if (state === 'sweep') {
+    // Classic Mortal Kombat Crouching LOW LEG SWEEP (guard-breaker!)
+    // Rear tucked crouched leg
+    tapered([[-26, -24, 15, 11], [-24, -13, 14, 10]], DARK);
+    block(-24, -8, 16, 7, P_LO);
+    // Extended sweeping front leg scraping the floor!
+    tapered([[-6, -18, 28, 9], [16, -16, 22, 8]], DARK);
+    block(32, -16, 20, 10, P_MAIN);
+    rect(46, -15, 6, 8, P_HI);
+    // Blazing low crescent floor sweep energy arc!
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    rect(26, -6, 36, 4, '#ffffff');
+    rect(34, -12, 32, 6, ACCENT);
+    rect(42, -17, 22, 5, P_MAIN);
+    ctx.restore();
+  } else if (state === 'air_kick') {
+    // Classic MK Flying Dragon Jump Kick!
+    tapered([[-20, -54, 14, 11], [-22, -43, 12, 10]], DARK);
+    block(-24, -36, 15, 9, P_LO);
+    // Extended diagonal flying kick leg!
+    tapered([[2, torsoY + 26, 22, 10], [20, torsoY + 32, 18, 10]], DARK);
+    block(32, torsoY + 34, 19, 11, P_MAIN);
+    rect(45, torsoY + 35, 6, 9, P_HI);
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    rect(44, torsoY + 26, 18, 5, '#ffffff');
+    rect(48, torsoY + 32, 20, 10, ACCENT);
+    rect(42, torsoY + 42, 16, 5, P_MAIN);
+    ctx.restore();
+  } else if (state === 'dash') {
+    // High-speed ninja dash stride + motion streaks!
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    rect(-48, torsoY + 8, 26, 3, ACCENT);
+    rect(-56, torsoY + 24, 34, 4, P_MAIN);
+    rect(-42, torsoY + 42, 24, 3, '#ffffff');
+    ctx.restore();
+    tapered([[-26, -40, 14, 12], [-32, -28, 13, 12], [-36, -16, 12, 10]], DARK);
+    block(-38, -9, 18, 7, P_LO);
+    tapered([[10, -40, 14, 12], [18, -28, 13, 12], [14, -16, 12, 10]], DARK);
+    block(14, -9, 20, 7, P_MAIN);
+  } else if (state === 'kick') {
     // Braced planted rear leg (angled!)
     tapered([[-20, -40, 12, 13], [-23, -27, 12, 14]], DARK);
     block(-22, -28, 12, 7, armorTier >= 2 ? P_MAIN : DARK_HI); // knee guard
@@ -729,7 +840,81 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
   // =========================================================================
   // 6. SCULPTED ARTICULATED ARMS, GAUNTLETS & 16-BIT PLASMA WEAPONS
   // =========================================================================
-  if (state === 'punch') {
+  if (isMeditate) {
+    // Gently raised arms cradling an OPEN FLOATING ILLUMINATED 16-BIT BOOK!
+    const bookBob = Math.sin(animTick * 0.11 + 0.8) * 2.5;
+    // Rear & front calm holding arms
+    tapered([[tx - 22, torsoY + 9, 9, 11], [tx - 16, torsoY + 18, 12, 8]], SKIN);
+    block(tx - 8, torsoY + 17, 10, 8, P_LO);
+    tapered([[tx + 10, torsoY + 8, 10, 10], [tx + 15, torsoY + 16, 11, 8]], SKIN);
+    block(tx + 21, torsoY + 15, 10, 8, P_MAIN);
+
+    // Floating Open Pixel Tome right in front of the fighter!
+    const bx = tx + 16;
+    const by = torsoY + 6 + bookBob;
+    // Soft golden magical glow around the open book
+    ctx.save();
+    ctx.globalAlpha = 0.28 + pulse * 0.2;
+    rect(bx - 4, by - 5, 36, 26, '#ffd000');
+    ctx.globalAlpha = 0.22;
+    rect(bx - 1, by - 9, 30, 14, '#00f0ff');
+    ctx.restore();
+
+    // Ornate leather cover + gold spine
+    block(bx, by + 3, 14, 15, '#4c1d95');
+    block(bx + 15, by + 3, 14, 15, '#4c1d95');
+    rect(bx + 13, by + 5, 3, 14, '#ffd000');
+    // Left open parchment page
+    rect(bx + 2, by + 1, 11, 14, '#fffbeb');
+    rect(bx + 2, by + 1, 11, 2, '#ffffff');
+    // Right open parchment page
+    rect(bx + 16, by + 1, 11, 14, '#fef3c7');
+    rect(bx + 16, by + 1, 11, 2, '#ffffff');
+    // Crisp tiny pixel text lines on both pages
+    for (let row = 0; row < 4; row++) {
+      rect(bx + 4, by + 4 + row * 3, 7, 1, '#6b21a8');
+      rect(bx + 18, by + 4 + row * 3, 7, 1, '#6b21a8');
+    }
+    // Animated glowing page-turn shimmer every ~90 ticks!
+    const flipPhase = animTick % 90;
+    if (flipPhase < 18) {
+      const pShift = Math.round((flipPhase / 18) * 14);
+      rect(bx + 24 - pShift, by - 1, 4, 14, '#ffffff');
+      rect(bx + 25 - pShift, by, 2, 12, '#ffd000');
+    }
+    // Cute floating knowledge sparkles / pixel runes rising from the open pages!
+    ctx.save();
+    for (let k = 0; k < 5; k++) {
+      const kLife = (animTick * 0.6 + k * 14) % 44;
+      const kp = kLife / 44;
+      const rx = bx + 6 + ((k * 7) % 18) + Math.sin(animTick * 0.08 + k * 2) * 3;
+      const ry = by - 2 - kLife * 0.75;
+      ctx.globalAlpha = Math.max(0, (1 - kp) * 0.9);
+      rect(rx, ry, 3, 3, k % 2 === 0 ? '#ffd000' : '#00f0ff');
+      rect(rx + 1, ry + 1, 1, 1, '#ffffff');
+    }
+    ctx.restore();
+  } else if (state === 'uppercut') {
+    // ICONIC MORTAL KOMBAT RISING DRAGON UPPERCUT!
+    tapered([[tx - 24, torsoY + 10, 10, 12], [tx - 26, torsoY + 21, 10, 9]], SKIN);
+    block(tx - 27, torsoY + 22, 11, 9, P_LO);
+    // Skyward thrusting uppercut arm + blazing vertical shockwave!
+    tapered([[tx + 10, torsoY - 12, 11, 18], [tx + 14, torsoY - 28, 10, 16]], SKIN);
+    block(tx + 12, torsoY - 38, 15, 13, P_MAIN);
+    rect(tx + 14, torsoY - 37, 11, 4, '#ffffff');
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    rect(tx + 11, torsoY - 62, 16, 24, P_MAIN);
+    rect(tx + 15, torsoY - 72, 9, 34, ACCENT);
+    rect(tx + 18, torsoY - 78, 4, 38, '#ffffff');
+    ctx.restore();
+  } else if (state === 'sweep') {
+    // Low braced arm balancing the crouching sweep
+    tapered([[tx - 22, torsoY + 10, 10, 12], [tx - 28, torsoY + 20, 10, 12]], SKIN);
+    block(tx - 30, torsoY + 28, 11, 9, P_MAIN);
+    tapered([[tx + 10, torsoY + 6, 10, 10], [tx + 18, torsoY + 12, 10, 9]], SKIN);
+    block(tx + 22, torsoY + 13, 10, 9, P_MAIN);
+  } else if (state === 'punch') {
     // Bracing rear martial arm
     tapered([[tx - 25, torsoY + 6, 10, 11], [tx - 27, torsoY + 17, 10, 10]], SKIN);
     block(tx - 28, torsoY + 19, 11, 9, P_MAIN);
@@ -836,7 +1021,7 @@ export function drawPixelFighter(ctx, fighter, opts = {}) {
   // =========================================================================
   // 8. 100x FOREGROUND CRACKLING LIGHTNING, ORBITING SHARDS & STATUS FX!
   // =========================================================================
-  if (!opts.minimalAura && intenseAura) {
+  if (!opts.minimalAura && intenseAura && !isMeditate) {
     ctx.save();
     // Foreground orbiting neon spirit shards (passing in front of fighter!)
     const orbCount = heroAura ? 6 : 4;

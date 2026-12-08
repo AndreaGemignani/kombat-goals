@@ -7,9 +7,19 @@ import {
 } from '@shared/constants.js';
 import { apiRequest } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
+import { shareStoryCard } from '../lib/shareCard.js';
 import { sfx } from '../lib/sound.js';
 import { triggerHaptic, useIsMobile } from '../lib/useIsMobile.js';
 import HoldFinishButton from './HoldFinishButton.jsx';
+
+const DELETE_GRACE_MS = 15 * 60 * 1000;
+
+function getRemainingGraceMinutes(goal) {
+  if (!goal || goal.status !== 'active' || !goal.created_at) return 0;
+  const elapsed = Date.now() - new Date(goal.created_at).getTime();
+  if (!Number.isFinite(elapsed) || elapsed >= DELETE_GRACE_MS) return 0;
+  return Math.max(1, Math.ceil((DELETE_GRACE_MS - elapsed) / 60000));
+}
 
 function formatCountdown(isoDate, t) {
   const diffMs = new Date(isoDate).getTime() - Date.now();
@@ -31,8 +41,10 @@ export default function DashboardGoals({
   onUserUpdated,
   onNotify,
   onGoalActionFx,
+  onStartFocus,
 }) {
   const {
+    lang,
     t,
     translateError,
     formatDowngrade,
@@ -100,6 +112,7 @@ export default function DashboardGoals({
           difficulty,
           timeframe,
           customDueAt: timeframe === 'custom' ? customDueAt : null,
+          tzOffsetMin: new Date().getTimezoneOffset(),
         },
       });
       sfx.coin();
@@ -132,6 +145,7 @@ export default function DashboardGoals({
           category: goal.category,
           difficulty: goal.difficulty,
           timeframe: 'today',
+          tzOffsetMin: new Date().getTimezoneOffset(),
         },
       });
       sfx.coin();
@@ -222,6 +236,46 @@ export default function DashboardGoals({
       onNotify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleDeleteGoal = async (goal) => {
+    setBusyId(goal.id);
+    try {
+      await apiRequest(`/goals/${goal.id}`, { method: 'DELETE' });
+      sfx.click();
+      triggerHaptic(12);
+      onGoalsChanged(goals.filter((g) => g.id !== goal.id));
+      onNotify({ tone: 'cyan', title: t.mGoalDeletedTitle, body: t.mGoalDeletedBody });
+    } catch (err) {
+      sfx.downgrade();
+      onNotify({ tone: 'red', title: t.errorTitle, body: translateError(err.message) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleShareGoalCard = async (goal) => {
+    sfx.click();
+    triggerHaptic(14);
+    try {
+      const res = await shareStoryCard({
+        kind: 'goal',
+        user,
+        headline: '⚡ MISSION COMPLETE!',
+        subheadline: goal.title,
+        badges: [
+          { label: 'REWARD', value: `+${goal.reward_points} KP`, color: '#39ff14' },
+          { label: 'STREAK', value: `🔥 ${user.streak}`, color: '#ffd000' },
+          { label: 'POWER', value: `⚡ ${user.stats.powerLevel}`, color: '#00f0ff' },
+        ],
+        lang,
+      });
+      if (res.method === 'download') {
+        onNotify({ tone: 'cyan', title: t.mStorySavedTitle, body: t.mStorySavedBody });
+      }
+    } catch (err) {
+      onNotify({ tone: 'red', title: t.errorTitle, body: err.message });
     }
   };
 
@@ -545,6 +599,7 @@ export default function DashboardGoals({
               const tf = localizeTimeframe(GOAL_TIMEFRAMES[goal.timeframe] || GOAL_TIMEFRAMES.today);
               const isBusy = busyId === goal.id;
               const risksDowngrade = goal.status === 'active' && user.points < goal.penalty_points;
+              const graceMins = getRemainingGraceMinutes(goal);
 
               return (
                 <div key={goal.id} className={`goal-card ${goal.status}`} style={{ padding: 11, marginBottom: 9 }}>
@@ -558,6 +613,11 @@ export default function DashboardGoals({
                     <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.46rem', padding: '2px 6px' }}>
                       {tf.label}
                     </span>
+                    {goal.status === 'active' && graceMins === 0 && (
+                      <span className="pixel-badge" style={{ color: '#c084fc', fontSize: '0.42rem', padding: '2px 5px' }}>
+                        {t.mGoalLockBadge}
+                      </span>
+                    )}
                     {goal.status === 'active' && (
                       <span style={{ marginLeft: 'auto', fontSize: '0.62rem', color: '#ffd000' }}>
                         ⏱ {formatCountdown(goal.due_at, t)}
@@ -593,34 +653,75 @@ export default function DashboardGoals({
                   </div>
 
                   {goal.status === 'active' ? (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.7fr 1fr', gap: 7 }}>
-                      <HoldFinishButton
-                        label={t.mHoldToFinish}
-                        chargingLabel={t.mHoldCharging}
-                        disabled={isBusy}
-                        onComplete={() => handleComplete(goal)}
-                        style={{ padding: '10px 6px', fontSize: '0.52rem' }}
-                      />
-                      <button
-                        type="button"
-                        className="btn-arcade btn-red btn-sm"
-                        style={{ padding: '10px 6px', fontSize: '0.52rem' }}
-                        disabled={isBusy}
-                        onClick={() => handleFail(goal, 'failed')}
-                      >
-                        {t.failBtn(goal.penalty_points)}
-                      </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.55fr 1fr', gap: 7 }}>
+                        <HoldFinishButton
+                          label={t.mHoldToFinish}
+                          chargingLabel={t.mHoldCharging}
+                          disabled={isBusy}
+                          onComplete={() => handleComplete(goal)}
+                          style={{ padding: '10px 6px', fontSize: '0.52rem' }}
+                        />
+                        <button
+                          type="button"
+                          className="btn-arcade btn-red btn-sm"
+                          style={{ padding: '10px 6px', fontSize: '0.52rem' }}
+                          disabled={isBusy}
+                          onClick={() => handleFail(goal, 'failed')}
+                        >
+                          {t.failBtn(goal.penalty_points)}
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {onStartFocus && (
+                          <button
+                            type="button"
+                            className="btn-arcade btn-sm"
+                            style={{ flex: 1, padding: '7px 6px', fontSize: '0.48rem', borderColor: '#00f0ff', color: '#00f0ff' }}
+                            disabled={isBusy}
+                            onClick={() => {
+                              sfx.click();
+                              onStartFocus(goal);
+                            }}
+                          >
+                            {t.mFocusBtn} (+20% KP)
+                          </button>
+                        )}
+                        {graceMins > 0 && (
+                          <button
+                            type="button"
+                            className="btn-arcade btn-sm"
+                            style={{ padding: '7px 8px', fontSize: '0.46rem', color: '#94a3b8' }}
+                            disabled={isBusy}
+                            onClick={() => handleDeleteGoal(goal)}
+                          >
+                            {t.mGoalDeleteGraceBtn(graceMins)}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn-arcade btn-sm"
-                      style={{ width: '100%', padding: '7px 8px', fontSize: '0.52rem' }}
-                      disabled={isBusy}
-                      onClick={() => handleRepeatToday(goal)}
-                    >
-                      {t.mRepeatTodayBtn}
-                    </button>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-sm"
+                        style={{ flex: 1, padding: '7px 8px', fontSize: '0.5rem' }}
+                        disabled={isBusy}
+                        onClick={() => handleRepeatToday(goal)}
+                      >
+                        {t.mRepeatTodayBtn}
+                      </button>
+                      {goal.status === 'completed' && (
+                        <button
+                          type="button"
+                          className="btn-arcade btn-gold btn-sm"
+                          style={{ padding: '7px 10px', fontSize: '0.48rem' }}
+                          onClick={() => handleShareGoalCard(goal)}
+                        >
+                          📤 {t.mStoryBtnShort}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -822,7 +923,7 @@ export default function DashboardGoals({
                   </div>
 
                   {goal.status === 'active' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 148 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 162 }}>
                       <button
                         type="button"
                         className="btn-arcade btn-green btn-sm"
@@ -831,6 +932,20 @@ export default function DashboardGoals({
                       >
                         {t.completeBtn}
                       </button>
+                      {onStartFocus && (
+                        <button
+                          type="button"
+                          className="btn-arcade btn-sm"
+                          style={{ borderColor: '#00f0ff', color: '#00f0ff' }}
+                          disabled={isBusy}
+                          onClick={() => {
+                            sfx.click();
+                            onStartFocus(goal);
+                          }}
+                        >
+                          {t.mFocusBtn} (+20%)
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn-arcade btn-red btn-sm"
@@ -840,16 +955,42 @@ export default function DashboardGoals({
                       >
                         {t.failBtn(goal.penalty_points)}
                       </button>
+                      {getRemainingGraceMinutes(goal) > 0 ? (
+                        <button
+                          type="button"
+                          className="btn-arcade btn-sm"
+                          style={{ fontSize: '0.5rem', color: '#94a3b8' }}
+                          disabled={isBusy}
+                          onClick={() => handleDeleteGoal(goal)}
+                        >
+                          {t.mGoalDeleteGraceBtn(getRemainingGraceMinutes(goal))}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: '0.56rem', color: '#c084fc', textAlign: 'center' }}>
+                          {t.mGoalLockBadge}
+                        </span>
+                      )}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn-arcade btn-sm"
-                      disabled={isBusy}
-                      onClick={() => handleRepeatToday(goal)}
-                    >
-                      {t.mRepeatTodayBtn}
-                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-arcade btn-sm"
+                        disabled={isBusy}
+                        onClick={() => handleRepeatToday(goal)}
+                      >
+                        {t.mRepeatTodayBtn}
+                      </button>
+                      {goal.status === 'completed' && (
+                        <button
+                          type="button"
+                          className="btn-arcade btn-gold btn-sm"
+                          onClick={() => handleShareGoalCard(goal)}
+                        >
+                          📤 {t.mStoryBtnShort}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
