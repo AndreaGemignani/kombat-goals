@@ -5,6 +5,7 @@ import { monthRange } from './dateKey.js';
 export function useTasksCloud(monthCursor, enabled) {
   const [owner, setOwner] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -32,6 +33,7 @@ export function useTasksCloud(monthCursor, enabled) {
         `/tasks?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
       );
       setTasks(res.tasks ?? []);
+      setGoals(res.goals ?? []);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Errore di caricamento');
@@ -105,6 +107,7 @@ export function useTasksCloud(monthCursor, enabled) {
   return {
     owner,
     tasks,
+    goals,
     loading,
     error,
     refresh,

@@ -489,7 +489,7 @@ function KombatGoalsApp() {
     sfx.click();
     triggerHaptic(10);
     setActiveTab(tab);
-    if (tab === 'dojo') loadSessionData();
+    if (tab === 'dojo' || tab === 'goals' || tab === 'home') loadSessionData();
   };
 
   if (booting) {

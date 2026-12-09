@@ -124,7 +124,9 @@ export default function OnlineNoteApp({
   const fileInputRef = useRef(null);
 
   const todayKey = dateKey(new Date());
-  const pendingToday = tasksApi.tasks.filter((t) => t.task_date === todayKey && !t.completed).length;
+  const pendingToday =
+    tasksApi.tasks.filter((t) => t.task_date === todayKey && !t.completed).length +
+    (tasksApi.goals || []).filter((g) => g.task_date === todayKey && g.status === 'active').length;
 
   useEffect(() => {
     setTitleDraft(activeNote?.title ?? '');
@@ -497,6 +499,7 @@ export default function OnlineNoteApp({
         setSelectedDate={setSelectedDate}
         owner={tasksApi.owner}
         tasks={tasksApi.tasks}
+        goals={tasksApi.goals}
         createTask={tasksApi.createTask}
         setCompleted={tasksApi.setCompleted}
         deleteTask={tasksApi.deleteTask}

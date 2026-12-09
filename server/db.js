@@ -212,6 +212,7 @@ const SQLITE_SCHEMA = [
     recurrence TEXT NOT NULL DEFAULT 'none',
     tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
+    tg_notified_expiring INTEGER NOT NULL DEFAULT 0,
     earned_points INTEGER NOT NULL DEFAULT 0,
     focus_verified INTEGER NOT NULL DEFAULT 0,
     fake_revoked INTEGER NOT NULL DEFAULT 0,
@@ -453,6 +454,7 @@ const POSTGRES_SCHEMA = [
     recurrence TEXT NOT NULL DEFAULT 'none',
     tz_offset_min INTEGER,
     notified_expiring INTEGER NOT NULL DEFAULT 0,
+    tg_notified_expiring INTEGER NOT NULL DEFAULT 0,
     earned_points INTEGER NOT NULL DEFAULT 0,
     focus_verified INTEGER NOT NULL DEFAULT 0,
     fake_revoked INTEGER NOT NULL DEFAULT 0,
@@ -668,6 +670,7 @@ export async function initDb() {
     await db.run("ALTER TABLE goals ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'");
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tz_offset_min INTEGER');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS notified_expiring INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tg_notified_expiring INTEGER NOT NULL DEFAULT 0');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS earned_points INTEGER NOT NULL DEFAULT 0');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS focus_verified INTEGER NOT NULL DEFAULT 0');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS fake_revoked INTEGER NOT NULL DEFAULT 0');
@@ -705,6 +708,7 @@ export async function initDb() {
     await addGoalCol('recurrence', "TEXT NOT NULL DEFAULT 'none'");
     await addGoalCol('tz_offset_min', 'INTEGER');
     await addGoalCol('notified_expiring', 'INTEGER NOT NULL DEFAULT 0');
+    await addGoalCol('tg_notified_expiring', 'INTEGER NOT NULL DEFAULT 0');
     await addGoalCol('earned_points', 'INTEGER NOT NULL DEFAULT 0');
     await addGoalCol('focus_verified', 'INTEGER NOT NULL DEFAULT 0');
     await addGoalCol('fake_revoked', 'INTEGER NOT NULL DEFAULT 0');

@@ -1,23 +1,39 @@
 // ============================================================================
-// KOMPAI — SHARED TELEGRAM ASSISTANT & REMINDER ENGINE
+// KOMPAI — SHARED TELEGRAM ASSISTANT & REMINDER ENGINE (BIDIRECTIONAL)
 // Pure Web-Standard ESM: runs identically in Node.js 24 (Express / Tests)
 // and Cloudflare Workers (24/7 zero-sleep Webhook + 1-min Cron).
+// Supports BOTH OnlineNote daily_tasks AND Kombat Goals missions (`goals`).
 // ============================================================================
+
+import {
+  FAIR_PLAY_CONFIG,
+  GOAL_CATEGORIES,
+  GOAL_DIFFICULTIES,
+  GOAL_TIMEFRAMES,
+  calculateGoalRewards,
+  getGoalMinWaitMs,
+} from './constants.js';
 
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SNOOZE_MS = 10 * 60 * 1000;
+const APP_PUBLIC_URL = 'https://kombat-goals.onrender.com';
 
 export const YES_RE = /^(s[iì]+|yes|y|ok|fatto|completata|completato|done|✅|👍)$/i;
 export const NO_RE = /^(no|n|nope|non ancora|not yet|❌|👎)$/i;
 export const DEL_RE = /^(elimina|cancella|delete|rimuovi|🗑️?)$/i;
 
 export const KOMPAI_HELP =
-  '📝 <b>Kompai — Comandi</b>\n\n' +
-  '/promemoria [oggi|domani|GG/MM|AAAA-MM-GG] [HH:MM] testo\n' +
-  '  es. <code>/promemoria 15:30 Comprare il pane</code>\n' +
-  '  es. <code>/promemoria domani 9:00 Chiamare Marco</code>\n' +
-  '/oggi — riepilogo delle attività di oggi\n' +
-  '/domani — impegni di domani\n\n' +
+  '📝 <b>Kompai — Assistente OnlineNote + Kombat Goals</b>\n\n' +
+  '📌 <b>Promemoria rapidi (OnlineNote, senza penalità):</b>\n' +
+  '/promemoria [oggi|domani|GG/MM] [HH:MM] testo\n' +
+  '  es. <code>/promemoria 15:30 Comprare il pane</code>\n\n' +
+  '⚔ <b>Missioni Kombat Goals (+KP / Streak):</b>\n' +
+  '/obiettivo [facile|media|difficile|epica] [oggi|domani|settimana|mese|GG/MM] [HH:MM] testo\n' +
+  '  es. <code>/obiettivo difficile domani 18:00 Finire relazione</code>\n' +
+  '/obiettivi — lista missioni Kombat attive\n\n' +
+  '📅 <b>Riepiloghi unificati (Missioni + Promemoria):</b>\n' +
+  '/oggi — tutto ciò che hai oggi\n' +
+  '/domani — impegni e missioni di domani\n\n' +
   'Ai promemoria rispondi con i pulsanti o scrivendo «sì», «no» o «elimina».\n' +
   'Per rimandare: «ricordamelo tra 20 minuti», «tra 1 ora» o «alle 18:30».';
 
@@ -123,6 +139,22 @@ export function zonedToUtc(date, time, tz = 'Europe/Rome') {
   return new Date(guess.getTime() - (asLocal - guess.getTime()));
 }
 
+/** JS-compatible timezone offset in minutes (e.g. Rome UTC+1 => -60, UTC+2 => -120). */
+export function getTzOffsetMinForZone(tz = 'Europe/Rome', nowMs = Date.now()) {
+  const { date, time } = localParts(tz, nowMs);
+  const asUtc = Date.parse(`${date}T${time}:00Z`);
+  const nowMin = Math.floor(nowMs / 60000) * 60000;
+  return Math.round((nowMin - asUtc) / 60000);
+}
+
+function parseTimestampMs(raw) {
+  if (!raw) return 0;
+  const str = String(raw).trim();
+  const normalized = str.includes('T') ? str : `${str.replace(' ', 'T')}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function parseSnooze(raw, tz = 'Europe/Rome', nowMs = Date.now()) {
   const t = String(raw || '')
     .toLowerCase()
@@ -208,26 +240,215 @@ export function parseReminder(raw, tz = 'Europe/Rome', nowMs = Date.now()) {
   return { date, time, title };
 }
 
-export function formatRecap(dateLabel, tasks) {
-  if (!tasks || tasks.length === 0) {
-    return `📅 <b>${escapeHtml(dateLabel)}</b>\n\nNessuna attività per questo giorno.`;
+const DIFF_MAP = {
+  facile: 'easy',
+  easy: 'easy',
+  media: 'medium',
+  medio: 'medium',
+  medium: 'medium',
+  difficile: 'hard',
+  hard: 'hard',
+  epica: 'epic',
+  epico: 'epic',
+  epic: 'epic',
+};
+
+const CAT_MAP = {
+  studio: 'studio',
+  lavoro: 'lavoro',
+  fitness: 'fitness',
+  palestra: 'fitness',
+  personale: 'personale',
+  creativita: 'creativita',
+  creatività: 'creativita',
+};
+
+/** Parses `/obiettivo [facile|media|difficile|epica] [studio|lavoro|fitness|...] [oggi|domani|settimana|mese|GG/MM] [HH:MM] titolo` */
+export function parseGoalCommand(raw, tz = 'Europe/Rome', nowMs = Date.now()) {
+  const tokens = String(raw || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  let difficulty = 'medium';
+  let category = 'personale';
+  let timeframe = 'today';
+  let customDate = null;
+  let customTime = null;
+  const rest = [];
+  const todayStr = todayIn(tz, 0, nowMs);
+  const year = Number(todayStr.slice(0, 4));
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const low = t.toLowerCase();
+    // Parse modifiers primarily before the title starts (or clear date/time tokens)
+    if (rest.length === 0 && DIFF_MAP[low]) {
+      difficulty = DIFF_MAP[low];
+      continue;
+    }
+    if (rest.length === 0 && CAT_MAP[low]) {
+      category = CAT_MAP[low];
+      continue;
+    }
+    if (low === 'oggi') {
+      timeframe = 'today';
+      customDate = todayStr;
+      continue;
+    }
+    if (low === 'domani') {
+      timeframe = 'tomorrow';
+      customDate = todayIn(tz, 1, nowMs);
+      continue;
+    }
+    if (low === 'dopodomani') {
+      timeframe = 'custom';
+      customDate = todayIn(tz, 2, nowMs);
+      continue;
+    }
+    if (low === 'settimana' || low === 'week') {
+      timeframe = 'week';
+      customDate = todayIn(tz, 7, nowMs);
+      continue;
+    }
+    if (low === 'mese' || low === 'month') {
+      timeframe = 'month';
+      customDate = todayIn(tz, 30, nowMs);
+      continue;
+    }
+    let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      timeframe = 'custom';
+      customDate = `${m[1]}-${m[2]}-${m[3]}`;
+      continue;
+    }
+    m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if (m) {
+      const y = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : year;
+      timeframe = 'custom';
+      customDate = `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      continue;
+    }
+    m = t.match(/^(\d{1,2})[:.](\d{2})$/);
+    if (m && Number(m[1]) < 24 && Number(m[2]) < 60) {
+      customTime = `${m[1].padStart(2, '0')}:${m[2]}`;
+      if (/^(alle|ore)$/i.test(rest[rest.length - 1] ?? '')) rest.pop();
+      continue;
+    }
+    rest.push(t);
   }
-  const lines = tasks.map((t) => {
-    const icon = t.completed ? '✅' : '❌';
-    const time = t.due_time ? ` <i>(${String(t.due_time).slice(0, 5)})</i>` : '';
-    return `${icon} ${escapeHtml(t.title)}${time}`;
-  });
-  const done = tasks.filter((t) => Boolean(t.completed)).length;
-  const left = tasks.length - done;
-  return [
-    `📅 <b>${escapeHtml(dateLabel)}</b>`,
-    '',
-    ...lines,
+
+  const title = rest.join(' ').trim().replace(/\s+/g, ' ');
+  if (title.length < FAIR_PLAY_CONFIG.minTitleLength) {
+    return { error: `Inserisci un titolo reale (almeno ${FAIR_PLAY_CONFIG.minTitleLength} caratteri).` };
+  }
+  const letters = title.toLowerCase().replace(/[^a-zàèéìòù0-9]/g, '');
+  if (letters.length < 3 || new Set(letters.split('')).size < 2 || /(.)\1{4,}/i.test(title)) {
+    return { error: 'Titolo non valido: scrivi un vero obiettivo.' };
+  }
+
+  const targetDate = customDate || todayStr;
+  if (Number.isNaN(new Date(`${targetDate}T12:00:00Z`).getTime())) {
+    return { error: 'Data non valida.' };
+  }
+  const dueDateObj = customTime
+    ? zonedToUtc(targetDate, customTime, tz)
+    : new Date(zonedToUtc(targetDate, '23:59', tz).getTime() + 59_999);
+  if (customTime && timeframe === 'today') {
+    // Keep timeframe='today' unless explicit future date; due_at honors the exact requested hour!
+  }
+  return {
+    title: title.slice(0, 120),
+    category: GOAL_CATEGORIES[category] ? category : 'personale',
+    difficulty: GOAL_DIFFICULTIES[difficulty] ? difficulty : 'medium',
+    timeframe: GOAL_TIMEFRAMES[timeframe] ? timeframe : 'today',
+    date: targetDate,
+    time: customTime,
+    dueAtIso: dueDateObj.toISOString(),
+  };
+}
+
+export async function getUserGoalsForDate(db, userId, targetDate, tz = 'Europe/Rome') {
+  const rows = await db.all(
+    `SELECT id, title, category, difficulty, timeframe, reward_points, reward_xp, penalty_points, due_at, status, completed_at
+     FROM goals
+     WHERE user_id = ? AND status IN ('active', 'completed', 'failed', 'expired')
+     ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END, due_at ASC`,
+    [userId]
+  );
+
+  const dayGoals = [];
+  let otherActiveCount = 0;
+
+  for (const g of rows ?? []) {
+    const dueMs = parseTimestampMs(g.due_at);
+    if (!dueMs) continue;
+    const dueLocal = localParts(tz, dueMs);
+    if (dueLocal.date === targetDate) {
+      dayGoals.push({
+        ...g,
+        localDate: dueLocal.date,
+        localTime: dueLocal.time,
+      });
+    } else if (g.status === 'active') {
+      otherActiveCount += 1;
+    }
+  }
+
+  return { dayGoals, otherActiveCount };
+}
+
+export function formatRecap(dateLabel, tasks, goals = [], extra = {}) {
+  const taskList = Array.isArray(tasks) ? tasks : [];
+  const goalList = Array.isArray(goals) ? goals : [];
+  const otherActiveCount = Number(extra.otherActiveCount || 0);
+
+  if (taskList.length === 0 && goalList.length === 0) {
+    const lines = [`📅 <b>${escapeHtml(dateLabel)}</b>`, '', 'Nessuna attività per questo giorno.'];
+    if (otherActiveCount > 0) {
+      lines.push('', `⚔ Hai <b>${otherActiveCount}</b> missioni Kombat attive su altre date → /obiettivi`);
+    }
+    return lines.join('\n');
+  }
+
+  const out = [`📅 <b>${escapeHtml(dateLabel)}</b>`];
+
+  if (goalList.length > 0) {
+    out.push('', '⚔ <b>Missioni Kombat Goals</b>');
+    for (const g of goalList) {
+      const icon = g.status === 'completed' ? '✅' : g.status === 'active' ? '🎯' : '💀';
+      const timeTag = g.localTime && g.localTime !== '23:59' ? ` entro ${g.localTime}` : '';
+      out.push(`${icon} ${escapeHtml(g.title)} <i>(+${g.reward_points} KP${timeTag})</i>`);
+    }
+  }
+
+  if (taskList.length > 0) {
+    if (goalList.length > 0) out.push('', '📌 <b>Promemoria OnlineNote</b>');
+    else out.push('');
+    for (const t of taskList) {
+      const icon = t.completed ? '✅' : '❌';
+      const time = t.due_time ? ` <i>(${String(t.due_time).slice(0, 5)})</i>` : '';
+      out.push(`${icon} ${escapeHtml(t.title)}${time}`);
+    }
+  }
+
+  const totalCount = taskList.length + goalList.length;
+  const doneCount =
+    taskList.filter((t) => Boolean(t.completed)).length +
+    goalList.filter((g) => g.status === 'completed').length;
+  const left = totalCount - doneCount;
+
+  out.push(
     '',
     left === 0
-      ? `🎉 Tutto completato (${done}/${tasks.length})`
-      : `Rimanenti: <b>${left}</b> su ${tasks.length}`,
-  ].join('\n');
+      ? `🎉 Tutto completato (${doneCount}/${totalCount})`
+      : `Rimanenti: <b>${left}</b> su ${totalCount}`
+  );
+
+  if (otherActiveCount > 0) {
+    out.push(`📋 Altre <b>${otherActiveCount}</b> missioni attive (settimana/mese) → /obiettivi`);
+  }
+
+  return out.join('\n');
 }
 
 export async function callKompaiTelegram(method, payload, botToken, customFetch = fetch) {
@@ -256,6 +477,181 @@ export async function getKompaiBotUsername(botToken, customFetch = fetch) {
   } catch {
     return null;
   }
+}
+
+async function createKombatGoalFromKompai(db, userId, parsed, tz, nowMs) {
+  const activeGoals = await db.all(`SELECT title FROM goals WHERE user_id = ? AND status = 'active'`, [userId]);
+  if ((activeGoals?.length || 0) >= FAIR_PLAY_CONFIG.maxActiveGoals) {
+    return {
+      error: `Hai già il massimo di ${FAIR_PLAY_CONFIG.maxActiveGoals} missioni attive. Completane alcune prima di aggiungerne altre!`,
+    };
+  }
+  const normTitle = parsed.title.toLowerCase();
+  if ((activeGoals ?? []).some((g) => String(g.title || '').trim().toLowerCase() === normTitle)) {
+    return { error: 'Hai già una missione attiva con questo stesso titolo!' };
+  }
+
+  const todayKey = todayIn(tz, 0, nowMs);
+  const cutoffIso = new Date(nowMs - 36 * 60 * 60 * 1000).toISOString();
+  const completedRecent = await db.all(
+    `SELECT title, completed_at FROM goals WHERE user_id = ? AND status = 'completed' AND completed_at >= ?`,
+    [userId, cutoffIso]
+  );
+  const dupToday = (completedRecent ?? []).some((g) => {
+    if (String(g.title || '').trim().toLowerCase() !== normTitle) return false;
+    const ms = parseTimestampMs(g.completed_at);
+    return ms > 0 && todayIn(tz, 0, ms) === todayKey;
+  });
+  if (dupToday) {
+    return { error: 'Hai già completato questa stessa missione oggi!' };
+  }
+
+  const rewards = calculateGoalRewards(parsed.difficulty, parsed.timeframe);
+  const tzOffsetMin = getTzOffsetMinForZone(tz, nowMs);
+  const nowIso = new Date(nowMs).toISOString();
+
+  await db.run(
+    `INSERT INTO goals (
+      user_id, title, description, category, difficulty, timeframe, recurrence, tz_offset_min,
+      reward_points, reward_xp, penalty_points, due_at, status, created_at
+    ) VALUES (?, ?, '', ?, ?, ?, 'none', ?, ?, ?, ?, ?, 'active', ?)`,
+    [
+      userId,
+      parsed.title,
+      parsed.category,
+      parsed.difficulty,
+      parsed.timeframe,
+      tzOffsetMin,
+      rewards.points,
+      rewards.xp,
+      rewards.penalty,
+      parsed.dueAtIso,
+      nowIso,
+    ]
+  );
+
+  const created = await db.get(
+    `SELECT id, title, difficulty, timeframe, reward_points, penalty_points, due_at
+     FROM goals WHERE user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1`,
+    [userId]
+  );
+  return { goal: created };
+}
+
+async function completeKombatGoalFromKompai(db, userId, goalId, tz, nowMs) {
+  const goal = await db.get('SELECT * FROM goals WHERE id = ? AND user_id = ?', [goalId, userId]);
+  if (!goal) return { error: 'Missione non trovata.' };
+  if (goal.status !== 'active') return { error: 'Questa missione è già stata chiusa.' };
+
+  const userRow = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!userRow) return { error: 'Utente non trovato.' };
+
+  // Fair Play maturation check (same rule as web app!)
+  const isFirstEverGoal = Number(userRow.goals_completed || 0) === 0;
+  const minWaitMs = getGoalMinWaitMs(goal.difficulty);
+  const createdMs = parseTimestampMs(goal.created_at);
+  if (!isFirstEverGoal && createdMs > 0) {
+    const elapsedMs = nowMs - createdMs;
+    if (elapsedMs < minWaitMs) {
+      const minsLeft = Math.max(1, Math.ceil((minWaitMs - elapsedMs) / 60000));
+      const diffLabel = (GOAL_DIFFICULTIES[goal.difficulty]?.label || goal.difficulty).toUpperCase();
+      return {
+        error: `⏳ Fair Play: attendi ancora ${minsLeft} min prima di completare una missione ${diffLabel} (oppure usa Focus Mode nell'app).`,
+      };
+    }
+  }
+
+  // Daily KP economy cap (same rule as web app!)
+  const todayKey = todayIn(tz, 0, nowMs);
+  const yesterdayKey = todayIn(tz, -1, nowMs);
+  const cutoffIso = new Date(nowMs - 36 * 60 * 60 * 1000).toISOString();
+  const recentCompleted = await db.all(
+    `SELECT difficulty, reward_points, earned_points, completed_at
+     FROM goals
+     WHERE user_id = ? AND status = 'completed' AND (fake_revoked IS NULL OR fake_revoked = 0)
+       AND completed_at IS NOT NULL AND completed_at >= ?`,
+    [userId, cutoffIso]
+  );
+
+  let kpEarnedToday = 0;
+  let goalsCompletedToday = 0;
+  let epicCompletedToday = 0;
+  for (const row of recentCompleted ?? []) {
+    const ms = parseTimestampMs(row.completed_at);
+    if (ms > 0 && todayIn(tz, 0, ms) === todayKey) {
+      kpEarnedToday += Number(row.earned_points || row.reward_points || 0);
+      goalsCompletedToday += 1;
+      if (row.difficulty === 'epic') epicCompletedToday += 1;
+    }
+  }
+
+  const prevDayKey = userRow.last_goal_day || null;
+  const currentStreak = Number(userRow.streak || 0);
+  let newStreak = currentStreak;
+  let dayAdvanced = false;
+  if (prevDayKey === todayKey) {
+    newStreak = Math.max(1, currentStreak);
+  } else if (prevDayKey === yesterdayKey && currentStreak > 0) {
+    newStreak = currentStreak + 1;
+    dayAdvanced = true;
+  } else {
+    newStreak = 1;
+    dayAdvanced = true;
+  }
+
+  let streakShields = Number(userRow.streak_shields || 0);
+  if (dayAdvanced && newStreak > 0 && newStreak % 7 === 0 && streakShields < 2) {
+    streakShields += 1;
+  }
+  const bestStreak = Math.max(Number(userRow.best_streak || 0), newStreak);
+  const streakMultiplier = 1 + Math.min(0.3, (newStreak - 1) * 0.05);
+  const rawEarned = Math.round(Number(goal.reward_points) * streakMultiplier);
+
+  const fullCap = FAIR_PLAY_CONFIG.dailyFullKpCap;
+  const hardCap = FAIR_PLAY_CONFIG.dailyHardKpCap;
+  const remainingFull = Math.max(0, fullCap - kpEarnedToday);
+  const remainingHard = Math.max(0, hardCap - kpEarnedToday);
+  const inFatigue = kpEarnedToday >= fullCap || goalsCompletedToday >= FAIR_PLAY_CONFIG.dailyMaxFullGoals;
+  const epicAlreadyUsed = goal.difficulty === 'epic' && epicCompletedToday >= FAIR_PLAY_CONFIG.dailyMaxEpicGoals;
+
+  let earnedPoints = rawEarned;
+  if (kpEarnedToday >= hardCap) {
+    earnedPoints = 0;
+  } else if (inFatigue || epicAlreadyUsed) {
+    earnedPoints = Math.min(remainingHard, Math.round(rawEarned * 0.25));
+  } else if (kpEarnedToday + rawEarned > fullCap) {
+    earnedPoints = Math.min(remainingHard, remainingFull + Math.round((rawEarned - remainingFull) * 0.25));
+  }
+
+  const earnedXp = Number(goal.reward_xp || 0);
+  const nowIso = new Date(nowMs).toISOString();
+
+  await db.run(
+    `UPDATE goals SET status = 'completed', completed_at = ?, earned_points = ? WHERE id = ? AND user_id = ?`,
+    [nowIso, earnedPoints, goalId, userId]
+  );
+
+  await db.run(
+    `UPDATE users SET
+      points = points + ?,
+      total_points_earned = total_points_earned + ?,
+      xp = xp + ?,
+      streak = ?,
+      best_streak = ?,
+      last_goal_day = ?,
+      streak_shields = ?,
+      goals_completed = goals_completed + 1
+     WHERE id = ?`,
+    [earnedPoints, earnedPoints, earnedXp, newStreak, bestStreak, todayKey, streakShields, userId]
+  );
+
+  await db.run(
+    `INSERT INTO events_log (user_id, type, title, details, points_delta, goal_id, verified)
+     VALUES (?, 'goal_completed', ?, ?, ?, ?, 0)`,
+    [userId, `OBIETTIVO COMPLETATO: ${goal.title}`, `+${earnedPoints} KP, +${earnedXp} XP (via Kompai)`, earnedPoints, goal.id]
+  );
+
+  return { goal, earnedPoints, earnedXp, newStreak };
 }
 
 export async function handleKompaiUpdate(update, { db, botToken, customFetch = fetch, nowMs = Date.now() }) {
@@ -332,11 +728,41 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
       await tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
       return { ok: true, ignored: 'non_private_callback' };
     }
-    const [verb, taskId] = String(cb.data ?? '').split(':');
+    const [verb, itemId] = String(cb.data ?? '').split(':');
+
+    // Complete a Kombat Goals mission directly from Telegram (`gdone:<goalId>`)
+    if (chatId && itemId && verb === 'gdone') {
+      const profile = await db.get('SELECT user_id, timezone FROM kompai_profiles WHERE telegram_chat_id = ?', [chatId]);
+      if (!profile) {
+        await tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Profilo non collegato' }).catch(() => {});
+        return { ok: true, handled: 'callback_unlinked' };
+      }
+      const res = await completeKombatGoalFromKompai(
+        db,
+        profile.user_id,
+        Number(itemId),
+        profile.timezone || 'Europe/Rome',
+        nowMs
+      );
+      if (res.error) {
+        await tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Non completabile ora' }).catch(() => {});
+        await tg('sendMessage', { chat_id: chatId, text: res.error, parse_mode: 'HTML' });
+        return { ok: true, handled: 'callback:gdone_blocked' };
+      }
+      await stripButtons(chatId, cb.message?.message_id);
+      await tg('answerCallbackQuery', { callback_query_id: cb.id, text: `+${res.earnedPoints} KP!` }).catch(() => {});
+      await tg('sendMessage', {
+        chat_id: chatId,
+        text: `⚔✅ <b>${escapeHtml(res.goal.title)}</b> completata!\n💰 <b>+${res.earnedPoints} KP</b> • ✨ +${res.earnedXp} XP • 🔥 Streak ${res.newStreak}`,
+        parse_mode: 'HTML',
+      });
+      return { ok: true, handled: 'callback:gdone' };
+    }
+
     if (chatId) await stripButtons(chatId, cb.message?.message_id);
-    if (chatId && taskId && (verb === 'done' || verb === 'todo' || verb === 'del')) {
+    if (chatId && itemId && (verb === 'done' || verb === 'todo' || verb === 'del')) {
       const profile = await db.get('SELECT user_id FROM kompai_profiles WHERE telegram_chat_id = ?', [chatId]);
-      const reply = profile ? await applyAnswer(taskId, profile.user_id, chatId, verb) : null;
+      const reply = profile ? await applyAnswer(itemId, profile.user_id, chatId, verb) : null;
       await tg('answerCallbackQuery', {
         callback_query_id: cb.id,
         text: reply ? 'Fatto' : 'Promemoria non più disponibile',
@@ -352,7 +778,7 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
   const chatId = chat?.id;
   if (!chatId) return { ok: true, ignored: 'no_chat' };
 
-  // STRICT PRIVACY: Kompai NEVER prints personal reminders or accepts commands in group chats!
+  // STRICT PRIVACY: Kompai NEVER prints personal reminders/goals or accepts commands in group chats!
   if (chat.type && chat.type !== 'private') {
     return { ok: true, ignored: 'non_private_chat' };
   }
@@ -369,7 +795,6 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
         [code]
       );
       if (targetProfile) {
-        // SECURITY: Prevent stealing/overwriting a Telegram chat already bound to ANOTHER account!
         const existingOwner = await db.get(
           'SELECT user_id FROM kompai_profiles WHERE telegram_chat_id = ?',
           [chatId]
@@ -382,7 +807,6 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
           });
           return { ok: true, handled: 'pair_conflict' };
         }
-        // Also prevent another chat from hijacking a profile that already has a different chat linked
         if (
           targetProfile.telegram_chat_id !== null &&
           targetProfile.telegram_chat_id !== undefined &&
@@ -432,7 +856,86 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
   const userId = profile.user_id;
   const tz = profile.timezone || 'Europe/Rome';
 
-  // ---- /promemoria ----
+  // ---- /obiettivo (/missione, /goal): Create a real Kombat Goals mission! ----
+  const goalAddMatch = text.match(/^\/(obiettivo|missione|goal)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  if (goalAddMatch) {
+    const args = (goalAddMatch[2] ?? '').trim();
+    if (!args) {
+      await tg('sendMessage', { chat_id: chatId, text: KOMPAI_HELP, parse_mode: 'HTML' });
+      return { ok: true, handled: 'goal_help' };
+    }
+    const parsed = parseGoalCommand(args, tz, nowMs);
+    if ('error' in parsed) {
+      await tg('sendMessage', {
+        chat_id: chatId,
+        text: `⚠️ ${parsed.error}\n\nEsempio: <code>/obiettivo difficile domani 18:00 Finire relazione</code>`,
+        parse_mode: 'HTML',
+      });
+      return { ok: true, handled: 'goal_invalid' };
+    }
+    const res = await createKombatGoalFromKompai(db, userId, parsed, tz, nowMs);
+    if (res.error) {
+      await tg('sendMessage', { chat_id: chatId, text: `⚠️ ${res.error}`, parse_mode: 'HTML' });
+      return { ok: true, handled: 'goal_rejected' };
+    }
+    const g = res.goal;
+    const diffLabel = GOAL_DIFFICULTIES[parsed.difficulty]?.label || parsed.difficulty.toUpperCase();
+    const timeNote = parsed.time ? ` alle ${parsed.time}` : ' entro le 23:59';
+    await tg('sendMessage', {
+      chat_id: chatId,
+      text:
+        `⚔ <b>Missione Kombat aggiunta!</b>\n\n` +
+        `<b>${escapeHtml(g.title)}</b>\n` +
+        `⚡ ${diffLabel} • 🗓️ ${escapeHtml(dateLabelIt(parsed.date))}${timeNote}\n` +
+        `💰 <b>+${g.reward_points} KP</b> • 💀 -${g.penalty_points} KP se scade`,
+      parse_mode: 'HTML',
+    });
+    return { ok: true, handled: 'goal_add_ok', goalId: g.id };
+  }
+
+  // ---- /obiettivi (/missioni, /goals): List all active Kombat Goals missions ----
+  if (/^\/(obiettivi|missioni|goals)(?:@\w+)?\b/i.test(text)) {
+    const activeGoals = await db.all(
+      `SELECT id, title, difficulty, reward_points, penalty_points, due_at
+       FROM goals WHERE user_id = ? AND status = 'active'
+       ORDER BY due_at ASC LIMIT 20`,
+      [userId]
+    );
+    if (!activeGoals || activeGoals.length === 0) {
+      await tg('sendMessage', {
+        chat_id: chatId,
+        text: '⚔ <b>Missioni Kombat Goals</b>\n\nNessuna missione attiva al momento.\nAggiungine una con <code>/obiettivo testo</code>!',
+        parse_mode: 'HTML',
+      });
+      return { ok: true, handled: 'goals_list_empty' };
+    }
+
+    const lines = ['⚔ <b>Missioni Kombat Goals attive</b>', ''];
+    const keyboard = [];
+    for (const g of activeGoals) {
+      const dueMs = parseTimestampMs(g.due_at);
+      const local = dueMs ? localParts(tz, dueMs) : { date: '', time: '' };
+      const ddmm = local.date ? `${local.date.slice(8, 10)}/${local.date.slice(5, 7)}` : '';
+      const diffLabel = GOAL_DIFFICULTIES[g.difficulty]?.label || g.difficulty;
+      lines.push(
+        `🎯 <b>${escapeHtml(g.title)}</b>\n   <i>${diffLabel} • +${g.reward_points} KP • scade ${ddmm} ${local.time}</i>`
+      );
+      if (keyboard.length < 5) {
+        const shortTitle = g.title.length > 26 ? `${g.title.slice(0, 25)}…` : g.title;
+        keyboard.push([{ text: `✅ Completa: ${shortTitle}`, callback_data: `gdone:${g.id}` }]);
+      }
+    }
+
+    await tg('sendMessage', {
+      chat_id: chatId,
+      text: lines.join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: keyboard.length > 0 ? { inline_keyboard: keyboard } : undefined,
+    });
+    return { ok: true, handled: 'goals_list' };
+  }
+
+  // ---- /promemoria (OnlineNote daily_tasks) ----
   const addMatch = text.match(/^\/(promemoria|task|nuovo|add|reminder)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
   if (addMatch) {
     const args = (addMatch[2] ?? '').trim();
@@ -466,20 +969,25 @@ export async function handleKompaiUpdate(update, { db, botToken, customFetch = f
     return { ok: true, handled: 'add_ok', taskId: id };
   }
 
-  // ---- /oggi, /domani ----
+  // ---- /oggi, /domani (Unified briefing: Kombat Goals + OnlineNote tasks!) ----
   const isTomorrow = /^\/(domani|tomorrow)\b/i.test(text);
   if (isTomorrow || /^\/(oggi|today|recap)\b/i.test(text)) {
     const date = todayIn(tz, isTomorrow ? 1 : 0, nowMs);
-    const tasks = await db.all(
-      `SELECT id, title, due_time, completed
-       FROM daily_tasks
-       WHERE user_id = ? AND task_date = ?
-       ORDER BY CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
-      [userId, date]
-    );
+    const [tasks, goalsInfo] = await Promise.all([
+      db.all(
+        `SELECT id, title, due_time, completed
+         FROM daily_tasks
+         WHERE user_id = ? AND task_date = ?
+         ORDER BY CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
+        [userId, date]
+      ),
+      getUserGoalsForDate(db, userId, date, tz),
+    ]);
     await tg('sendMessage', {
       chat_id: chatId,
-      text: formatRecap(dateLabelIt(date), tasks ?? []),
+      text: formatRecap(dateLabelIt(date), tasks ?? [], goalsInfo.dayGoals, {
+        otherActiveCount: isTomorrow ? 0 : goalsInfo.otherActiveCount,
+      }),
       parse_mode: 'HTML',
     });
     return { ok: true, handled: isTomorrow ? 'domani' : 'oggi' };
@@ -572,13 +1080,16 @@ export async function runKompaiReminders({ db, botToken, customFetch = fetch, no
   );
 
   let sent = 0;
+  let goalAlertsSent = 0;
   const nowIso = new Date(nowMs).toISOString();
   const snoozeCutoffIso = new Date(nowMs + 30_000).toISOString();
+  const twoHoursIso = new Date(nowMs + 2 * 60 * 60 * 1000).toISOString();
 
   for (const profile of profiles ?? []) {
     const tz = profile.timezone || 'Europe/Rome';
     const { date, time } = localParts(tz, nowMs);
 
+    // 1. OnlineNote daily_tasks reminders & snoozes
     const dueTasks = await db.all(
       `SELECT id, title, due_time FROM daily_tasks
        WHERE user_id = ? AND task_date = ? AND completed = 0
@@ -647,7 +1158,49 @@ export async function runKompaiReminders({ db, botToken, customFetch = fetch, no
         console.error('[KOMPAI REMINDERS] send failed', task.id, err?.message || err);
       }
     }
+
+    // 2. Kombat Goals 2-hour deadline warnings (24/7 even while Render sleeps!)
+    try {
+      const soonGoals = await db.all(
+        `SELECT id, title, reward_points, penalty_points, due_at
+         FROM goals
+         WHERE user_id = ? AND status = 'active' AND tg_notified_expiring = 0
+           AND due_at >= ? AND due_at <= ?`,
+        [profile.user_id, nowIso, twoHoursIso]
+      );
+      for (const g of soonGoals ?? []) {
+        try {
+          const dueMs = parseTimestampMs(g.due_at);
+          const dueLocal = dueMs ? localParts(tz, dueMs) : { time: '23:59' };
+          await tg('sendMessage', {
+            chat_id: profile.telegram_chat_id,
+            text:
+              `⚔ <b>Scadenza Missione Kombat tra meno di 2 ore!</b>\n\n` +
+              `<b>${escapeHtml(g.title)}</b> — entro le ${dueLocal.time}\n` +
+              `💰 +${g.reward_points} KP • 💀 -${g.penalty_points} KP (rischio DOWNGRADE)`,
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '✅ Completata', callback_data: `gdone:${g.id}` },
+                  { text: '🕹 Apri Kombat Goals', url: APP_PUBLIC_URL },
+                ],
+              ],
+            },
+          });
+          await db.run('UPDATE goals SET tg_notified_expiring = 1 WHERE id = ? AND user_id = ?', [
+            g.id,
+            profile.user_id,
+          ]);
+          goalAlertsSent += 1;
+        } catch (err) {
+          console.error('[KOMPAI GOAL ALERT] send failed', g.id, err?.message || err);
+        }
+      }
+    } catch {
+      // Safe fallback if tg_notified_expiring column is mid-migration
+    }
   }
 
-  return { ok: true, sent };
+  return { ok: true, sent, goalAlertsSent };
 }

@@ -12,6 +12,7 @@ export function TasksCalendarDialog({
   setSelectedDate,
   owner,
   tasks,
+  goals = [],
   createTask,
   setCompleted,
   deleteTask,
@@ -34,8 +35,19 @@ export function TasksCalendarDialog({
     return map;
   }, [tasks]);
 
+  const goalsByDate = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const arr = map.get(g.task_date) ?? [];
+      arr.push(g);
+      map.set(g.task_date, arr);
+    }
+    return map;
+  }, [goals]);
+
   const days = useMemo(() => monthGrid(monthCursor), [monthCursor]);
   const dayTasks = byDate.get(selectedDate) ?? [];
+  const dayGoals = goalsByDate.get(selectedDate) ?? [];
   const todayKey = dateKey(new Date());
 
   if (!open) return null;
@@ -115,8 +127,12 @@ export function TasksCalendarDialog({
                 const key = dateKey(d);
                 const inMonth = d.getMonth() === monthCursor.getMonth();
                 const list = byDate.get(key) ?? [];
-                const done = list.filter((t) => t.completed).length;
-                const allDone = list.length > 0 && done === list.length;
+                const gList = goalsByDate.get(key) ?? [];
+                const total = list.length + gList.length;
+                const done =
+                  list.filter((t) => t.completed).length +
+                  gList.filter((g) => g.status === 'completed').length;
+                const allDone = total > 0 && done === total;
                 return (
                   <button
                     key={key}
@@ -127,9 +143,10 @@ export function TasksCalendarDialog({
                     }`}
                   >
                     <span>{d.getDate()}</span>
-                    {list.length > 0 && (
+                    {total > 0 && (
                       <span className={`on-cal-pill ${allDone ? 'done' : 'todo'}`}>
-                        {done}/{list.length}
+                        {gList.length > 0 ? '⚔' : ''}
+                        {done}/{total}
                       </span>
                     )}
                   </button>
@@ -145,7 +162,7 @@ export function TasksCalendarDialog({
               <button
                 type="button"
                 className="on-btn-outline"
-                disabled={busy || !owner?.telegramLinked || dayTasks.length === 0}
+                disabled={busy || !owner?.telegramLinked || (dayTasks.length === 0 && dayGoals.length === 0)}
                 onClick={handleRecap}
                 title={owner?.telegramLinked ? 'Invia il riepilogo su Telegram' : 'Collega prima Kompai'}
               >
@@ -180,9 +197,26 @@ export function TasksCalendarDialog({
               </button>
             </div>
 
+            {dayGoals.length > 0 && (
+              <div className="on-goals-box">
+                <div className="on-goals-box-head">⚔ Missioni Kombat Goals</div>
+                {dayGoals.map((g) => (
+                  <div key={g.id} className="on-goal-mini-row">
+                    <span>{g.status === 'completed' ? '✅' : g.status === 'active' ? '🎯' : '💀'}</span>
+                    <span className={`on-task-title ${g.status === 'completed' ? 'done' : ''}`}>
+                      {g.title}
+                    </span>
+                    <span className="on-kp-badge">+{g.reward_points} KP</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="on-task-list">
-              {dayTasks.length === 0 ? (
-                <div className="on-empty-tasks">Nessuna attività per questo giorno.</div>
+              {dayTasks.length === 0 && dayGoals.length === 0 ? (
+                <div className="on-empty-tasks">Nessuna attività o missione per questo giorno.</div>
+              ) : dayTasks.length === 0 ? (
+                <div className="on-empty-tasks">Nessun promemoria OnlineNote per questo giorno.</div>
               ) : (
                 dayTasks.map((t) => (
                   <div key={t.id} className="on-task-row">

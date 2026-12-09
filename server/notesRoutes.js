@@ -8,7 +8,9 @@ import {
   dateLabelIt,
   formatRecap,
   getKompaiBotUsername,
+  getUserGoalsForDate,
   handleKompaiUpdate,
+  localParts,
   makePairCode,
   randomToken,
   safeEqual,
@@ -539,14 +541,44 @@ export function createNotesRouter() {
       if (!DATE_RE.test(from) || !DATE_RE.test(to)) {
         return res.status(400).json({ error: 'Date non valide (usa YYYY-MM-DD).' });
       }
-      const rows = await db.all(
-        `SELECT id, task_date, title, due_time, completed, completed_at
-         FROM daily_tasks
-         WHERE user_id = ? AND task_date >= ? AND task_date <= ?
-         ORDER BY task_date ASC, CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
-        [req.userId, from, to]
-      );
-      res.json({ tasks: rows.map(serializeTaskRow) });
+      const [rows, profile, goalRows] = await Promise.all([
+        db.all(
+          `SELECT id, task_date, title, due_time, completed, completed_at
+           FROM daily_tasks
+           WHERE user_id = ? AND task_date >= ? AND task_date <= ?
+           ORDER BY task_date ASC, CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
+          [req.userId, from, to]
+        ),
+        db.get('SELECT timezone FROM kompai_profiles WHERE user_id = ?', [req.userId]),
+        db.all(
+          `SELECT id, title, category, difficulty, reward_points, penalty_points, due_at, status
+           FROM goals
+           WHERE user_id = ? AND status IN ('active', 'completed', 'failed', 'expired')
+           ORDER BY due_at ASC`,
+          [req.userId]
+        ),
+      ]);
+      const tz = profile?.timezone || 'Europe/Rome';
+      const goals = [];
+      for (const g of goalRows ?? []) {
+        const ms = Date.parse(String(g.due_at || ''));
+        if (Number.isNaN(ms)) continue;
+        const loc = localParts(tz, ms);
+        if (loc.date >= from && loc.date <= to) {
+          goals.push({
+            id: Number(g.id),
+            task_date: loc.date,
+            due_time: loc.time,
+            title: g.title,
+            category: g.category,
+            difficulty: g.difficulty,
+            reward_points: Number(g.reward_points || 0),
+            penalty_points: Number(g.penalty_points || 0),
+            status: g.status,
+          });
+        }
+      }
+      res.json({ tasks: rows.map(serializeTaskRow), goals });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -641,7 +673,7 @@ export function createNotesRouter() {
     try {
       const date = String(req.body?.date || '');
       if (!DATE_RE.test(date)) return res.status(400).json({ error: 'Data non valida.' });
-      const profile = await db.get('SELECT telegram_chat_id FROM kompai_profiles WHERE user_id = ?', [req.userId]);
+      const profile = await db.get('SELECT telegram_chat_id, timezone FROM kompai_profiles WHERE user_id = ?', [req.userId]);
       if (!profile?.telegram_chat_id) {
         return res.status(400).json({ error: 'Telegram (Kompai) non collegato.' });
       }
@@ -649,23 +681,27 @@ export function createNotesRouter() {
       if (!token) {
         return res.status(503).json({ error: 'Bot Kompai non configurato sul server.' });
       }
-      const tasks = await db.all(
-        `SELECT id, title, due_time, completed
-         FROM daily_tasks
-         WHERE user_id = ? AND task_date = ?
-         ORDER BY CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
-        [req.userId, date]
-      );
+      const tz = profile.timezone || 'Europe/Rome';
+      const [tasks, goalsInfo] = await Promise.all([
+        db.all(
+          `SELECT id, title, due_time, completed
+           FROM daily_tasks
+           WHERE user_id = ? AND task_date = ?
+           ORDER BY CASE WHEN due_time IS NULL THEN 1 ELSE 0 END ASC, due_time ASC, created_at ASC`,
+          [req.userId, date]
+        ),
+        getUserGoalsForDate(db, req.userId, date, tz),
+      ]);
       await callKompaiTelegram(
         'sendMessage',
         {
           chat_id: profile.telegram_chat_id,
-          text: formatRecap(dateLabelIt(date), tasks ?? []),
+          text: formatRecap(dateLabelIt(date), tasks ?? [], goalsInfo.dayGoals),
           parse_mode: 'HTML',
         },
         token
       );
-      res.json({ ok: true, sent: tasks?.length ?? 0 });
+      res.json({ ok: true, sent: (tasks?.length ?? 0) + goalsInfo.dayGoals.length });
     } catch (err) {
       res.status(500).json({ error: err.message || 'Invio riepilogo fallito.' });
     }

@@ -1161,6 +1161,102 @@ try {
   const breadTask = senseiTasksAfter.find((t) => t.id === addRem.taskId);
   assert.equal(breadTask?.completed, true, 'Telegram inline Done button must mark task completed in DB');
 
+  // 11) BIDIRECTIONAL KOMBAT GOALS <-> KOMPAI (Opzione A):
+  //     a) Web Goal -> Kompai `/oggi` & `/obiettivi` & Calendar `/api/tasks`
+  const webGoal = await api('/api/goals', {
+    method: 'POST',
+    token: senseiToken,
+    body: {
+      title: 'Allenamento serale Kombat',
+      category: 'fitness',
+      difficulty: 'medium',
+      timeframe: 'custom',
+      customDueAt: '2026-12-09T19:00:00.000Z', // 20:00 Europe/Rome
+    },
+  });
+  assert.equal(webGoal.status, 201);
+
+  await handleKompaiUpdate(
+    { update_id: 1010, message: { chat: { id: 90001, type: 'private' }, text: '/oggi' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: fixedNow }
+  );
+  const unifiedRecap = kompaiSent[kompaiSent.length - 1].body.text;
+  assert.ok(unifiedRecap.includes('Missioni Kombat Goals'), '/oggi must show Kombat Goals section');
+  assert.ok(unifiedRecap.includes('Allenamento serale Kombat'), '/oggi must show goal created in web app');
+  assert.ok(unifiedRecap.includes('Comprare il pane'), '/oggi must also show OnlineNote reminders');
+
+  // Calendar API exposes sensei's goals ONLY to sensei (never to other_ninja)
+  const senseiCal = await api('/api/tasks?from=2026-12-01&to=2026-12-31', { token: senseiToken });
+  assert.ok(senseiCal.data.goals.some((g) => g.title === 'Allenamento serale Kombat'));
+  const otherCal = await api('/api/tasks?from=2026-12-01&to=2026-12-31', { token: otherToken });
+  assert.equal(otherCal.data.goals.length, 0, 'other_ninja calendar must NEVER see sensei goals');
+
+  //     b) Kompai `/obiettivo` -> immediately appears in Kombat Goals `/api/goals`!
+  const tgGoalAdd = await handleKompaiUpdate(
+    { update_id: 1011, message: { chat: { id: 90001, type: 'private' }, text: '/obiettivo difficile oggi 18:00 Finire relazione' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: fixedNow }
+  );
+  assert.equal(tgGoalAdd.handled, 'goal_add_ok');
+  const senseiGoalsWeb = (await api('/api/goals', { token: senseiToken })).data.goals;
+  const tgCreatedGoal = senseiGoalsWeb.find((g) => g.title === 'Finire relazione');
+  assert.ok(tgCreatedGoal && tgCreatedGoal.difficulty === 'hard', 'Goal created via Kompai /obiettivo must appear in web app!');
+
+  //     c) other_ninja `/obiettivi` NEVER sees sensei's missions
+  await handleKompaiUpdate(
+    { update_id: 1012, message: { chat: { id: 90002, type: 'private' }, text: '/obiettivi' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: fixedNow }
+  );
+  assert.ok(kompaiSent[kompaiSent.length - 1].body.text.includes('Nessuna missione attiva'));
+
+  //     d) 2-hour Kombat Goals deadline alert fires 24/7 via Kompai cron (at 16:30 Rome = 15:30 UTC, 1.5h before 18:00 Rome!)
+  const alertTime = Date.parse('2026-12-09T15:30:00.000Z');
+  const alertOut1 = await runKompaiReminders({
+    db,
+    botToken: 'KOMPAI_TEST_TOKEN',
+    customFetch: mockKompaiFetch,
+    nowMs: alertTime,
+  });
+  assert.equal(alertOut1.goalAlertsSent, 1, '2-hour Kombat Goal alert must fire via Kompai cron');
+  assert.ok(kompaiSent[kompaiSent.length - 1].body.text.includes('Finire relazione'));
+  // Running again 1 min later must NOT double-send!
+  const alertOut2 = await runKompaiReminders({
+    db,
+    botToken: 'KOMPAI_TEST_TOKEN',
+    customFetch: mockKompaiFetch,
+    nowMs: alertTime + 60_000,
+  });
+  assert.equal(alertOut2.goalAlertsSent, 0, '2-hour Kombat Goal alert must fire only ONCE');
+
+  //     e) Cross-user `gdone:<senseiGoalId>` by other_ninja MUST be blocked; sensei's `gdone` completes & awards KP!
+  const hijackGoalCb = await handleKompaiUpdate(
+    {
+      update_id: 1013,
+      callback_query: {
+        id: 'cb_ghijack',
+        data: `gdone:${tgCreatedGoal.id}`,
+        message: { message_id: 601, chat: { id: 90002, type: 'private' } },
+      },
+    },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: alertTime }
+  );
+  assert.equal(hijackGoalCb.handled, 'callback:gdone_blocked', 'other_ninja must NOT complete sensei goal');
+
+  const senseiDoneGoalCb = await handleKompaiUpdate(
+    {
+      update_id: 1014,
+      callback_query: {
+        id: 'cb_gdone',
+        data: `gdone:${tgCreatedGoal.id}`,
+        message: { message_id: 602, chat: { id: 90001, type: 'private' } },
+      },
+    },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: alertTime }
+  );
+  assert.equal(senseiDoneGoalCb.handled, 'callback:gdone');
+  const senseiAfterGoal = (await api('/api/me', { token: senseiToken })).data.user;
+  assert.equal(senseiAfterGoal.goalsCompleted, 1);
+  assert.ok(senseiAfterGoal.points > 100, 'Completing mission via Kompai must award KP');
+
   delete process.env.NOTES_UNLOCK_PASSWORD;
 
   console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G, ONLINENOTE ANTI-LEAK & KOMPAI TESTS PASSED!');

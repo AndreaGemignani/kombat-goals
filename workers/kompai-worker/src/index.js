@@ -92,9 +92,11 @@ export default {
         'setMyCommands',
         {
           commands: [
-            { command: 'promemoria', description: '📌 Aggiungi un promemoria (es. /promemoria 15:30 pane)' },
-            { command: 'oggi', description: '📅 Riepilogo attività di oggi' },
-            { command: 'domani', description: '🗓️ Impegni di domani' },
+            { command: 'oggi', description: '📅 Briefing di oggi (Missioni Kombat + Promemoria)' },
+            { command: 'domani', description: '🗓️ Impegni e Missioni di domani' },
+            { command: 'promemoria', description: '📌 Promemoria rapido (es. /promemoria 15:30 pane)' },
+            { command: 'obiettivo', description: '⚔ Nuova Missione Kombat Goals (+KP)' },
+            { command: 'obiettivi', description: '🎯 Lista Missioni Kombat attive' },
           ],
         },
         botToken
