@@ -36,8 +36,18 @@ export const TRANSLATIONS = {
     tabGoals: (count) => `🎯 OBIETTIVI (${count})`,
     tabDojo: '⚡ DOJO UPGRADE',
     tabArena: '⚔ ARENA PVP LIVE',
-    tabRussian: '🎧 RUSSO 14G',
     tabLeaderboard: '🏆 CLASSIFICA',
+
+    // Arcade Lab (Separate Extra Mini-Apps Hub)
+    labsTitle: 'ARCADE LAB • EXTRA APPS',
+    labsSubtitle: 'Spazio separato per utility, trainer e web-app personali integrate su questo server.',
+    labsMenuBtn: 'LAB & EXTRA APPS',
+    labsBackToGame: 'Torna a Kombat Goals',
+    labsBackToGameShort: 'GIOCO',
+    labsStatusLive: 'ATTIVO',
+    labsOpenAppBtn: 'APRI APP',
+    labsFutureTitle: 'SLOT APERTO PER FUTURE APP',
+    labsFutureDesc: 'Qui puoi aggiungere nuove web-app, tool o progetti personali senza appesantire la barra principale di Kombat Goals.',
 
     // App Toasts
     expiredAwayTitle: (n) => `⚠ ${n} OBIETTIVI SCADUTI MENTRE ERI VIA!`,
@@ -307,7 +317,6 @@ export const TRANSLATIONS = {
     // Mobile Edition compact labels
     mDockGoals: 'QUEST',
     mDockHome: 'HOME',
-    mDockRussian: 'RUSSO',
     mDockDojo: 'DOJO',
     mDockArena: 'ARENA',
     mDockRank: 'CLAN',
@@ -603,8 +612,18 @@ export const TRANSLATIONS = {
     tabGoals: (count) => `🎯 GOALS (${count})`,
     tabDojo: '⚡ DOJO UPGRADES',
     tabArena: '⚔ LIVE PVP ARENA',
-    tabRussian: '🎧 RUSSIAN 14D',
     tabLeaderboard: '🏆 LEADERBOARD',
+
+    // Arcade Lab (Separate Extra Mini-Apps Hub)
+    labsTitle: 'ARCADE LAB • EXTRA APPS',
+    labsSubtitle: 'Dedicated space for personal utilities, trainers, and extra web-apps hosted on this server.',
+    labsMenuBtn: 'LAB & EXTRA APPS',
+    labsBackToGame: 'Back to Kombat Goals',
+    labsBackToGameShort: 'GAME',
+    labsStatusLive: 'LIVE',
+    labsOpenAppBtn: 'OPEN APP',
+    labsFutureTitle: 'OPEN SLOT FOR FUTURE APPS',
+    labsFutureDesc: 'Drop in future personal tools and mini-apps here without cluttering the main Kombat Goals navigation.',
 
     // App Toasts
     expiredAwayTitle: (n) => `⚠ ${n} GOAL${n === 1 ? '' : 'S'} EXPIRED WHILE YOU WERE AWAY!`,
@@ -874,7 +893,6 @@ export const TRANSLATIONS = {
     // Mobile Edition compact labels
     mDockGoals: 'QUESTS',
     mDockHome: 'HOME',
-    mDockRussian: 'RUSSIAN',
     mDockDojo: 'DOJO',
     mDockArena: 'ARENA',
     mDockRank: 'CLAN',

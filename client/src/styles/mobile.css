@@ -1040,24 +1040,6 @@
   font-size: 0.41rem;
 }
 
-.m-bottom-dock.m-dock-6 {
-  grid-template-columns: repeat(6, 1fr);
-  gap: 3px;
-  padding: 6px 4px calc(7px + max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)));
-}
-
-.m-dock-6 .m-dock-btn {
-  padding: 6px 1px 5px;
-}
-
-.m-dock-6 .m-dock-icon {
-  font-size: 1.05rem;
-}
-
-.m-dock-6 .m-dock-label {
-  font-size: 0.36rem;
-}
-
 /* Home Hero Lobby (Brawl Stars / MK Mobile Hub) */
 .m-home-hub {
   flex: 1 1 0;

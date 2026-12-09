@@ -30,7 +30,7 @@ import FighterPreview from './game/FighterPreview.jsx';
 const DojoUpgrades = lazy(() => import('./components/DojoUpgrades.jsx'));
 const Leaderboard = lazy(() => import('./components/Leaderboard.jsx'));
 const ArenaPvP = lazy(() => import('./components/ArenaPvP.jsx'));
-const RussianBootcamp = lazy(() => import('./components/russian/RussianBootcamp.jsx'));
+const LabsHub = lazy(() => import('./components/LabsHub.jsx'));
 const FocusModeModal = lazy(() => import('./components/FocusModeModal.jsx'));
 const FirstWinWizard = lazy(() => import('./components/FirstWinWizard.jsx'));
 const RulesModal = lazy(() => import('./components/RulesModal.jsx'));
@@ -65,6 +65,16 @@ function readInitialArenaModeParam() {
   }
 }
 
+function readInitialLabParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const lab = (params.get('lab') || '').trim().toLowerCase();
+    return lab || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const { lang, t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
@@ -81,6 +91,7 @@ export default function App() {
   const [pendingPactCode, setPendingPactCode] = useState(readInitialPactParam);
   const [pendingClanView, setPendingClanView] = useState(null);
   const [pendingArenaMode, setPendingArenaMode] = useState(readInitialArenaModeParam);
+  const [pendingLabApp, setPendingLabApp] = useState(readInitialLabParam);
   const [openCreateSignal, setOpenCreateSignal] = useState(0);
   const [busyHomeGoalId, setBusyHomeGoalId] = useState(null);
   const [focusGoal, setFocusGoal] = useState(null);
@@ -123,7 +134,7 @@ export default function App() {
     }
   }, [isMobile, activeTab]);
 
-  // Deep-link ?room=MK-XXXX or ?mode=pvp or ?pact=PT-XXXX
+  // Deep-link ?room=MK-XXXX or ?mode=pvp or ?pact=PT-XXXX or ?lab=russian
   useEffect(() => {
     if (user && (pendingRoomCode || pendingArenaMode === 'pvp_online')) {
       setActiveTab('arena');
@@ -137,8 +148,13 @@ export default function App() {
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {}
+    } else if (user && pendingLabApp) {
+      setActiveTab('labs');
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {}
     }
-  }, [user, pendingRoomCode, pendingArenaMode, pendingPactCode, notify, t]);
+  }, [user, pendingRoomCode, pendingArenaMode, pendingPactCode, pendingLabApp, notify, t]);
 
   // Check current browser Web Push subscription status once authenticated
   useEffect(() => {
@@ -195,7 +211,7 @@ export default function App() {
 
   const handleAuthenticated = async (loggedUser, expiredReports = []) => {
     setUser(loggedUser);
-    if (isMobile && !pendingRoomCode) {
+    if (isMobile && !pendingRoomCode && !pendingLabApp) {
       setActiveTab('home');
     }
     try {
@@ -481,7 +497,9 @@ export default function App() {
     goals.length === 0 &&
     user.goalsCompleted === 0 &&
     !pendingRoomCode &&
-    !pendingPactCode ? (
+    !pendingPactCode &&
+    !pendingLabApp &&
+    activeTab !== 'labs' ? (
       <FirstWinWizard
         user={user}
         onGoalCreated={(g) => {
@@ -724,12 +742,15 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'russian' && (
-                  <RussianBootcamp
+                {activeTab === 'labs' && (
+                  <LabsHub
                     currentUser={user}
                     goals={goals}
+                    initialAppId={pendingLabApp && pendingLabApp !== '1' && pendingLabApp !== 'true' ? pendingLabApp : null}
+                    onClearInitialApp={() => setPendingLabApp(null)}
                     onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
                     onNotify={notify}
+                    onExitLabs={() => switchTab('home')}
                   />
                 )}
 
@@ -746,9 +767,9 @@ export default function App() {
               </Suspense>
             </main>
 
-            {/* 6-Tab Native Game Bottom Dock */}
+            {/* 5-Tab Native Game Bottom Dock (100% Core Kombat Goals!) */}
             {!inArenaMatch && (
-              <nav className="m-bottom-dock m-dock-6">
+              <nav className="m-bottom-dock m-dock-5">
                 <button
                   type="button"
                   className={`m-dock-btn ${activeTab === 'home' ? 'active' : ''}`}
@@ -765,14 +786,6 @@ export default function App() {
                   {activeGoalCount > 0 && <span className="m-dock-badge">{activeGoalCount}</span>}
                   <span className="m-dock-icon">🎯</span>
                   <span className="m-dock-label">{t.mDockGoals}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`m-dock-btn ${activeTab === 'russian' ? 'active' : ''}`}
-                  onClick={() => switchTab('russian')}
-                >
-                  <span className="m-dock-icon">🎧</span>
-                  <span className="m-dock-label">{t.mDockRussian}</span>
                 </button>
                 <button
                   type="button"
@@ -853,6 +866,27 @@ export default function App() {
                     <span>📋</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  className="btn-arcade btn-sm"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    width: '100%',
+                    padding: '10px 12px',
+                  }}
+                  onClick={() => {
+                    sfx.click();
+                    triggerHaptic(12);
+                    setShowMobileSettings(false);
+                    setActiveTab('labs');
+                  }}
+                >
+                  <span>🧪 {t.labsMenuBtn}</span>
+                  <span style={{ fontSize: '0.46rem', opacity: 0.92 }}>EXTRA →</span>
+                </button>
 
                 <div
                   style={{
@@ -1130,6 +1164,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={`btn-arcade btn-sm ${activeTab === 'labs' ? 'btn-gold' : ''}`}
+                onClick={() => switchTab('labs')}
+                title={t.labsSubtitle}
+              >
+                🧪 LAB
+              </button>
+              <button
+                type="button"
                 className="btn-arcade btn-sm"
                 onClick={() => setScanlines((v) => !v)}
                 title={t.crtTitle}
@@ -1163,13 +1205,6 @@ export default function App() {
               onClick={() => switchTab('arena')}
             >
               {t.tabArena}
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${activeTab === 'russian' ? 'active' : ''}`}
-              onClick={() => switchTab('russian')}
-            >
-              {t.tabRussian}
             </button>
             <button
               type="button"
@@ -1224,12 +1259,15 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'russian' && (
-                <RussianBootcamp
+              {activeTab === 'labs' && (
+                <LabsHub
                   currentUser={user}
                   goals={goals}
+                  initialAppId={pendingLabApp && pendingLabApp !== '1' && pendingLabApp !== 'true' ? pendingLabApp : null}
+                  onClearInitialApp={() => setPendingLabApp(null)}
                   onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
                   onNotify={notify}
+                  onExitLabs={() => switchTab('goals')}
                 />
               )}
 
