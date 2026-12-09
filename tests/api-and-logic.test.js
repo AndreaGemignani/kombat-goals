@@ -390,7 +390,7 @@ try {
   });
   assert.equal(blockedInstant.status, 429, 'Instant completion without Focus Mode must be blocked by Fair Play timer');
 
-  // Age goal past 45m -> now completable, then test Clan Fair Play Tribunal (3 real flags = automatic KP clawback!)
+  // Age goal past 45m -> now completable, and verify public /api/feed & tribunal are disabled (404)
   await db.run('UPDATE goals SET created_at = ? WHERE id = ?', [
     new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     instantFarmGoal.data.goal.id,
@@ -401,24 +401,10 @@ try {
     body: {},
   });
   assert.equal(compSuspect.status, 200);
-  const kpBeforeTribunal = compSuspect.data.user.points;
-  const feedSus = await api('/api/feed', { token: token2 });
-  const suspectEv = feedSus.data.feed.find((e) => e.goalId === instantFarmGoal.data.goal.id);
-  assert.ok(suspectEv, 'Completed goal event must link goalId for Clan Tribunal');
-
-  // 2 more real players join and vote 🚨 FAKE alongside token2 -> 3/3 revokes fake KP & drops honorScore!
-  const auditorA = await api('/api/auth/guest', { method: 'POST', body: { displayName: 'AUDIT-A' } });
-  const auditorB = await api('/api/auth/guest', { method: 'POST', body: { displayName: 'AUDIT-B' } });
-  const f1 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: token2, body: {} });
-  assert.equal(f1.data.revoked, false);
-  const f2 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: auditorA.data.token, body: {} });
-  assert.equal(f2.data.revoked, false);
-  const f3 = await api(`/api/feed/${suspectEv.id}/flag-fake`, { method: 'POST', token: auditorB.data.token, body: {} });
-  assert.equal(f3.status, 200);
-  assert.equal(f3.data.revoked, true, '3 independent FAKE reports must trigger Clan Fair Play Sanction');
-  const afterTribunal = (await api('/api/me', { token: token1 })).data.user;
-  assert.ok(afterTribunal.points < kpBeforeTribunal, 'Revoked fake goal must claw back KP!');
-  assert.equal(afterTribunal.honorScore, 75, 'Confirmed fake strike must reduce honorScore to 75%');
+  const feedDisabled = await api('/api/feed', { token: token2 });
+  assert.equal(feedDisabled.status, 404, 'Public Clan Feed must be disabled (404) for privacy');
+  const flagDisabled = await api('/api/feed/1/flag-fake', { method: 'POST', token: token2, body: {} });
+  assert.equal(flagDisabled.status, 404, 'Public flag-fake endpoint must be disabled (404)');
 
   console.log('8b4. Verify Native Zero-Dependency Web Push VAPID + RFC 8291 aes128gcm crypto...');
   const cryptoMod = await import('node:crypto');
@@ -633,27 +619,15 @@ try {
   const lbSeason = await api('/api/leaderboard');
   assert.ok(lbSeason.data.season && lbSeason.data.season.number >= 1 && lbSeason.data.season.daysLeft >= 1);
 
-  console.log('8c. Verify Clan Feed & Respect/Shame reactions...');
+  console.log('8c. Verify Public Clan Feed & reactions are completely removed (404)...');
   const feedRes = await api('/api/feed', { token: token2 });
-  assert.equal(feedRes.status, 200);
-  assert.ok(feedRes.data.feed.length > 0, 'Clan feed should include recent events');
-  const firstEventId = feedRes.data.feed[0].id;
-  const react1 = await api(`/api/feed/${firstEventId}/react`, {
+  assert.equal(feedRes.status, 404);
+  const reactRes = await api('/api/feed/1/react', {
     method: 'POST',
     token: token2,
     body: { reaction: 'respect' },
   });
-  assert.equal(react1.status, 200);
-  assert.equal(react1.data.respectCount, 1);
-  assert.equal(react1.data.myReaction, 'respect');
-  const reactSwitch = await api(`/api/feed/${firstEventId}/react`, {
-    method: 'POST',
-    token: token2,
-    body: { reaction: 'shame' },
-  });
-  assert.equal(reactSwitch.status, 200);
-  assert.equal(reactSwitch.data.respectCount, 0);
-  assert.equal(reactSwitch.data.shameCount, 1);
+  assert.equal(reactRes.status, 404);
 
   console.log('9. Live Online PvP WebSocket room creation, join, ready & live combat ticks...');
   const connectWs = () =>
@@ -764,7 +738,7 @@ try {
   cws1.close();
   cws2.close();
 
-  console.log('10. Telegram Bot commands (/play, /rank, /feed, /sfida, /install, /rules, group mode & webhook security)...');
+  console.log('10. Telegram Bot commands (/play, /rank, /sfida, /install, /rules, group mode & webhook security)...');
   const { processTelegramUpdate, getTelegramWebhookSecret } = await import('../server/telegramBot.js');
   const sentCalls = [];
   const mockTgFetch = async (url, init) => {
@@ -804,7 +778,7 @@ try {
     mockTgFetch,
     'FAKE_TOKEN'
   );
-  assert.ok(sentCalls[2].body.text.includes('FEED DEL CLAN'));
+  assert.ok(!sentCalls[2].body.text.includes('FEED DEL CLAN'), 'Removed /feed command must NOT expose public Clan Feed');
 
   await processTelegramUpdate(
     { message: { chat: { id: 1001, type: 'private' }, from: { first_name: 'Andrea' }, text: '/sfida MK-4821' } },
@@ -871,7 +845,7 @@ try {
     Promise.all(framePromises),
     Promise.all(
       Array.from({ length: 20 }, (_, i) =>
-        api(i % 2 === 0 ? '/api/leaderboard' : '/api/feed')
+        api(i % 2 === 0 ? '/api/leaderboard' : '/api/rivals')
       )
     ),
     api('/api/health'),
@@ -920,7 +894,276 @@ try {
   const badAudioRes = await fetch(`${baseUrl}/audio/russian/ipa/../../package.json`);
   assert.equal(badAudioRes.status, 404, 'Path traversal or unknown track must return 404');
 
-  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G & TELEGRAM BOT TESTS PASSED!');
+  console.log('13. Verify OnlineNote + Kompai Password Gate, Multi-Tenant Anti-Leak Isolation, Shared Notes & Telegram...');
+  process.env.NOTES_UNLOCK_PASSWORD = 'dojo-secret-word';
+  const { resetUnlockRateLimitForTests } = await import('../server/notesRoutes.js');
+  const { handleKompaiUpdate, runKompaiReminders } = await import('../shared/kompaiLogic.js');
+  resetUnlockRateLimitForTests();
+
+  // Register dedicated `sensei` account & another normal user `other_ninja`
+  const regSensei = await api('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'sensei', displayName: 'SENSEI', password: 'password123', archetype: 'scorch_wraith' },
+  });
+  assert.equal(regSensei.status, 201);
+  const senseiToken = regSensei.data.token;
+
+  const regOther = await api('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'other_ninja', displayName: 'OTHER-NINJA', password: 'password123', archetype: 'zero_frost' },
+  });
+  assert.equal(regOther.status, 201);
+  const otherToken = regOther.data.token;
+
+  // Before unlocking, ALL notes/tasks endpoints must return 403
+  assert.equal((await api('/api/notes', { token: senseiToken })).status, 403);
+  assert.equal((await api('/api/tasks/profile', { token: senseiToken })).status, 403);
+  assert.equal((await api('/api/tasks?from=2026-12-01&to=2026-12-31', { token: senseiToken })).status, 403);
+
+  // Wrong password -> 403, then rate limit after 5 failed attempts -> 429
+  for (let i = 0; i < 5; i++) {
+    const wrong = await api('/api/notes/unlock', { method: 'POST', token: otherToken, body: { password: 'wrong' } });
+    assert.equal(wrong.status, 403);
+  }
+  const rateLimited = await api('/api/notes/unlock', { method: 'POST', token: otherToken, body: { password: 'wrong' } });
+  assert.equal(rateLimited.status, 429, 'Unlock brute force must trigger 429 rate limit');
+  resetUnlockRateLimitForTests();
+
+  // Correct password unlocks sensei & creates private Kompai profile
+  const unlockSensei = await api('/api/notes/unlock', {
+    method: 'POST',
+    token: senseiToken,
+    body: { password: 'dojo-secret-word' },
+  });
+  assert.equal(unlockSensei.status, 200);
+  assert.equal(unlockSensei.data.unlocked, true);
+
+  // `/api/me` exposes `notesUnlocked` privately, while `/api/leaderboard` NEVER exposes it!
+  const meSensei = await api('/api/me', { token: senseiToken });
+  assert.equal(meSensei.data.user.notesUnlocked, true);
+  const lbCheck = await api('/api/leaderboard');
+  const senseiInLb = lbCheck.data.players.find((p) => p.username === 'sensei');
+  assert.ok(senseiInLb && senseiInLb.notesUnlocked === undefined, 'Public leaderboard must NEVER leak notesUnlocked');
+
+  // Sensei creates private note + batch import + private daily task
+  const senseiNote = await api('/api/notes', {
+    method: 'POST',
+    token: senseiToken,
+    body: {
+      title: 'Appunti Segreti Sensei',
+      contentJSON: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Top secret note' }] }] },
+      preview: 'Top secret note',
+      pinned: true,
+    },
+  });
+  assert.equal(senseiNote.status, 201);
+  const senseiNoteId = senseiNote.data.note.id;
+
+  const senseiBatch = await api('/api/notes/import-batch', {
+    method: 'POST',
+    token: senseiToken,
+    body: {
+      notes: [
+        { title: 'Migrata 1', contentJSON: { type: 'doc', content: [{ type: 'paragraph' }] }, preview: 'p1' },
+        { title: 'Migrata 2', contentJSON: { type: 'doc', content: [{ type: 'paragraph' }] }, preview: 'p2', pinned: true },
+      ],
+    },
+  });
+  assert.equal(senseiBatch.status, 201);
+  assert.equal(senseiBatch.data.importedCount, 2);
+
+  const senseiTask = await api('/api/tasks', {
+    method: 'POST',
+    token: senseiToken,
+    body: { date: '2026-12-09', title: 'Task Privato Sensei', dueTime: '15:30' },
+  });
+  assert.equal(senseiTask.status, 201);
+  const senseiTaskId = senseiTask.data.task.id;
+
+  // Now `other_ninja` ALSO unlocks OnlineNote with the password -> MUST get a completely EMPTY private workspace!
+  const unlockOther = await api('/api/notes/unlock', {
+    method: 'POST',
+    token: otherToken,
+    body: { password: 'dojo-secret-word' },
+  });
+  assert.equal(unlockOther.status, 200);
+
+  const otherNotes = await api('/api/notes', { token: otherToken });
+  assert.equal(otherNotes.status, 200);
+  assert.equal(otherNotes.data.notes.length, 0, 'Other user must NEVER see sensei notes!');
+
+  const otherTasks = await api('/api/tasks?from=2026-12-01&to=2026-12-31', { token: otherToken });
+  assert.equal(otherTasks.status, 200);
+  assert.equal(otherTasks.data.tasks.length, 0, 'Other user must NEVER see sensei tasks!');
+
+  // Cross-account tampering attempts MUST fail with 404!
+  assert.equal(
+    (await api(`/api/notes/${senseiNoteId}`, { method: 'PUT', token: otherToken, body: { title: 'Hacked' } })).status,
+    404
+  );
+  assert.equal((await api(`/api/notes/${senseiNoteId}`, { method: 'DELETE', token: otherToken })).status, 404);
+  assert.equal(
+    (await api(`/api/tasks/${senseiTaskId}`, { method: 'PATCH', token: otherToken, body: { completed: true } })).status,
+    404
+  );
+  assert.equal((await api(`/api/tasks/${senseiTaskId}`, { method: 'DELETE', token: otherToken })).status, 404);
+
+  // Shared note capability URL flow (public read/update with token, revoke only with ownerSecret)
+  const shareCreate = await api('/api/shared-notes', {
+    method: 'POST',
+    token: senseiToken,
+    body: {
+      action: 'create',
+      title: 'Nota Condivisa',
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ciao!' }] }] },
+    },
+  });
+  assert.equal(shareCreate.status, 200);
+  const { token: shareTok, ownerSecret } = shareCreate.data;
+
+  // Anonymous visitor (no auth token) reads & updates shared note
+  const pubGet = await api('/api/shared-notes', { method: 'POST', body: { action: 'get', token: shareTok } });
+  assert.equal(pubGet.status, 200);
+  assert.equal(pubGet.data.title, 'Nota Condivisa');
+  const pubUpd = await api('/api/shared-notes', {
+    method: 'POST',
+    body: {
+      action: 'update',
+      token: shareTok,
+      title: 'Nota Condivisa v2',
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Modificata!' }] }] },
+    },
+  });
+  assert.equal(pubUpd.status, 200);
+  assert.equal(pubUpd.data.version, 2);
+
+  // Wrong ownerSecret cannot revoke
+  assert.equal(
+    (await api('/api/shared-notes', { method: 'POST', body: { action: 'revoke', token: shareTok, ownerSecret: 'bad' } })).status,
+    403
+  );
+  // Real ownerSecret revokes -> subsequent get is 404
+  assert.equal(
+    (await api('/api/shared-notes', { method: 'POST', body: { action: 'revoke', token: shareTok, ownerSecret } })).status,
+    200
+  );
+  assert.equal((await api('/api/shared-notes', { method: 'POST', body: { action: 'get', token: shareTok } })).status, 404);
+
+  // Kompai multi-user Telegram isolation, anti-hijack pairing, group blocking, NLP /promemoria, reminders & snooze
+  const senseiProfile = (await api('/api/tasks/profile', { token: senseiToken })).data.owner;
+  const otherProfile = (await api('/api/tasks/profile', { token: otherToken })).data.owner;
+  assert.ok(senseiProfile.pairCode && otherProfile.pairCode && senseiProfile.pairCode !== otherProfile.pairCode);
+
+  const kompaiSent = [];
+  const mockKompaiFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    kompaiSent.push({ method: url.split('/').pop(), body });
+    return {
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, result: { message_id: 500 + kompaiSent.length } }),
+    };
+  };
+
+  // 1) Sensei pairs chat 90001
+  const pairS = await handleKompaiUpdate(
+    { update_id: 1001, message: { chat: { id: 90001, type: 'private' }, from: { username: 'sensei_tg' }, text: `/start ${senseiProfile.pairCode}` } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(pairS.handled, 'paired');
+
+  // 2) Duplicate update_id is ignored (idempotency)
+  const dupS = await handleKompaiUpdate(
+    { update_id: 1001, message: { chat: { id: 90001, type: 'private' }, text: '/oggi' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(dupS.ignored, 'duplicate');
+
+  // 3) Chat 90001 CANNOT hijack/bind other_ninja while bound to sensei!
+  const conflict1 = await handleKompaiUpdate(
+    { update_id: 1002, message: { chat: { id: 90001, type: 'private' }, text: `/start ${otherProfile.pairCode}` } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(conflict1.handled, 'pair_conflict');
+
+  // 4) Stranger chat 90002 CANNOT steal sensei's already-paired profile!
+  const conflict2 = await handleKompaiUpdate(
+    { update_id: 1003, message: { chat: { id: 90002, type: 'private' }, text: `/start ${senseiProfile.pairCode}` } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(conflict2.handled, 'pair_profile_taken');
+
+  // 5) other_ninja cleanly pairs their OWN chat 90002
+  const pairO = await handleKompaiUpdate(
+    { update_id: 1004, message: { chat: { id: 90002, type: 'private' }, from: { username: 'other_tg' }, text: `/start ${otherProfile.pairCode}` } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(pairO.handled, 'paired');
+
+  // 6) Group chats are STRICTLY ignored by Kompai (no personal data leak in groups!)
+  const beforeGroupCalls = kompaiSent.length;
+  const grpRes = await handleKompaiUpdate(
+    { update_id: 1005, message: { chat: { id: -99999, type: 'supergroup' }, text: '/oggi' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch }
+  );
+  assert.equal(grpRes.ignored, 'non_private_chat');
+  assert.equal(kompaiSent.length, beforeGroupCalls, 'Kompai must send ZERO messages in group chats');
+
+  // 7) Sensei adds reminder via Italian NLP `/promemoria`
+  const fixedNow = Date.parse('2026-12-09T14:00:00.000Z'); // 15:00 Europe/Rome
+  const addRem = await handleKompaiUpdate(
+    { update_id: 1006, message: { chat: { id: 90001, type: 'private' }, text: '/promemoria 15:30 Comprare il pane' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: fixedNow }
+  );
+  assert.equal(addRem.handled, 'add_ok');
+
+  // 8) other_ninja asks `/oggi` -> MUST NOT see sensei's reminder!
+  await handleKompaiUpdate(
+    { update_id: 1007, message: { chat: { id: 90002, type: 'private' }, text: '/oggi' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: fixedNow }
+  );
+  const otherRecap = kompaiSent[kompaiSent.length - 1];
+  assert.equal(otherRecap.body.chat_id, 90002);
+  assert.ok(otherRecap.body.text.includes('Nessuna attività'), 'other_ninja /oggi must NOT leak sensei tasks');
+  assert.ok(!otherRecap.body.text.includes('Comprare il pane'));
+
+  // 9) 1-min reminder cron fires at 15:30 Europe/Rome (14:30 UTC) ONLY to sensei (90001)!
+  const dueNow = Date.parse('2026-12-09T14:30:00.000Z');
+  const cronOut = await runKompaiReminders({
+    db,
+    botToken: 'KOMPAI_TEST_TOKEN',
+    customFetch: mockKompaiFetch,
+    nowMs: dueNow,
+  });
+  assert.equal(cronOut.ok, true);
+  assert.equal(cronOut.sent, 2, 'Both sensei 15:30 tasks must fire at 15:30 Europe/Rome');
+  assert.ok(kompaiSent.slice(-2).every((c) => c.body.chat_id === 90001), 'Reminders must go ONLY to sensei chat');
+
+  // 10) Natural Italian snooze "ricordamelo tra 20 minuti" + inline callback "done:<taskId>"
+  const snoozeRes = await handleKompaiUpdate(
+    { update_id: 1008, message: { chat: { id: 90001, type: 'private' }, text: 'ricordamelo tra 20 minuti' } },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: dueNow }
+  );
+  assert.equal(snoozeRes.handled, 'snooze');
+
+  const doneCb = await handleKompaiUpdate(
+    {
+      update_id: 1009,
+      callback_query: {
+        id: 'cb_done_1',
+        data: `done:${addRem.taskId}`,
+        message: { message_id: 510, chat: { id: 90001, type: 'private' } },
+      },
+    },
+    { db, botToken: 'KOMPAI_TEST_TOKEN', customFetch: mockKompaiFetch, nowMs: dueNow + 1000 }
+  );
+  assert.equal(doneCb.handled, 'callback:done');
+  const senseiTasksAfter = (await api('/api/tasks?from=2026-12-09&to=2026-12-09', { token: senseiToken })).data.tasks;
+  const breadTask = senseiTasksAfter.find((t) => t.id === addRem.taskId);
+  assert.equal(breadTask?.completed, true, 'Telegram inline Done button must mark task completed in DB');
+
+  delete process.env.NOTES_UNLOCK_PASSWORD;
+
+  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G, ONLINENOTE ANTI-LEAK & KOMPAI TESTS PASSED!');
 } finally {
   server.close();
   try {

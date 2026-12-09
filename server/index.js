@@ -8,6 +8,7 @@ import { initDb } from './db.js';
 import { initWebPush } from './webPush.js';
 import { runMaintenanceTick } from './gameLogic.js';
 import { router as apiRouter } from './routes.js';
+import { createNotesRouter } from './notesRoutes.js';
 import { attachPvpServer } from './pvpServer.js';
 import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
 import { attachRussianAudioRoute } from './russianAudio.js';
@@ -76,14 +77,24 @@ export async function createAppServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '256kb' }));
+  const defaultJsonParser = express.json({ limit: '256kb' });
+  const notesJsonParser = express.json({ limit: '1100kb' });
+  app.use((req, res, next) =>
+    req.path.startsWith('/api/notes') || req.path.startsWith('/api/shared-notes')
+      ? notesJsonParser(req, res, next)
+      : defaultJsonParser(req, res, next)
+  );
   app.use(createGzipMiddleware());
 
   // Soft rate-limit API endpoints (allows bursts of 240 req/min per IP while stopping floods)
   app.use('/api', createRateLimiter({ windowMs: 60000, max: 240 }));
+  app.use('/api', createNotesRouter());
   app.use('/api', apiRouter);
   attachRussianAudioRoute(app);
   attachTelegramBotRoutes(app);
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API non trovato.' });
+  });
 
   // Express error boundary so unexpected middleware errors never crash the server
   app.use((err, _req, res, _next) => {

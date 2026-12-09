@@ -70,7 +70,7 @@ export function toPgSql(sql, appendReturningId = false) {
   if (
     appendReturningId &&
     /^\s*INSERT\s+INTO\s+/i.test(out) &&
-    !/^\s*INSERT\s+INTO\s+app_settings\b/i.test(out) &&
+    !/^\s*INSERT\s+INTO\s+(app_settings|kompai_profiles|telegram_updates|user_notes|shared_notes|daily_tasks|telegram_prompts)\b/i.test(out) &&
     !/\bRETURNING\b/i.test(out)
   ) {
     out = `${out.trim().replace(/;$/, '')} RETURNING id`;
@@ -190,6 +190,7 @@ const SQLITE_SCHEMA = [
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
     fake_strikes INTEGER NOT NULL DEFAULT 0,
+    notes_unlocked INTEGER NOT NULL DEFAULT 0,
     russian_state_json TEXT NOT NULL DEFAULT '{}',
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
@@ -330,6 +331,75 @@ const SQLITE_SCHEMA = [
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_fake_flags_event ON event_fake_flags(event_id)`,
+  `CREATE TABLE IF NOT EXISTS kompai_profiles (
+    user_id INTEGER PRIMARY KEY,
+    pair_code TEXT UNIQUE NOT NULL,
+    telegram_chat_id BIGINT UNIQUE,
+    telegram_username TEXT,
+    timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS daily_tasks (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    task_date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    due_time TEXT,
+    completed INTEGER NOT NULL DEFAULT 0,
+    completed_at TEXT,
+    reminded_at TEXT,
+    snoozed_until TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_tasks_user_date ON daily_tasks(user_id, task_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_tasks_due ON daily_tasks(task_date, due_time)`,
+  `CREATE TABLE IF NOT EXISTS telegram_updates (
+    update_id BIGINT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS telegram_prompts (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    chat_id BIGINT NOT NULL,
+    task_id TEXT NOT NULL,
+    message_id BIGINT,
+    answered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (task_id) REFERENCES daily_tasks(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_telegram_prompts_chat ON telegram_prompts(chat_id, answered, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS user_notes (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL,
+    preview TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    share_token TEXT,
+    share_owner_secret TEXT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notes_user ON user_notes(user_id, pinned DESC, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS shared_notes (
+    id TEXT PRIMARY KEY,
+    owner_user_id INTEGER,
+    token_hash TEXT UNIQUE NOT NULL,
+    owner_secret_hash TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    is_snapshot INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE SET NULL
+  )`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -361,6 +431,7 @@ const POSTGRES_SCHEMA = [
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
     fake_strikes INTEGER NOT NULL DEFAULT 0,
+    notes_unlocked INTEGER NOT NULL DEFAULT 0,
     russian_state_json TEXT NOT NULL DEFAULT '{}',
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
@@ -489,6 +560,69 @@ const POSTGRES_SCHEMA = [
     UNIQUE(event_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_fake_flags_event ON event_fake_flags(event_id)`,
+  `CREATE TABLE IF NOT EXISTS kompai_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    pair_code TEXT UNIQUE NOT NULL,
+    telegram_chat_id BIGINT UNIQUE,
+    telegram_username TEXT,
+    timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE TABLE IF NOT EXISTS daily_tasks (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    due_time TEXT,
+    completed INTEGER NOT NULL DEFAULT 0,
+    completed_at TEXT,
+    reminded_at TEXT,
+    snoozed_until TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
+    updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_tasks_user_date ON daily_tasks(user_id, task_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_tasks_due ON daily_tasks(task_date, due_time)`,
+  `CREATE TABLE IF NOT EXISTS telegram_updates (
+    update_id BIGINT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE TABLE IF NOT EXISTS telegram_prompts (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id BIGINT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES daily_tasks(id) ON DELETE CASCADE,
+    message_id BIGINT,
+    answered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_telegram_prompts_chat ON telegram_prompts(chat_id, answered, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS user_notes (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL,
+    preview TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    share_token TEXT,
+    share_owner_secret TEXT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notes_user ON user_notes(user_id, pinned DESC, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS shared_notes (
+    id TEXT PRIMARY KEY,
+    owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    owner_secret_hash TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    is_snapshot INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
+    updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
 ];
 
 const TAG_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -529,6 +663,7 @@ export async function initDb() {
     await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]'`);
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_archetype_switch_at TEXT');
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS fake_strikes INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS notes_unlocked INTEGER NOT NULL DEFAULT 0');
     await db.run("ALTER TABLE users ADD COLUMN IF NOT EXISTS russian_state_json TEXT NOT NULL DEFAULT '{}'");
     await db.run("ALTER TABLE goals ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'");
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tz_offset_min INTEGER');
@@ -558,6 +693,7 @@ export async function initDb() {
     await addUserCol('unlocked_skins_json', `TEXT NOT NULL DEFAULT '["default"]'`);
     await addUserCol('last_archetype_switch_at', 'TEXT');
     await addUserCol('fake_strikes', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('notes_unlocked', 'INTEGER NOT NULL DEFAULT 0');
     await addUserCol('russian_state_json', "TEXT NOT NULL DEFAULT '{}'");
 
     const goalCols = await db.all('PRAGMA table_info(goals)');

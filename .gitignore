@@ -5,5 +5,7 @@ data/
 *.db-shm
 *.db-wal
 .env
+.env.*
+.wrangler/
 .DS_Store
 marketing/

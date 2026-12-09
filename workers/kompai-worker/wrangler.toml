@@ -1,0 +1,7 @@
+name = "kombat-kompai-worker"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Esegue il controllo promemoria e snooze di Kompai ogni minuto, 24/7 a costo 0
+[triggers]
+crons = ["* * * * *"]

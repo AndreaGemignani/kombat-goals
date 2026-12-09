@@ -18,3 +18,7 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: KOMPAI_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: NOTES_UNLOCK_PASSWORD
+        sync: false

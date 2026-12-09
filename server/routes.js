@@ -13,7 +13,6 @@ import {
   deleteGoal,
   failGoal,
   getArenaRivals,
-  getClanFeed,
   getDailyGoalEconomy,
   getLeaderboard,
   getPactByCode,
@@ -27,8 +26,6 @@ import {
   serializeUser,
   spawnRecurringHabitsForUser,
   switchArchetype,
-  toggleEventFakeFlag,
-  toggleEventReaction,
   undoPactCheckin,
 } from './gameLogic.js';
 import {
@@ -39,7 +36,7 @@ import {
   sendPushToUser,
 } from './webPush.js';
 import { ARCHETYPES, DEFAULT_UPGRADES, getCurrentSeasonInfo } from '../shared/constants.js';
-import { cacheInvalidatePrefix, shouldRunUserMaintenance } from './cache.js';
+import { shouldRunUserMaintenance } from './cache.js';
 import { getTelegramBotStatus } from './telegramBot.js';
 import { getOnlinePlayerCount, getPvpServerStats, getRecentChatMessages } from './pvpServer.js';
 
@@ -319,14 +316,16 @@ router.get('/me', requireAuth, async (req, res) => {
       expiredReports = await processExpiredGoals(req.userId);
       await spawnRecurringHabitsForUser(req.userId).catch(() => {});
     }
-    const [user, events, recentMatches] = await Promise.all([
+    const [user, privateFlags, events, recentMatches] = await Promise.all([
       getUserById(req.userId),
+      db.get('SELECT notes_unlocked FROM users WHERE id = ?', [req.userId]),
       db.all('SELECT * FROM events_log WHERE user_id = ? ORDER BY id DESC LIMIT 25', [req.userId]),
       db.all('SELECT * FROM matches WHERE p1_id = ? OR p2_id = ? ORDER BY id DESC LIMIT 12', [
         req.userId,
         req.userId,
       ]),
     ]);
+    if (user) user.notesUnlocked = Boolean(privateFlags?.notes_unlocked);
 
     res.json({ user, expiredReports, events, recentMatches });
   } catch (err) {
@@ -615,39 +614,7 @@ router.get('/chat', async (_req, res) => {
   }
 });
 
-// Clan Activity Feed (global accountability stream + Respect/Shame reactions)
-router.get('/feed', async (req, res) => {
-  try {
-    const token = extractToken(req);
-    const payload = verifyToken(token);
-    const viewerId = payload?.uid ? Number(payload.uid) : null;
-    const feed = await getClanFeed(viewerId, 35);
-    res.json({ feed });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Toggle Respect / Shame reaction on a Clan Feed event
-router.post('/feed/:id/react', requireAuth, async (req, res) => {
-  try {
-    const result = await toggleEventReaction(req.userId, Number(req.params.id), req.body?.reaction);
-    cacheInvalidatePrefix('feed:');
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Clan Fair Play Tribunal: flag a completed goal as fake / farmed ("porchettata")
-router.post('/feed/:id/flag-fake', requireAuth, async (req, res) => {
-  try {
-    const result = await toggleEventFakeFlag(req.userId, Number(req.params.id));
-    res.json(result);
-  } catch (err) {
-    res.status(err.status || 400).json({ error: err.message });
-  }
-});
+// Public Clan Feed & Fair Play Tribunal intentionally disabled for user task privacy.
 
 // Public player profile for comparison / local 2P selection
 router.get('/players/:id', async (req, res) => {

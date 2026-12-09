@@ -17,14 +17,13 @@ export default function Leaderboard({
   onNotify,
   onRefreshUser,
 }) {
-  const { lang, t, localizeEvent } = useI18n();
+  const { lang, t } = useI18n();
   const isMobile = useIsMobile();
 
-  const [viewMode, setViewMode] = useState(initialViewMode || 'chat'); // chat | pacts | rankings | feed
+  const [viewMode, setViewMode] = useState(initialViewMode && initialViewMode !== 'feed' ? initialViewMode : 'chat'); // chat | pacts | rankings
   const [sortBy, setSortBy] = useState('kombatScore');
   const [players, setPlayers] = useState([]);
   const [season, setSeason] = useState(() => getCurrentSeasonInfo());
-  const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [comparing, setComparing] = useState(null);
   const [inspecting, setInspecting] = useState(null); // { id, preview }
@@ -46,20 +45,8 @@ export default function Leaderboard({
     }
   };
 
-  const loadFeed = async () => {
-    setLoading(true);
-    try {
-      const res = await apiRequest('/feed');
-      setFeed(res.feed || []);
-    } catch {
-      setFeed([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (initialViewMode) {
+    if (initialViewMode && initialViewMode !== 'feed') {
       setViewMode(initialViewMode);
       onClearInitialViewMode?.();
     }
@@ -67,240 +54,9 @@ export default function Leaderboard({
 
   useEffect(() => {
     if (viewMode === 'rankings') loadLeaderboard(sortBy);
-    else if (viewMode === 'feed') loadFeed();
   }, [viewMode, sortBy]);
 
-  const handleReact = async (eventId, reaction) => {
-    sfx.click();
-    triggerHaptic(14);
-    try {
-      const res = await apiRequest(`/feed/${eventId}/react`, {
-        method: 'POST',
-        body: { reaction },
-      });
-      setFeed((prev) =>
-        prev.map((ev) =>
-          ev.id === eventId
-            ? {
-                ...ev,
-                respectCount: res.respectCount,
-                shameCount: res.shameCount,
-                myReaction: res.myReaction,
-              }
-            : ev
-        )
-      );
-    } catch {}
-  };
-
-  const handleFlagFake = async (eventId) => {
-    sfx.click();
-    triggerHaptic(18);
-    try {
-      const res = await apiRequest(`/feed/${eventId}/flag-fake`, {
-        method: 'POST',
-        body: {},
-      });
-      setFeed((prev) =>
-        prev.map((ev) =>
-          ev.id === eventId
-            ? {
-                ...ev,
-                fakeCount: res.fakeCount,
-                myFakeFlag: res.myFakeFlag,
-                revoked: res.revoked ? true : ev.revoked,
-              }
-            : ev
-        )
-      );
-      if (res.revoked) {
-        sfx.downgrade();
-        onNotify?.({
-          tone: 'red',
-          title: t.mFairPlayRevokedTitle,
-          body: t.mFairPlayRevokedBody(res.clawbackKp || 0),
-        });
-      } else if (res.myFakeFlag) {
-        onNotify?.({
-          tone: 'gold',
-          title: t.mFairPlayFlaggedTitle,
-          body: t.mFairPlayFlaggedBody(res.fakeCount, res.threshold || 3),
-        });
-      }
-    } catch (err) {
-      onNotify?.({ tone: 'red', title: t.errorTitle, body: err.message });
-    }
-  };
-
   const rankMedals = { 1: '🥇', 2: '🥈', 3: '🥉' };
-
-  const renderFeedList = () => {
-    if (loading) {
-      return (
-        <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 34, fontSize: '0.68rem' }}>
-          {t.loadingHighScores}
-        </div>
-      );
-    }
-    if (feed.length === 0) {
-      return (
-        <div style={{ textAlign: 'center', padding: 34, color: '#94a3b8', fontSize: '0.76rem' }}>
-          {t.mFeedEmpty}
-        </div>
-      );
-    }
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-        {feed.map((rawEv) => {
-          const ev = localizeEvent(rawEv);
-          const arch = ARCHETYPES[rawEv.archetype] || ARCHETYPES.scorch_wraith;
-          const isBad = rawEv.type === 'downgrade' || rawEv.type === 'goal_failed';
-          const isGood = rawEv.type === 'goal_completed' || rawEv.type === 'upgrade_bought';
-
-          return (
-            <div
-              key={rawEv.id}
-              style={{
-                background: 'rgba(11, 6, 24, 0.94)',
-                border: `2px solid ${isBad ? 'rgba(255,30,60,0.6)' : isGood ? 'rgba(57,255,20,0.4)' : '#2f1f54'}`,
-                padding: 10,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                <div
-                  onClick={() => {
-                    sfx.click();
-                    openProfile(rawEv.userId, rawEv);
-                  }}
-                  style={{
-                    width: 40,
-                    height: 42,
-                    background: '#070311',
-                    border: `1.5px solid ${arch.primaryColor}`,
-                    flexShrink: 0,
-                    overflow: 'hidden',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <FighterPreview
-                    archetype={rawEv.archetype}
-                    upgrades={rawEv.upgrades}
-                    width={40}
-                    height={42}
-                    scale={0.92}
-                    showPedestal={false}
-                    minimalAura
-                  />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="m-chat-name-btn font-arcade"
-                      style={{ fontSize: '0.56rem', color: arch.primaryColor }}
-                      onClick={() => {
-                        sfx.click();
-                        openProfile(rawEv.userId, rawEv);
-                      }}
-                    >
-                      {rawEv.displayName} {rawEv.streak > 0 && `🔥${rawEv.streak}`}
-                    </button>
-                    <span
-                      className="font-arcade"
-                      style={{
-                        fontSize: '0.52rem',
-                        color: rawEv.points_delta > 0 ? '#39ff14' : rawEv.points_delta < 0 ? '#ff1e3c' : '#00f0ff',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {rawEv.points_delta > 0 ? `+${rawEv.points_delta} KP` : rawEv.points_delta < 0 ? `${rawEv.points_delta} KP` : 'ARENA'}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '0.76rem',
-                      fontWeight: 700,
-                      color: rawEv.revoked ? '#f87171' : isBad ? '#fda4af' : '#fff',
-                      textDecoration: rawEv.revoked ? 'line-through' : 'none',
-                      marginTop: 2,
-                    }}
-                  >
-                    {ev.title}
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginTop: 2 }}>
-                    <span style={{ fontSize: '0.66rem', color: '#94a3b8' }}>{ev.details}</span>
-                    {rawEv.verified && !rawEv.revoked && (
-                      <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.4rem', padding: '1px 5px' }}>
-                        {t.mFairPlayVerifiedBadge}
-                      </span>
-                    )}
-                    {rawEv.honorScore !== undefined && rawEv.honorScore < 100 && (
-                      <span className="pixel-badge" style={{ color: '#ff1e3c', fontSize: '0.4rem', padding: '1px 5px' }}>
-                        ⚠ {t.mHonorLabel(rawEv.honorScore)}
-                      </span>
-                    )}
-                  </div>
-                  {rawEv.revoked && (
-                    <div
-                      className="font-arcade"
-                      style={{
-                        marginTop: 5,
-                        padding: '4px 6px',
-                        fontSize: '0.42rem',
-                        color: '#ff1e3c',
-                        background: 'rgba(255,30,60,0.14)',
-                        border: '1px solid #ff1e3c',
-                      }}
-                    >
-                      {t.mFairPlayRevokedBanner}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* 1-Tap Clan Accountability Reactions + Fair Play Anti-Porchettamento Tribunal! */}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`btn-arcade btn-sm ${rawEv.myReaction === 'respect' ? 'btn-green' : ''}`}
-                  style={{ flex: 1, padding: '6px 6px', fontSize: '0.48rem' }}
-                  onClick={() => handleReact(rawEv.id, 'respect')}
-                >
-                  {t.mRespectBtn} {rawEv.respectCount > 0 ? `(${rawEv.respectCount})` : ''}
-                </button>
-                <button
-                  type="button"
-                  className={`btn-arcade btn-sm ${rawEv.myReaction === 'shame' ? 'btn-red' : ''}`}
-                  style={{ flex: 1, padding: '6px 6px', fontSize: '0.48rem' }}
-                  onClick={() => handleReact(rawEv.id, 'shame')}
-                >
-                  {t.mShameBtn} {rawEv.shameCount > 0 ? `(${rawEv.shameCount})` : ''}
-                </button>
-                {rawEv.type === 'goal_completed' && !rawEv.revoked && rawEv.userId !== currentUser.id && (
-                  <button
-                    type="button"
-                    className={`btn-arcade btn-sm ${rawEv.myFakeFlag ? 'btn-red' : ''}`}
-                    style={{
-                      padding: '6px 7px',
-                      fontSize: '0.46rem',
-                      borderColor: rawEv.myFakeFlag || rawEv.fakeCount > 0 ? '#ff1e3c' : '#ffd000',
-                      color: rawEv.myFakeFlag ? '#fff' : '#ffd000',
-                    }}
-                    onClick={() => handleFlagFake(rawEv.id)}
-                  >
-                    {t.mFairPlayFakeBtn} ({rawEv.fakeCount || 0}/{rawEv.fakeThreshold || 3})
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
 
   const compareModal = comparing && (
     <div className="modal-backdrop" onClick={() => setComparing(null)}>
@@ -413,17 +169,17 @@ export default function Leaderboard({
   );
 
   // =========================================================================
-  // MOBILE CLAN HUB: GLOBAL CHAT (CLASH OF CLANS) + RANKINGS + CLAN FEED
+  // MOBILE CLAN HUB: GLOBAL CHAT + FRIEND PACTS + RANKINGS (NO PUBLIC FEED)
   // =========================================================================
   if (isMobile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* Top 4-Tab Switcher: GLOBAL CHAT | FRIEND PACTS | RANKINGS | FEED */}
-        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+        {/* Top 3-Tab Switcher: GLOBAL CHAT | FRIEND PACTS | RANKINGS */}
+        <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'chat' ? 'active-cyan' : ''}`}
-            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
+            style={{ fontSize: '0.45rem', padding: '7px 3px' }}
             onClick={() => {
               sfx.click();
               setViewMode('chat');
@@ -434,7 +190,7 @@ export default function Leaderboard({
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'pacts' ? 'active-gold' : ''}`}
-            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
+            style={{ fontSize: '0.45rem', padding: '7px 3px' }}
             onClick={() => {
               sfx.click();
               setViewMode('pacts');
@@ -445,24 +201,13 @@ export default function Leaderboard({
           <button
             type="button"
             className={`m-seg-btn ${viewMode === 'rankings' ? 'active-gold' : ''}`}
-            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
+            style={{ fontSize: '0.45rem', padding: '7px 3px' }}
             onClick={() => {
               sfx.click();
               setViewMode('rankings');
             }}
           >
             🏆 RANK
-          </button>
-          <button
-            type="button"
-            className={`m-seg-btn ${viewMode === 'feed' ? 'active-pink' : ''}`}
-            style={{ fontSize: '0.43rem', padding: '7px 2px' }}
-            onClick={() => {
-              sfx.click();
-              setViewMode('feed');
-            }}
-          >
-            📢 FEED
           </button>
         </div>
 
@@ -474,34 +219,30 @@ export default function Leaderboard({
           </div>
         ) : (
           <>
-            {viewMode === 'rankings' && (
-              <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', paddingTop: 4, paddingBottom: 5 }}>
-                {[
-                  ['kombatScore', t.sortScore],
-                  ['powerLevel', t.sortPower],
-                  ['pvpWins', t.sortPvpWins],
-                  ['goalsCompleted', t.sortGoals],
-                ].map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`m-seg-btn ${sortBy === key ? 'active-cyan' : ''}`}
-                    style={{ padding: '5px 3px', fontSize: '0.42rem' }}
-                    onClick={() => {
-                      sfx.click();
-                      setSortBy(key);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="m-seg-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)', paddingTop: 4, paddingBottom: 5 }}>
+              {[
+                ['kombatScore', t.sortScore],
+                ['powerLevel', t.sortPower],
+                ['pvpWins', t.sortPvpWins],
+                ['goalsCompleted', t.sortGoals],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`m-seg-btn ${sortBy === key ? 'active-cyan' : ''}`}
+                  style={{ padding: '5px 3px', fontSize: '0.42rem' }}
+                  onClick={() => {
+                    sfx.click();
+                    setSortBy(key);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-            <div className="m-scroll-area" style={viewMode === 'rankings' ? { padding: '6px 8px' } : undefined}>
-              {viewMode === 'feed' ? (
-                renderFeedList()
-              ) : loading ? (
+            <div className="m-scroll-area" style={{ padding: '6px 8px' }}>
+              {loading ? (
                 <div className="font-arcade glow-cyan" style={{ textAlign: 'center', padding: 36, fontSize: '0.68rem' }}>
                   {t.loadingHighScores}
                 </div>
@@ -688,16 +429,6 @@ export default function Leaderboard({
             >
               {t.mClanTabRank}
             </button>
-            <button
-              type="button"
-              className={`btn-arcade btn-sm ${viewMode === 'feed' ? 'btn-green' : ''}`}
-              onClick={() => {
-                sfx.click();
-                setViewMode('feed');
-              }}
-            >
-              {t.mClanTabFeed}
-            </button>
           </div>
         </div>
 
@@ -705,8 +436,6 @@ export default function Leaderboard({
           <GlobalChat currentUser={currentUser} onNotify={onNotify} onInspectPlayer={openProfile} />
         ) : viewMode === 'pacts' ? (
           <FriendPactsPanel currentUser={currentUser} onNotify={onNotify} onRefreshUser={onRefreshUser} />
-        ) : viewMode === 'feed' ? (
-          renderFeedList()
         ) : (
           <>
             <div

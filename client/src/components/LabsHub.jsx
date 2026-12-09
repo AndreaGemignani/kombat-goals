@@ -6,6 +6,7 @@ import '../styles/labs.css';
 
 // Each integrated personal web-app is lazy-loaded on demand so Kombat Goals stays ultra-light!
 const RussianBootcamp = lazy(() => import('./russian/RussianBootcamp.jsx'));
+const OnlineNoteApp = lazy(() => import('./notes/OnlineNoteApp.jsx'));
 
 /**
  * Modular Mini-Apps Registry.
@@ -33,6 +34,26 @@ export const LAB_APPS = [
       />
     ),
   },
+  {
+    id: 'notes',
+    icon: '📓',
+    categoryIt: 'PRODUTTIVITÀ • KOMPAI',
+    categoryEn: 'PRODUCTIVITY • KOMPAI',
+    titleIt: 'OnlineNote + Kompai',
+    titleEn: 'OnlineNote + Kompai',
+    descIt: 'Quaderno digitale a quadretti, checklist, link condivisi, calendario mensile e promemoria Telegram con Kompai.',
+    descEn: 'Grid notebook, checklists, link sharing, monthly calendar & Telegram reminders via Kompai.',
+    tags: ['🔒 Sblocco Codice', '📅 Calendario', '✈ Bot Kompai'],
+    accent: 'gold',
+    requiresUnlock: true,
+    render: ({ currentUser, onNotesUnlocked, onNotify }) => (
+      <OnlineNoteApp
+        currentUser={currentUser}
+        onNotesUnlocked={onNotesUnlocked}
+        onNotify={onNotify}
+      />
+    ),
+  },
 ];
 
 export default function LabsHub({
@@ -41,6 +62,7 @@ export default function LabsHub({
   initialAppId = null,
   onClearInitialApp,
   onGoalCreated,
+  onNotesUnlocked,
   onNotify,
   onExitLabs,
 }) {
@@ -109,7 +131,7 @@ export default function LabsHub({
 
     const renderedApp = (
       <Suspense fallback={appLoadingFallback}>
-        {activeApp.render({ currentUser, goals, onGoalCreated, onNotify })}
+        {activeApp.render({ currentUser, goals, onGoalCreated, onNotesUnlocked, onNotify })}
       </Suspense>
     );
 
@@ -195,9 +217,11 @@ export default function LabsHub({
               </div>
 
               <div className="labs-card-foot">
-                <span className="labs-status-dot">● {t.labsStatusLive}</span>
+                <span className="labs-status-dot">
+                  {app.requiresUnlock && !currentUser?.notesUnlocked ? '🔒 ATTIVAZIONE' : `● ${t.labsStatusLive}`}
+                </span>
                 <span className="btn-arcade btn-sm" style={{ padding: '5px 10px', fontSize: '0.44rem' }}>
-                  ▶ {t.labsOpenAppBtn}
+                  {app.requiresUnlock && !currentUser?.notesUnlocked ? '🔓 SBLOCCA' : `▶ ${t.labsOpenAppBtn}`}
                 </span>
               </div>
             </div>

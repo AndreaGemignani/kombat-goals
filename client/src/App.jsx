@@ -25,15 +25,26 @@ import GoalActionOverlay from './components/GoalActionOverlay.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
 import InstallAppCoach from './components/InstallAppCoach.jsx';
 import FighterPreview from './game/FighterPreview.jsx';
+import { clearLocalNotesCache } from './components/notes/useNotesCloud.js';
 
 // Lazy-loaded heavy tabs & modals so initial bundle is tiny and startup is instant!
 const DojoUpgrades = lazy(() => import('./components/DojoUpgrades.jsx'));
 const Leaderboard = lazy(() => import('./components/Leaderboard.jsx'));
 const ArenaPvP = lazy(() => import('./components/ArenaPvP.jsx'));
 const LabsHub = lazy(() => import('./components/LabsHub.jsx'));
+const SharedNoteView = lazy(() => import('./components/notes/SharedNoteView.jsx'));
 const FocusModeModal = lazy(() => import('./components/FocusModeModal.jsx'));
 const FirstWinWizard = lazy(() => import('./components/FirstWinWizard.jsx'));
 const RulesModal = lazy(() => import('./components/RulesModal.jsx'));
+
+function readSharedNoteToken() {
+  try {
+    const m = window.location.pathname.match(/^\/s\/([A-Za-z0-9_-]{32,80})\/?$/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
 
 function readInitialRoomParam() {
   try {
@@ -69,19 +80,48 @@ function readInitialLabParam() {
   try {
     const params = new URLSearchParams(window.location.search);
     const lab = (params.get('lab') || '').trim().toLowerCase();
-    return lab || null;
+    if (lab) return lab;
+    if (params.get('copy')) return 'notes';
+    return null;
   } catch {
     return null;
   }
 }
 
 export default function App() {
+  const sharedNoteToken = readSharedNoteToken();
+  if (sharedNoteToken) {
+    return (
+      <Suspense
+        fallback={
+          <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#101727', color: '#e6eefb' }}>
+            Caricamento nota condivisa…
+          </div>
+        }
+      >
+        <SharedNoteView token={sharedNoteToken} />
+      </Suspense>
+    );
+  }
+  return <KombatGoalsApp />;
+}
+
+function KombatGoalsApp() {
   const { lang, t, formatDowngrade, translateError } = useI18n();
   const isMobile = useIsMobile();
   useSyncMobileViewport();
 
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
+  const updateUserPreservingPrivate = useCallback((nextUser) => {
+    setUser((prev) => {
+      if (!nextUser) return null;
+      return {
+        ...nextUser,
+        notesUnlocked: nextUser.notesUnlocked !== undefined ? nextUser.notesUnlocked : Boolean(prev?.notesUnlocked),
+      };
+    });
+  }, []);
   const [goals, setGoals] = useState([]);
   const [dailyEconomy, setDailyEconomy] = useState(null);
   const [events, setEvents] = useState([]);
@@ -151,7 +191,9 @@ export default function App() {
     } else if (user && pendingLabApp) {
       setActiveTab('labs');
       try {
-        window.history.replaceState({}, '', window.location.pathname);
+        const u = new URL(window.location.href);
+        u.searchParams.delete('lab');
+        window.history.replaceState({}, '', u.pathname + u.search);
       } catch {}
     }
   }, [user, pendingRoomCode, pendingArenaMode, pendingPactCode, pendingLabApp, notify, t]);
@@ -250,7 +292,10 @@ export default function App() {
       });
       sfx.goalComplete();
       triggerHaptic(28);
-      setUser(res.user);
+      setUser((prev) => ({
+        ...res.user,
+        notesUnlocked: res.user.notesUnlocked !== undefined ? res.user.notesUnlocked : Boolean(prev?.notesUnlocked),
+      }));
       setGoals((prev) => prev.map((g) => (g.id === goal.id ? res.goal : g)));
       if (res.dailyEconomy) setDailyEconomy(res.dailyEconomy);
       const focusTag = res.focusBonus > 0 ? ` • 📖 +${res.focusBonus} FOCUS!` : '';
@@ -279,7 +324,10 @@ export default function App() {
       });
       sfx.goalComplete();
       setStoredToken(res.token);
-      setUser(res.user);
+      setUser((prev) => ({
+        ...res.user,
+        notesUnlocked: res.user.notesUnlocked !== undefined ? res.user.notesUnlocked : Boolean(prev?.notesUnlocked),
+      }));
       setShowClaimModal(false);
       setClaimUser('');
       setClaimPass('');
@@ -378,6 +426,7 @@ export default function App() {
   const handleLogout = () => {
     sfx.click();
     disconnectLiveSocket();
+    clearLocalNotesCache(user?.id);
     setShowMobileSettings(false);
     setInArenaMatch(false);
     setStoredToken(null);
@@ -707,7 +756,7 @@ export default function App() {
                   onDailyEconomyUpdated={setDailyEconomy}
                   openCreateSignal={openCreateSignal}
                   onGoalsChanged={setGoals}
-                  onUserUpdated={(u) => setUser(u)}
+                  onUserUpdated={updateUserPreservingPrivate}
                   onNotify={notify}
                   onGoalActionFx={setGoalActionFx}
                   onStartFocus={(g) => setFocusGoal(g)}
@@ -719,7 +768,7 @@ export default function App() {
                   <DojoUpgrades
                     user={user}
                     events={events}
-                    onUserUpdated={setUser}
+                    onUserUpdated={updateUserPreservingPrivate}
                     onRefreshAll={loadSessionData}
                     onNotify={notify}
                   />
@@ -749,6 +798,7 @@ export default function App() {
                     initialAppId={pendingLabApp && pendingLabApp !== '1' && pendingLabApp !== 'true' ? pendingLabApp : null}
                     onClearInitialApp={() => setPendingLabApp(null)}
                     onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
+                    onNotesUnlocked={() => setUser((prev) => (prev ? { ...prev, notesUnlocked: true } : prev))}
                     onNotify={notify}
                     onExitLabs={() => switchTab('home')}
                   />
@@ -1225,7 +1275,7 @@ export default function App() {
                 dailyEconomy={dailyEconomy}
                 onDailyEconomyUpdated={setDailyEconomy}
                 onGoalsChanged={setGoals}
-                onUserUpdated={(u) => setUser(u)}
+                onUserUpdated={updateUserPreservingPrivate}
                 onNotify={notify}
                 onStartFocus={(g) => setFocusGoal(g)}
               />
@@ -1236,7 +1286,7 @@ export default function App() {
                 <DojoUpgrades
                   user={user}
                   events={events}
-                  onUserUpdated={setUser}
+                  onUserUpdated={updateUserPreservingPrivate}
                   onRefreshAll={loadSessionData}
                   onNotify={notify}
                 />
@@ -1266,6 +1316,7 @@ export default function App() {
                   initialAppId={pendingLabApp && pendingLabApp !== '1' && pendingLabApp !== 'true' ? pendingLabApp : null}
                   onClearInitialApp={() => setPendingLabApp(null)}
                   onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
+                  onNotesUnlocked={() => setUser((prev) => (prev ? { ...prev, notesUnlocked: true } : prev))}
                   onNotify={notify}
                   onExitLabs={() => switchTab('goals')}
                 />

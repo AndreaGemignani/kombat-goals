@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
-import { ARCHETYPES } from '../shared/constants.js';
-import { getClanFeed, getLeaderboard } from './gameLogic.js';
+import { getLeaderboard } from './gameLogic.js';
 
 const DEFAULT_PUBLIC_URL = 'https://kombat-goals.onrender.com';
 
@@ -101,53 +100,7 @@ async function buildRankMessage(isPrivate) {
         [makeLaunchButton('🕹 APRI GIOCO', '/', isPrivate)],
         [
           { text: '🔄 AGGIORNA', callback_data: 'cmd_rank' },
-          { text: '📢 FEED CLAN', callback_data: 'cmd_feed' },
-        ],
-      ],
-    },
-  };
-}
-
-async function buildFeedMessage(isPrivate) {
-  const feed = await getClanFeed(null, 6);
-  const lines = [
-    '📢 <b>FEED DEL CLAN — ULTIME IMPRESE</b>',
-    '<i>Obiettivi completati, potenziamenti e downgrade in tempo reale</i>',
-    '',
-  ];
-
-  if (feed.length === 0) {
-    lines.push('Ancora nessuna attività. Completa il tuo primo obiettivo per aprire le danze!');
-  } else {
-    for (const ev of feed) {
-      const arch = ARCHETYPES[ev.archetype] || ARCHETYPES.scorch_wraith;
-      const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
-      const icon = isBad ? '💀' : ev.type === 'upgrade_bought' ? '⚡' : ev.type === 'pvp_win' ? '⚔' : '✅';
-      const delta =
-        ev.points_delta > 0
-          ? ` <b>(+${ev.points_delta} KP)</b>`
-          : ev.points_delta < 0
-            ? ` <b>(${ev.points_delta} KP)</b>`
-            : '';
-      const reacts =
-        ev.respectCount > 0 || ev.shameCount > 0
-          ? `  [🔥${ev.respectCount} | 💀${ev.shameCount}]`
-          : '';
-      lines.push(
-        `${icon} <b>${escapeHtml(ev.displayName)}</b> <i>(${escapeHtml(arch.name)})</i>${delta}\n` +
-          `   ${escapeHtml(ev.title)}${reacts}`
-      );
-    }
-  }
-
-  return {
-    text: lines.join('\n'),
-    reply_markup: {
-      inline_keyboard: [
-        [makeLaunchButton('🕹 APRI GIOCO', '/', isPrivate)],
-        [
-          { text: '🔄 AGGIORNA', callback_data: 'cmd_feed' },
-          { text: '🏆 CLASSIFICA', callback_data: 'cmd_rank' },
+          { text: '📖 REGOLE', callback_data: 'cmd_rules' },
         ],
       ],
     },
@@ -167,7 +120,6 @@ function buildWelcomeMessage(firstName, isPrivate) {
     '<b>Comandi rapidi in chat:</b>',
     '• /play — Apri subito il gioco',
     '• /rank — Classifica live del Clan',
-    '• /feed — Ultime imprese e downgrade',
     '• /sfida — Lancia una sfida PvP Live',
     '• /install — Salva la vera icona neon in Home',
     '• /rules — Regole del torneo',
@@ -181,7 +133,6 @@ function buildWelcomeMessage(firstName, isPrivate) {
         [makeInstallButton('📲 INSTALLA APP UFFICIALE (ICONA HOME)')],
         [
           { text: '🏆 CLASSIFICA', callback_data: 'cmd_rank' },
-          { text: '📢 FEED CLAN', callback_data: 'cmd_feed' },
           { text: '📖 REGOLE', callback_data: 'cmd_rules' },
         ],
       ],
@@ -280,7 +231,6 @@ export async function processTelegramUpdate(update, customFetch = fetch, token =
 
     let reply = null;
     if (data === 'cmd_rank') reply = await buildRankMessage(isPrivate);
-    else if (data === 'cmd_feed') reply = await buildFeedMessage(isPrivate);
     else if (data === 'cmd_rules') reply = buildRulesMessage(isPrivate);
     else if (data === 'cmd_install') reply = buildInstallMessage();
     else if (data === 'cmd_play') reply = buildWelcomeMessage(cq.from?.first_name, isPrivate);
@@ -335,8 +285,6 @@ export async function processTelegramUpdate(update, customFetch = fetch, token =
     }
   } else if (command === '/rank' || command === '/classifica' || command === '/top') {
     reply = await buildRankMessage(isPrivate);
-  } else if (command === '/feed' || command === '/clan' || command === '/log') {
-    reply = await buildFeedMessage(isPrivate);
   } else if (command === '/sfida' || command === '/pvp' || command === '/arena') {
     reply = buildChallengeMessage(msg.from?.first_name, argText, isPrivate);
   } else if (command === '/install' || command === '/app') {
@@ -407,7 +355,6 @@ export async function initTelegramBot() {
       commands: [
         { command: 'play', description: '🕹 Apri KOMBAT GOALS (Mini App)' },
         { command: 'rank', description: '🏆 Classifica live dei guerrieri' },
-        { command: 'feed', description: '📢 Ultime imprese e downgrade del Clan' },
         { command: 'sfida', description: '⚔ Lancia una sfida PvP Live (es. /sfida MK-1234)' },
         { command: 'install', description: '📲 Installa la vera App con icona neon' },
         { command: 'rules', description: '📖 Regole del torneo' },

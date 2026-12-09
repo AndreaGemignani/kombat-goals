@@ -33,6 +33,7 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
   const [mobileSubTab, setMobileSubTab] = useState('stats'); // stats | gear | style | log
   const [previewUpgradeId, setPreviewUpgradeId] = useState(null);
   const [previewSkinId, setPreviewSkinId] = useState(null);
+  const [showDesktopLog, setShowDesktopLog] = useState(false);
   const scrollAreaRef = useRef(null);
 
   useEffect(() => {
@@ -600,42 +601,53 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           {mobileSubTab === 'style' && renderStyleSection(true)}
 
           {mobileSubTab === 'log' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               {events.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: 28, fontSize: '0.74rem', color: '#94a3b8' }}>
+                <div style={{ textAlign: 'center', padding: 18, fontSize: '0.68rem', color: '#94a3b8' }}>
                   {t.chronicleEmpty}
                 </div>
               ) : (
-                events.map((rawEv) => {
+                events.slice(0, 15).map((rawEv) => {
                   const ev = localizeEvent(rawEv);
                   const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
                   const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
+                  const icon = isBad ? '💀' : ev.type === 'upgrade_bought' ? '⚡' : ev.type === 'pvp_win' ? '⚔' : '✓';
                   return (
                     <div
                       key={ev.id}
                       style={{
                         background: '#080412',
-                        borderLeft: `3px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
-                        padding: '8px 10px',
+                        borderLeft: `2px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
+                        padding: '4px 7px',
                         display: 'flex',
+                        alignItems: 'center',
                         justifyContent: 'space-between',
-                        gap: 8,
-                        fontSize: '0.68rem',
+                        gap: 6,
+                        fontSize: '0.62rem',
                       }}
                     >
-                      <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
-                        <div style={{ color: isBad ? '#fda4af' : '#f8fafc', fontWeight: 700 }}>{ev.title}</div>
-                        <div style={{ color: '#94a3b8', fontSize: '0.62rem' }}>{ev.details}</div>
-                      </div>
-                      <div
+                      <span
+                        style={{
+                          color: isBad ? '#fda4af' : '#e2e8f0',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        {icon} {ev.title}
+                      </span>
+                      <span
                         style={{
                           whiteSpace: 'nowrap',
                           flexShrink: 0,
+                          fontSize: '0.58rem',
                           color: ev.points_delta > 0 ? '#39ff14' : ev.points_delta < 0 ? '#ff1e3c' : '#94a3b8',
                         }}
                       >
-                        {ev.points_delta > 0 ? `+${ev.points_delta}` : ev.points_delta < 0 ? `${ev.points_delta}` : 'ARENA'}
-                      </div>
+                        {ev.points_delta > 0 ? `+${ev.points_delta}` : ev.points_delta < 0 ? `${ev.points_delta}` : '⚔'}
+                      </span>
                     </div>
                   );
                 })
@@ -969,48 +981,83 @@ export default function DojoUpgrades({ user, events = [], onUserUpdated, onRefre
           {renderStyleSection(false)}
         </div>
 
-        <div className="arcade-panel" style={{ padding: 16 }}>
-          <div className="font-arcade glow-gold" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
-            {t.chronicleTitle}
-          </div>
-          {events.length === 0 ? (
-            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{t.chronicleEmpty}</div>
-          ) : (
-            <div style={{ maxHeight: 210, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {events.map((rawEv) => {
-                const ev = localizeEvent(rawEv);
-                const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
-                const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
-                return (
-                  <div
-                    key={ev.id}
-                    style={{
-                      background: '#080412',
-                      borderLeft: `3px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
-                      padding: '7px 10px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      fontSize: '0.72rem',
-                    }}
-                  >
-                    <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
-                      <div style={{ color: isBad ? '#fda4af' : '#f8fafc', fontWeight: 700 }}>{ev.title}</div>
-                      <div style={{ color: '#94a3b8', fontSize: '0.66rem' }}>{ev.details}</div>
-                    </div>
+        <div className="arcade-panel" style={{ padding: '10px 14px' }}>
+          <button
+            type="button"
+            onClick={() => {
+              sfx.click();
+              setShowDesktopLog((v) => !v);
+            }}
+            style={{
+              width: '100%',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <span className="font-arcade glow-gold" style={{ fontSize: '0.6rem' }}>
+              🔒 {t.chronicleTitle} ({events.length})
+            </span>
+            <span style={{ fontSize: '0.64rem', color: '#94a3b8' }}>
+              {showDesktopLog ? '▲' : '▼'}
+            </span>
+          </button>
+          {showDesktopLog && (
+            events.length === 0 ? (
+              <div style={{ fontSize: '0.66rem', color: '#94a3b8', marginTop: 8 }}>{t.chronicleEmpty}</div>
+            ) : (
+              <div style={{ maxHeight: 145, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, marginTop: 8 }}>
+                {events.slice(0, 15).map((rawEv) => {
+                  const ev = localizeEvent(rawEv);
+                  const isBad = ev.type === 'downgrade' || ev.type === 'goal_failed';
+                  const isGood = ev.type === 'goal_completed' || ev.type === 'pvp_win' || ev.type === 'upgrade_bought';
+                  const icon = isBad ? '💀' : ev.type === 'upgrade_bought' ? '⚡' : ev.type === 'pvp_win' ? '⚔' : '✓';
+                  return (
                     <div
+                      key={ev.id}
                       style={{
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                        color: ev.points_delta > 0 ? '#39ff14' : ev.points_delta < 0 ? '#ff1e3c' : '#94a3b8',
+                        background: '#080412',
+                        borderLeft: `2px solid ${isBad ? '#ff1e3c' : isGood ? '#39ff14' : '#00f0ff'}`,
+                        padding: '4px 8px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: '0.64rem',
                       }}
                     >
-                      {ev.points_delta > 0 ? `+${ev.points_delta} KP` : ev.points_delta < 0 ? `${ev.points_delta} KP` : 'ARENA'}
+                      <span
+                        style={{
+                          color: isBad ? '#fda4af' : '#e2e8f0',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        {icon} {ev.title}
+                      </span>
+                      <span
+                        style={{
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          fontSize: '0.6rem',
+                          color: ev.points_delta > 0 ? '#39ff14' : ev.points_delta < 0 ? '#ff1e3c' : '#94a3b8',
+                        }}
+                      >
+                        {ev.points_delta > 0 ? `+${ev.points_delta} KP` : ev.points_delta < 0 ? `${ev.points_delta} KP` : '⚔'}
+                      </span>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )
           )}
         </div>
       </div>
