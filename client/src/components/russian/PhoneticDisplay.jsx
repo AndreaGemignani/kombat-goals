@@ -13,11 +13,7 @@ export default function PhoneticDisplay({ ipa, itPhon, displayMode, large = fals
   const [selectedSymbol, setSelectedSymbol] = useState(null);
 
   if (displayMode === 'audio') {
-    return (
-      <div className="ru-phonetic-hidden">
-        🎧 Modalità Solo Audio attiva — affidati all&apos;orecchio (cambia in alto per IPA o Fonetica IT)
-      </div>
-    );
+    return <div className="ru-phonetic-hidden">🎧 Solo Audio — fidati dell&apos;orecchio</div>;
   }
 
   if (displayMode === 'it') {

@@ -19,12 +19,15 @@ import DebriefIpaBlock from './DebriefIpaBlock.jsx';
 import '../../styles/russian.css';
 
 const BLOCKS = [
-  { id: 'hvpt', short: '1. HVPT', label: '1. Suoni HVPT', time: '5m', icon: '👂' },
-  { id: 'chunks', short: '2. CHUNK', label: '2. Chunk SRS', time: '20m', icon: '📚' },
-  { id: 'shadowing', short: '3. SHADOW', label: '3. Shadowing', time: '10m', icon: '🎙' },
-  { id: 'gemini', short: '4. GEMINI', label: '4. Gemini & 4/3/2', time: '20m', icon: '💬' },
-  { id: 'debrief', short: '5. IPA', label: '5. Debrief & IPA', time: '5m', icon: '🔊' },
+  { id: 'hvpt', short: 'HVPT', label: '1. Suoni HVPT', time: '5m', icon: '👂' },
+  { id: 'chunks', short: 'SRS', label: '2. Chunk SRS', time: '20m', icon: '📚' },
+  { id: 'shadowing', short: 'SHAD', label: '3. Shadowing', time: '10m', icon: '🎙' },
+  { id: 'gemini', short: 'LIVE', label: '4. Gemini & 4/3/2', time: '20m', icon: '💬' },
+  { id: 'debrief', short: 'IPA', label: '5. Debrief & IPA', time: '5m', icon: '🔊' },
 ];
+
+const MODE_LABELS = { audio: 'Audio', ipa: 'IPA', it: 'IT' };
+const VOICE_LABELS = { auto: 'M+F', f: 'F', m: 'M' };
 
 export default function RussianBootcamp({
   currentUser,
@@ -45,16 +48,16 @@ export default function RussianBootcamp({
   const [notes, setNotes] = useState(initialState.notes || {});
   const [cloudSynced, setCloudSynced] = useState(false);
   const [creatingMission, setCreatingMission] = useState(false);
+  const [showMobileControls, setShowMobileControls] = useState(false);
 
   const cloudSyncTimerRef = useRef(null);
-  const hydratedCloudRef = useRef(false);
+  const scrollAreaRef = useRef(null);
 
   // Pull cloud progress on mount so phone & PC stay synced automatically
   useEffect(() => {
     let alive = true;
     fetchCloudRussianState().then((cloud) => {
       if (!alive) return;
-      hydratedCloudRef.current = true;
       if (!cloud) return;
       const localSrsCount = Object.keys(initialState.srsStore || {}).length;
       const cloudSrsCount = Object.keys(cloud.srsStore || {}).length;
@@ -79,9 +82,11 @@ export default function RussianBootcamp({
     };
   }, [currentUser?.id]);
 
-  // Stop audio whenever switching day or block
   useEffect(() => {
     stopRussianAudio();
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTop = 0;
+    }
   }, [selectedDay, activeBlock]);
 
   const persistState = (patch) => {
@@ -144,7 +149,7 @@ export default function RussianBootcamp({
       onNotify?.({
         tone: 'green',
         title: '🎯 MISSIONE RUSSO CREATA!',
-        body: `"${res.goal.title}" aggiunta al Quest Log (+${res.goal.reward_points} KP al completamento)!`,
+        body: `"${res.goal.title}" (+${res.goal.reward_points} KP al completamento)!`,
       });
     } catch (err) {
       sfx.downgrade();
@@ -181,10 +186,10 @@ export default function RussianBootcamp({
     if (allFiveDone && !nextBlockId) {
       onNotify?.({
         tone: 'gold',
-        title: `🏆 GIORNO ${selectedDay} RUSSO COMPLETATO!`,
+        title: `🏆 GIORNO ${selectedDay} COMPLETATO!`,
         body: existingDayGoal
-          ? 'Ora riscatta i tuoi +120 KP nella tab Missioni per potenziare il guerriero!'
-          : 'Ottima disciplina! Passa al giorno successivo o aggiungilo come missione KP.',
+          ? 'Riscatta i +120 KP nella tab Quest per potenziare il guerriero!'
+          : 'Ottimo lavoro! Passa al giorno successivo.',
       });
     }
   };
@@ -228,7 +233,7 @@ export default function RussianBootcamp({
   const controlsBar = (
     <div className="ru-controls-grid">
       <div className="ru-ctrl-group">
-        <span className="ru-ctrl-label">MODALITÀ</span>
+        <span className="ru-ctrl-label">TESTO</span>
         <div className="ru-ctrl-seg">
           {[
             ['audio', 'Audio'],
@@ -268,7 +273,7 @@ export default function RussianBootcamp({
       </div>
 
       <div className="ru-ctrl-group">
-        <span className="ru-ctrl-label">⚡ VELOCITÀ</span>
+        <span className="ru-ctrl-label">⚡ SPEED</span>
         <div className="ru-ctrl-seg">
           {[0.75, 0.9, 1.0].map((r) => (
             <button
@@ -300,12 +305,9 @@ export default function RussianBootcamp({
               setActiveBlock(b.id);
             }}
           >
-            <span>
-              {b.icon} {isMobile ? b.short : b.label}
-            </span>
-            <span className="ru-block-time">
-              {b.time} {isDone ? '✓' : ''}
-            </span>
+            <span className="ru-block-tab-icon">{b.icon}</span>
+            <span className="ru-block-tab-lbl">{isMobile ? b.short : b.label}</span>
+            <span className="ru-block-time">{isDone ? '✓' : b.time}</span>
           </button>
         );
       })}
@@ -319,6 +321,7 @@ export default function RussianBootcamp({
           dayObj={dayObj}
           displayMode={displayMode}
           playbackRate={playbackRate}
+          isMobile={isMobile}
           onComplete={() => markBlockComplete('hvpt', 'chunks')}
         />
       )}
@@ -329,6 +332,7 @@ export default function RussianBootcamp({
           voicePref={voicePref}
           playbackRate={playbackRate}
           srsStore={srsStore}
+          isMobile={isMobile}
           onUpdateSrs={handleUpdateSrs}
           onComplete={() => markBlockComplete('chunks', 'shadowing')}
         />
@@ -338,12 +342,14 @@ export default function RussianBootcamp({
           dayObj={dayObj}
           displayMode={displayMode}
           playbackRate={playbackRate}
+          isMobile={isMobile}
           onComplete={() => markBlockComplete('shadowing', 'gemini')}
         />
       )}
       {activeBlock === 'gemini' && (
         <GeminiAndFluencyBlock
           dayObj={dayObj}
+          isMobile={isMobile}
           onComplete={() => markBlockComplete('gemini', 'debrief')}
           onNotify={onNotify}
         />
@@ -352,6 +358,7 @@ export default function RussianBootcamp({
         <DebriefIpaBlock
           dayObj={dayObj}
           notes={notes}
+          isMobile={isMobile}
           onUpdateNote={handleUpdateNote}
           onComplete={() => markBlockComplete('debrief', null)}
         />
@@ -359,7 +366,98 @@ export default function RussianBootcamp({
     </div>
   );
 
-  const missionBannerEl = (
+  // =========================================================================
+  // ULTRA-COMPACT SMARTPHONE LAYOUT (maximizes content space, zero text bloat!)
+  // =========================================================================
+  if (isMobile) {
+    return (
+      <div className="ru-mobile-root">
+        {/* Sticky Slim Top Deck: Day Strip + 1-Line Summary/Controls + 5-Block Tabs */}
+        <div className="ru-mobile-sticky-deck">
+          <div className="ru-mobile-day-strip">
+            {CURRICULUM_DAYS.map((d) => {
+              const dp = progress[`day_${d.day}`] || {};
+              const doneCount = BLOCKS.filter((b) => dp[b.id]).length;
+              const isFull = doneCount === BLOCKS.length;
+              return (
+                <button
+                  key={d.day}
+                  type="button"
+                  className={`ru-day-chip ${d.day === selectedDay ? 'is-active' : ''} ${isFull ? 'is-done' : ''}`}
+                  onClick={() => handleSelectDay(d.day)}
+                >
+                  <span className="font-arcade" style={{ fontSize: '0.44rem' }}>
+                    G{d.day}
+                  </span>
+                  <span className="ru-day-chip-sub">{isFull ? '✓' : `${doneCount}/5`}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ru-mobile-compact-bar">
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="ru-mobile-day-line">
+                <span className="font-arcade glow-cyan" style={{ fontSize: '0.5rem', flexShrink: 0 }}>
+                  G{dayObj.day}
+                </span>
+                <span className="ru-mobile-day-title">{dayObj.title}</span>
+              </div>
+              <div className="ru-mobile-meta-line">
+                <span>
+                  {reviewedCount}/{totalChunks} chunk
+                </span>
+                <span>•</span>
+                <span>{completedDaysCount}/14g</span>
+                {cloudSynced && <span style={{ color: '#00f0ff' }}>• ☁</span>}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`ru-mini-pill ${showMobileControls ? 'is-open' : ''}`}
+                onClick={() => {
+                  sfx.click();
+                  setShowMobileControls((v) => !v);
+                }}
+              >
+                ⚙ {MODE_LABELS[displayMode]}·{VOICE_LABELS[voicePref]}·{playbackRate}×
+              </button>
+              <button
+                type="button"
+                className={`btn-arcade btn-sm ${existingDayGoal ? 'btn-green' : 'btn-gold'}`}
+                style={{ padding: '5px 7px', fontSize: '0.4rem' }}
+                disabled={creatingMission || Boolean(existingDayGoal)}
+                onClick={handleAddDayMission}
+                title="Aggiungi giorno alle Missioni KP"
+              >
+                {existingDayGoal ? '✓ KP' : '+120 KP'}
+              </button>
+            </div>
+          </div>
+
+          {showMobileControls && (
+            <div className="ru-mobile-controls-drawer">
+              <div className="ru-mobile-goal-note">{dayObj.goal}</div>
+              {controlsBar}
+            </div>
+          )}
+
+          <div style={{ padding: '5px 7px 6px' }}>{blockTabsEl}</div>
+        </div>
+
+        <div ref={scrollAreaRef} className="m-scroll-area ru-mobile-scroll">
+          {activeBlockContent}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // DESKTOP LAYOUT (Matches Kombat Goals arcade sidebar + content grid!)
+  // =========================================================================
+  const desktopHeader = (
     <div className="ru-hero-header arcade-panel arcade-panel-cyan">
       <div className="ru-hero-top">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
@@ -385,9 +483,7 @@ export default function RussianBootcamp({
               <span className="pixel-badge" style={{ color: '#39ff14', fontSize: '0.42rem' }}>
                 {reviewedCount}/{totalChunks} CHUNK • {completedDaysCount}/14G
               </span>
-              {cloudSynced && (
-                <span style={{ fontSize: '0.54rem', color: '#00f0ff' }}>☁ SYNC</span>
-              )}
+              {cloudSynced && <span style={{ fontSize: '0.54rem', color: '#00f0ff' }}>☁ SYNC</span>}
             </div>
             <h2 className="font-arcade glow-cyan ru-day-heading">
               G{dayObj.day}: {dayObj.title}
@@ -415,46 +511,6 @@ export default function RussianBootcamp({
     </div>
   );
 
-  // =========================================================================
-  // MOBILE LAYOUT (fits inside 100dvh Kombat Goals shell seamlessly!)
-  // =========================================================================
-  if (isMobile) {
-    return (
-      <div className="ru-mobile-root">
-        {/* Horizontal Day 1-14 Arcade Pill Strip */}
-        <div className="ru-mobile-day-strip">
-          {CURRICULUM_DAYS.map((d) => {
-            const dp = progress[`day_${d.day}`] || {};
-            const doneCount = BLOCKS.filter((b) => dp[b.id]).length;
-            const isFull = doneCount === BLOCKS.length;
-            return (
-              <button
-                key={d.day}
-                type="button"
-                className={`ru-day-chip ${d.day === selectedDay ? 'is-active' : ''} ${isFull ? 'is-done' : ''}`}
-                onClick={() => handleSelectDay(d.day)}
-              >
-                <span className="font-arcade" style={{ fontSize: '0.48rem' }}>
-                  G{d.day}
-                </span>
-                <span style={{ fontSize: '0.52rem', opacity: 0.85 }}>{doneCount}/5</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="m-scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {missionBannerEl}
-          {blockTabsEl}
-          {activeBlockContent}
-        </div>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // DESKTOP LAYOUT (Matches Kombat Goals arcade sidebar + content grid!)
-  // =========================================================================
   return (
     <div className="ru-desktop-grid">
       <aside className="arcade-panel arcade-panel-pink ru-sidebar">
@@ -496,7 +552,10 @@ export default function RussianBootcamp({
                 onClick={() => handleSelectDay(d.day)}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                  <span className="font-arcade" style={{ fontSize: '0.5rem', color: d.day === selectedDay ? '#ffd000' : '#00f0ff' }}>
+                  <span
+                    className="font-arcade"
+                    style={{ fontSize: '0.5rem', color: d.day === selectedDay ? '#ffd000' : '#00f0ff' }}
+                  >
                     GIORNO {d.day}
                   </span>
                   <span style={{ fontSize: '0.6rem', color: isFull ? '#39ff14' : '#94a3b8' }}>
@@ -511,7 +570,7 @@ export default function RussianBootcamp({
       </aside>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-        {missionBannerEl}
+        {desktopHeader}
         {blockTabsEl}
         {activeBlockContent}
       </div>

@@ -4,14 +4,15 @@ import { sfx } from '../../lib/sound.js';
 import { triggerHaptic } from '../../lib/useIsMobile.js';
 
 const ROUNDS = [
-  { label: 'ROUND 1 • 4 MIN', desc: 'Esplora le idee', seconds: 240 },
-  { label: 'ROUND 2 • 3 MIN', desc: 'Più compatto', seconds: 180 },
-  { label: 'ROUND 3 • 2 MIN', desc: 'Massima fluidità!', seconds: 120 },
+  { short: '4 MIN', label: 'ROUND 1 • 4 MIN', desc: 'Esplora idee', seconds: 240 },
+  { short: '3 MIN', label: 'ROUND 2 • 3 MIN', desc: 'Più compatto', seconds: 180 },
+  { short: '2 MIN', label: 'ROUND 3 • 2 MIN', desc: 'Max fluidità!', seconds: 120 },
 ];
 
-export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) {
+export default function GeminiAndFluencyBlock({ dayObj, isMobile = false, onComplete, onNotify }) {
   const [copiedGem, setCopiedGem] = useState(false);
   const [copiedDaily, setCopiedDaily] = useState(false);
+  const [showDailyPrompt, setShowDailyPrompt] = useState(!isMobile);
   const [showGemFull, setShowGemFull] = useState(false);
 
   const [roundIdx, setRoundIdx] = useState(0);
@@ -54,7 +55,7 @@ export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) 
       setTimeout(() => setFlag(false), 2200);
       onNotify?.({ tone: 'cyan', title: '📋 COPIATO!', body: label });
     } catch {
-      onNotify?.({ tone: 'red', title: 'ERRORE', body: 'Seleziona e copia il testo manualmente.' });
+      onNotify?.({ tone: 'red', title: 'ERRORE', body: 'Copia il testo manualmente.' });
     }
   }
 
@@ -63,73 +64,74 @@ export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) 
 
   return (
     <div className="ru-block-panel">
-      <div className="ru-block-head">
-        <div>
-          <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.45rem' }}>
-            BLOCCO 4 • 20 MIN • OUTPUT REALE
-          </span>
-          <h3 className="ru-block-title">Conversazione Gemini Live + Tecnica 4/3/2</h3>
-          <p className="ru-muted">
-            Metti subito in pratica i chunk studiati oggi parlando a voce su{' '}
-            <strong style={{ color: '#fff' }}>Gemini Live</strong>.
-          </p>
-        </div>
-      </div>
-
       {/* 1. Daily Gemini Live Prompt */}
       <div className="ru-card" style={{ borderColor: 'rgba(0, 240, 255, 0.5)' }}>
         <div className="ru-card-head-row">
-          <div>
-            <div className="font-arcade glow-cyan" style={{ fontSize: '0.54rem', marginBottom: 4 }}>
-              💬 1. PROMPT GEMINI LIVE — GIORNO {dayObj.day}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="font-arcade glow-cyan" style={{ fontSize: '0.5rem', marginBottom: 3 }}>
+              💬 1. GEMINI LIVE — GIORNO {dayObj.day}
             </div>
             <p className="ru-muted">
-              Apri il tuo Gem nell&apos;app Gemini, incolla questo prompt e avvia subito <strong>Gemini Live</strong> a
-              voce!
+              Copia, incolla nel tuo Gem e parla a voce su <strong>Gemini Live</strong>!
             </p>
           </div>
-          <button
-            type="button"
-            className="btn-arcade btn-gold btn-sm"
-            onClick={() => copyText(dailyPrompt, setCopiedDaily, `Prompt Giorno ${dayObj.day} pronto da incollare!`)}
-          >
-            {copiedDaily ? '✓ COPIATO!' : `📋 COPIA PROMPT G${dayObj.day}`}
-          </button>
+          <div style={{ display: 'flex', gap: 5, width: isMobile ? '100%' : 'auto' }}>
+            <button
+              type="button"
+              className="btn-arcade btn-gold btn-sm"
+              style={isMobile ? { flex: 1 } : undefined}
+              onClick={() => copyText(dailyPrompt, setCopiedDaily, `Prompt Giorno ${dayObj.day} copiato!`)}
+            >
+              {copiedDaily ? '✓ COPIATO!' : `📋 COPIA PROMPT G${dayObj.day}`}
+            </button>
+            <button
+              type="button"
+              className="btn-arcade btn-sm"
+              style={{ padding: '6px 8px' }}
+              onClick={() => {
+                sfx.click();
+                setShowDailyPrompt((v) => !v);
+              }}
+            >
+              {showDailyPrompt ? '▲' : '👁'}
+            </button>
+          </div>
         </div>
-        <pre className="ru-prompt-pre">{dailyPrompt}</pre>
+        {showDailyPrompt && <pre className="ru-prompt-pre">{dailyPrompt}</pre>}
       </div>
 
       {/* 2. One-Time Gem Setup */}
       <div className="ru-card">
-        <div className="ru-card-head-row">
-          <div>
-            <div className="font-arcade glow-gold" style={{ fontSize: '0.52rem', marginBottom: 4 }}>
-              ✦ SETUP UNA TANTUM: GEM &ldquo;TUTOR RUSSO A1&rdquo;
+        <div className="ru-card-head-row" style={{ marginBottom: showGemFull ? 8 : 0 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="font-arcade glow-gold" style={{ fontSize: '0.48rem', marginBottom: 3 }}>
+              ✦ GEM &ldquo;TUTOR RUSSO A1&rdquo; (UNA TANTUM)
             </div>
             <p className="ru-muted">
-              Solo il Giorno 1 su <strong>gemini.google.com → Esplora Gem → Nuovo Gem</strong>: mantiene ritmo lento,
-              frasi corte e correzione audio-nativa.
+              Su <strong>gemini.google.com → Nuovo Gem</strong> (solo Giorno 1).
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn-arcade btn-sm"
-              onClick={() => {
-                sfx.click();
-                setShowGemFull((v) => !v);
-              }}
-            >
-              {showGemFull ? 'NASCONDI' : 'MOSTRA'}
-            </button>
+          <div style={{ display: 'flex', gap: 5, width: isMobile ? '100%' : 'auto' }}>
             <button
               type="button"
               className="btn-arcade btn-pink btn-sm"
+              style={isMobile ? { flex: 1 } : undefined}
               onClick={() =>
                 copyText(GEMINI_GEM_INSTRUCTION, setCopiedGem, 'Istruzioni Gem "Tutor Russo A1" copiate!')
               }
             >
               {copiedGem ? '✓ COPIATE!' : '📋 COPIA GEM'}
+            </button>
+            <button
+              type="button"
+              className="btn-arcade btn-sm"
+              style={{ padding: '6px 8px' }}
+              onClick={() => {
+                sfx.click();
+                setShowGemFull((v) => !v);
+              }}
+            >
+              {showGemFull ? '▲' : '👁'}
             </button>
           </div>
         </div>
@@ -138,16 +140,12 @@ export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) 
 
       {/* 3. Paul Nation 4/3/2 Fluency Timer */}
       <div className="ru-card" style={{ borderColor: 'rgba(255, 208, 0, 0.5)' }}>
-        <div className="font-arcade glow-gold" style={{ fontSize: '0.54rem', marginBottom: 4 }}>
-          ⏱ 2. ALLENAMENTO FLUIDITÀ 4/3/2 (PAUL NATION)
+        <div className="font-arcade glow-gold" style={{ fontSize: '0.5rem', marginBottom: 5 }}>
+          ⏱ 2. FLUIDITÀ 4 / 3 / 2
         </div>
-        <p className="ru-muted" style={{ marginBottom: 10 }}>
-          Parla ad alta voce in russo per 4 min, ripeti lo stesso discorso in 3 min, poi in 2 min (Giorni 1–3: puoi
-          fare 1m → 45s → 30s).
-        </p>
 
-        <div className="ru-tip-box" style={{ marginBottom: 10 }}>
-          <strong>Tema di oggi:</strong> {dayObj.fluencyPrompt}
+        <div className="ru-tip-box" style={{ marginBottom: 8 }}>
+          <strong>Tema:</strong> {dayObj.fluencyPrompt}
         </div>
 
         <div className="ru-round-pills">
@@ -156,11 +154,13 @@ export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) 
               key={r.label}
               type="button"
               className={`m-seg-btn ${roundIdx === idx ? 'active-gold' : ''}`}
-              style={{ padding: '7px 6px', fontSize: '0.44rem' }}
+              style={{ padding: '6px 4px', fontSize: '0.44rem' }}
               onClick={() => selectRound(idx)}
             >
-              <div>{r.label}</div>
-              <div style={{ fontSize: '0.54rem', opacity: 0.85, fontFamily: 'var(--font-pixel)' }}>{r.desc}</div>
+              <div>{isMobile ? r.short : r.label}</div>
+              {!isMobile && (
+                <div style={{ fontSize: '0.54rem', opacity: 0.85, fontFamily: 'var(--font-pixel)' }}>{r.desc}</div>
+              )}
             </button>
           ))}
         </div>
@@ -189,8 +189,8 @@ export default function GeminiAndFluencyBlock({ dayObj, onComplete, onNotify }) 
       </div>
 
       <div className="ru-block-footer">
-        <button type="button" className="btn-arcade btn-green" onClick={onComplete}>
-          ✓ COMPLETA BLOCCO 4 → DEBRIEF &amp; IPA
+        <button type="button" className="btn-arcade btn-green btn-sm" onClick={onComplete}>
+          ✓ FATTO → DEBRIEF &amp; IPA
         </button>
       </div>
     </div>

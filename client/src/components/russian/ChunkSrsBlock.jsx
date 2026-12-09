@@ -12,6 +12,7 @@ export default function ChunkSrsBlock({
   voicePref,
   playbackRate,
   srsStore,
+  isMobile = false,
   onUpdateSrs,
   onComplete,
 }) {
@@ -75,38 +76,42 @@ export default function ChunkSrsBlock({
   return (
     <div className="ru-block-panel">
       <div className="ru-block-head">
-        <div>
-          <span className="pixel-badge" style={{ color: '#ffd000', fontSize: '0.45rem' }}>
-            BLOCCO 2 • 20 MIN • RICHIAMO ATTIVO + SRS
-          </span>
-          <h3 className="ru-block-title">Chunk ad alta frequenza — Giorno {dayObj.day}</h3>
-          <p className="ru-muted">
-            Testing Effect: prima di premere &ldquo;Rivela&rdquo;, prova SEMPRE a dirlo{' '}
-            <strong style={{ color: '#fff' }}>ad alta voce</strong>!
-          </p>
-        </div>
+        {!isMobile && (
+          <div>
+            <span className="pixel-badge" style={{ color: '#ffd000', fontSize: '0.45rem' }}>
+              BLOCCO 2 • 20 MIN • RICHIAMO ATTIVO + SRS
+            </span>
+            <h3 className="ru-block-title">Chunk — Giorno {dayObj.day}</h3>
+            <p className="ru-muted">
+              Prima di premere &ldquo;Rivela&rdquo;, prova SEMPRE a dirlo <strong style={{ color: '#fff' }}>ad alta voce</strong>!
+            </p>
+          </div>
+        )}
 
-        <div className="ru-seg-row">
+        <div className="ru-seg-row" style={isMobile ? { width: '100%' } : undefined}>
           <button
             type="button"
             className={`m-seg-btn ${tab === 'today' ? 'active-gold' : ''}`}
+            style={isMobile ? { flex: 1 } : undefined}
             onClick={() => switchTab('today')}
           >
-            📚 OGGI ({todayCards.length})
+            OGGI ({todayCards.length})
           </button>
           <button
             type="button"
             className={`m-seg-btn ${tab === 'review' ? 'active-pink' : ''}`}
+            style={isMobile ? { flex: 1 } : undefined}
             onClick={() => switchTab('review')}
           >
-            🔁 SRS ({dueReviewCards.length})
+            SRS ({dueReviewCards.length})
           </button>
           <button
             type="button"
             className={`m-seg-btn ${tab === 'list' ? 'active-cyan' : ''}`}
+            style={isMobile ? { flex: 1 } : undefined}
             onClick={() => switchTab('list')}
           >
-            📋 ELENCO
+            LISTA
           </button>
         </div>
       </div>
@@ -116,13 +121,13 @@ export default function ChunkSrsBlock({
           {todayCards.map((c, idx) => (
             <div key={c.id} className="ru-card ru-chunk-row">
               <div className="ru-chunk-main">
-                <span className="font-arcade glow-gold" style={{ fontSize: '0.52rem', flexShrink: 0 }}>
+                <span className="font-arcade glow-gold" style={{ fontSize: '0.46rem', flexShrink: 0, marginTop: 2 }}>
                   #{idx + 1}
                 </span>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="ru-chunk-it">{c.it}</div>
                   <PhoneticDisplay ipa={c.ipa} itPhon={c.itPhon} displayMode={displayMode} />
-                  <div className="ru-chunk-pattern">Schema: {c.pattern}</div>
+                  {!isMobile && <div className="ru-chunk-pattern">Schema: {c.pattern}</div>}
                 </div>
               </div>
               <div className="ru-voice-row" style={{ flexShrink: 0 }}>
@@ -146,13 +151,13 @@ export default function ChunkSrsBlock({
         </div>
       ) : sessionDone || !currentCard ? (
         <div className="ru-card ru-empty-done">
-          <div className="font-arcade glow-green" style={{ fontSize: '0.78rem', marginBottom: 8 }}>
-            ✓ SESSIONE COMPLETATA!
+          <div className="font-arcade glow-green" style={{ fontSize: '0.72rem', marginBottom: 6 }}>
+            ✓ MAZZO COMPLETATO!
           </div>
-          <p className="ru-muted" style={{ maxWidth: 420, margin: '0 auto 14px' }}>
+          <p className="ru-muted" style={{ maxWidth: 380, margin: '0 auto 12px' }}>
             {tab === 'today'
-              ? 'Hai passato tutti i chunk di oggi! Puoi ripetere il mazzo oppure passare allo Shadowing.'
-              : `Nessuna carta in scadenza fino al Giorno ${dayObj.day}! Ottimo ritmo.`}
+              ? 'Tutti i chunk di oggi fatti! Ripeti o passa allo Shadowing.'
+              : `Nessuna carta in scadenza fino al Giorno ${dayObj.day}!`}
           </p>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
@@ -165,49 +170,51 @@ export default function ChunkSrsBlock({
                 setSessionDone(false);
               }}
             >
-              ↻ RIPETI MAZZO
+              ↻ RIPETI
             </button>
             <button type="button" className="btn-arcade btn-green btn-sm" onClick={onComplete}>
-              PASSA A SHADOWING →
+              SHADOWING →
             </button>
           </div>
         </div>
       ) : (
         <div className="ru-card ru-flashcard">
           <div className="ru-flashcard-meta">
-            <span className="font-arcade glow-cyan" style={{ fontSize: '0.48rem' }}>
-              CARTA {cardIndex + 1} / {activeDeck.length}
+            <span className="font-arcade glow-cyan" style={{ fontSize: '0.46rem' }}>
+              {cardIndex + 1}/{activeDeck.length}
               {tab === 'review' ? ` • G${currentCard.day}` : ''}
             </span>
-            <span className="pixel-badge" style={{ color: '#c084fc', fontSize: '0.44rem' }}>
+            <span className="pixel-badge" style={{ color: '#c084fc', fontSize: '0.4rem', padding: '2px 5px' }}>
               {currentCard.pattern}
             </span>
           </div>
 
           <div className="ru-flashcard-front">
-            <div className="ru-muted" style={{ fontSize: '0.7rem', marginBottom: 6 }}>
-              Come lo diresti in russo ad alta voce?
+            <div className="ru-muted" style={{ fontSize: '0.64rem', marginBottom: 4 }}>
+              🗣 Dillo in russo ad alta voce:
             </div>
             <div className="ru-flashcard-it">{currentCard.it}</div>
             {!revealed && (
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 14 }}>
+              <div className="ru-reveal-actions">
+                <button
+                  type="button"
+                  className="btn-arcade btn-gold"
+                  style={{ flex: 1.4 }}
+                  onClick={() => handleRevealAndPlay(currentCard)}
+                >
+                  👁 RIVELA &amp; ASCOLTA
+                </button>
                 <button
                   type="button"
                   className="btn-arcade btn-sm"
+                  style={{ flex: 0.7 }}
                   onClick={() =>
                     playRussianAudio(chunkAudioPath(currentCard.id, voicePref), playbackRate, currentCard.ru).catch(
                       () => {}
                     )
                   }
                 >
-                  🔊 AIUTO AUDIO
-                </button>
-                <button
-                  type="button"
-                  className="btn-arcade btn-gold"
-                  onClick={() => handleRevealAndPlay(currentCard)}
-                >
-                  👁 RIVELA &amp; ASCOLTA
+                  🔊 AUDIO
                 </button>
               </div>
             )}
@@ -222,7 +229,7 @@ export default function ChunkSrsBlock({
                 large
               />
 
-              <div className="ru-voice-row" style={{ justifyContent: 'center', margin: '10px 0' }}>
+              <div className="ru-voice-row" style={{ justifyContent: 'center', margin: '8px 0' }}>
                 <button
                   type="button"
                   className="ru-audio-btn"
@@ -230,7 +237,7 @@ export default function ChunkSrsBlock({
                     playRussianAudio(chunkAudioPath(currentCard.id, 'f'), playbackRate, currentCard.ru).catch(() => {})
                   }
                 >
-                  🔊 Svetlana (F)
+                  {isMobile ? '🔊 F' : '🔊 Svetlana (F)'}
                 </button>
                 <button
                   type="button"
@@ -239,7 +246,7 @@ export default function ChunkSrsBlock({
                     playRussianAudio(chunkAudioPath(currentCard.id, 'm'), playbackRate, currentCard.ru).catch(() => {})
                   }
                 >
-                  🔊 Dmitry (M)
+                  {isMobile ? '🔊 M' : '🔊 Dmitry (M)'}
                 </button>
                 <button
                   type="button"
@@ -255,25 +262,22 @@ export default function ChunkSrsBlock({
 
               <div className="ru-tip-box">✦ {currentCard.tip}</div>
 
-              <div style={{ fontSize: '0.7rem', color: '#cbd5e1', textAlign: 'center', margin: '10px 0 8px' }}>
-                Ripetilo 2 volte ad alta voce, poi valuta quanto ti è venuto naturale:
-              </div>
-              <div className="ru-srs-grid">
+              <div className="ru-srs-grid" style={{ marginTop: 9 }}>
                 <button type="button" className="ru-srs-btn is-again" onClick={() => handleRate(1)}>
-                  <strong>DI NUOVO</strong>
-                  <span>Tra 10m</span>
+                  <strong>{isMobile ? 'NO' : 'DI NUOVO'}</strong>
+                  <span>10m</span>
                 </button>
                 <button type="button" className="ru-srs-btn is-hard" onClick={() => handleRate(2)}>
-                  <strong>DIFFICILE</strong>
+                  <strong>{isMobile ? 'DURO' : 'DIFFICILE'}</strong>
                   <span>6–12h</span>
                 </button>
                 <button type="button" className="ru-srs-btn is-good" onClick={() => handleRate(3)}>
                   <strong>BENE</strong>
-                  <span>Domani</span>
+                  <span>1g</span>
                 </button>
                 <button type="button" className="ru-srs-btn is-easy" onClick={() => handleRate(4)}>
-                  <strong>FACILE</strong>
-                  <span>2+ giorni</span>
+                  <strong>{isMobile ? 'EASY' : 'FACILE'}</strong>
+                  <span>2g+</span>
                 </button>
               </div>
             </div>
@@ -282,8 +286,8 @@ export default function ChunkSrsBlock({
       )}
 
       <div className="ru-block-footer">
-        <button type="button" className="btn-arcade btn-green" onClick={onComplete}>
-          ✓ COMPLETA BLOCCO 2 → SHADOWING
+        <button type="button" className="btn-arcade btn-green btn-sm" onClick={onComplete}>
+          ✓ FATTO → SHADOWING
         </button>
       </div>
     </div>

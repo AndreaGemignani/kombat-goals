@@ -3,7 +3,7 @@ import { sfx } from '../../lib/sound.js';
 import { dialogueLineAudioPath, playRussianAudio, stopRussianAudio } from './russianAudio.js';
 import PhoneticDisplay from './PhoneticDisplay.jsx';
 
-export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onComplete }) {
+export default function ShadowingBlock({ dayObj, displayMode, playbackRate, isMobile = false, onComplete }) {
   const [selectedDlgIdx, setSelectedDlgIdx] = useState(0);
   const [activeLineIdx, setActiveLineIdx] = useState(-1);
   const [isPlayingAll, setIsPlayingAll] = useState(false);
@@ -108,7 +108,7 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
       mr.start();
       setIsRecording(true);
     } catch {
-      setMicError('Microfono non accessibile o permesso negato nel browser.');
+      setMicError('Microfono non accessibile o permesso negato.');
     }
   }
 
@@ -122,23 +122,25 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
   return (
     <div className="ru-block-panel">
       <div className="ru-block-head">
-        <div>
-          <span className="pixel-badge" style={{ color: '#ff2a85', fontSize: '0.45rem' }}>
-            BLOCCO 3 • 10 MIN • SHADOWING
-          </span>
-          <h3 className="ru-block-title">Palestra di Shadowing — Giorno {dayObj.day}</h3>
-          <p className="ru-muted">
-            Ascolta il dialogo una volta, poi ripeti <strong style={{ color: '#fff' }}>ad alta voce</strong> subito
-            dopo ogni battuta imitando ritmo e intonazione.
-          </p>
-        </div>
+        {!isMobile && (
+          <div>
+            <span className="pixel-badge" style={{ color: '#ff2a85', fontSize: '0.45rem' }}>
+              BLOCCO 3 • 10 MIN • SHADOWING
+            </span>
+            <h3 className="ru-block-title">Shadowing — Giorno {dayObj.day}</h3>
+            <p className="ru-muted">
+              Ascolta il dialogo, poi ripeti <strong style={{ color: '#fff' }}>ad alta voce</strong> subito dopo ogni battuta.
+            </p>
+          </div>
+        )}
 
-        <div className="ru-seg-row">
+        <div className="ru-seg-row" style={isMobile ? { width: '100%' } : undefined}>
           {dayObj.dialogues.map((d, idx) => (
             <button
               key={d.id}
               type="button"
               className={`m-seg-btn ${selectedDlgIdx === idx ? 'active-pink' : ''}`}
+              style={isMobile ? { flex: 1 } : undefined}
               onClick={() => {
                 sfx.click();
                 setSelectedDlgIdx(idx);
@@ -151,25 +153,59 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
       </div>
 
       <div className="ru-card">
-        <div style={{ fontWeight: 700, color: '#ffd000', fontSize: '0.86rem', marginBottom: 3 }}>{dlg.title}</div>
-        <div className="ru-muted" style={{ marginBottom: 10 }}>
+        <div style={{ fontWeight: 700, color: '#ffd000', fontSize: isMobile ? '0.78rem' : '0.86rem', marginBottom: 2 }}>
+          {dlg.title}
+        </div>
+        <div className="ru-muted" style={{ marginBottom: 8 }}>
           {dlg.context}
         </div>
 
         <div className="ru-shadow-toolbar">
-          {!isPlayingAll ? (
-            <button type="button" className="btn-arcade btn-gold btn-sm" onClick={playFullDialogue}>
-              ▶ RIPRODUCI DIALOGO ({playbackRate}×)
-            </button>
-          ) : (
-            <button type="button" className="btn-arcade btn-red btn-sm" onClick={stopAllPlayback}>
-              ■ FERMA
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 6, width: isMobile ? '100%' : 'auto' }}>
+            {!isPlayingAll ? (
+              <button
+                type="button"
+                className="btn-arcade btn-gold btn-sm"
+                style={isMobile ? { flex: 1.3 } : undefined}
+                onClick={playFullDialogue}
+              >
+                ▶ PLAY ({playbackRate}×)
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-arcade btn-red btn-sm"
+                style={isMobile ? { flex: 1.3 } : undefined}
+                onClick={stopAllPlayback}
+              >
+                ■ STOP
+              </button>
+            )}
 
-          <label className="ru-pause-control">
+            {!isRecording ? (
+              <button
+                type="button"
+                className="btn-arcade btn-sm"
+                style={isMobile ? { flex: 0.9 } : undefined}
+                onClick={startRecording}
+              >
+                🎙 REC
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-arcade btn-red btn-sm"
+                style={isMobile ? { flex: 0.9 } : undefined}
+                onClick={stopRecording}
+              >
+                ⏹ STOP
+              </button>
+            )}
+          </div>
+
+          <label className="ru-pause-control" style={isMobile ? { width: '100%' } : undefined}>
             <span>
-              Pausa tra battute: <strong style={{ color: '#00f0ff' }}>{(pauseMs / 1000).toFixed(1)}s</strong>
+              Pausa: <strong style={{ color: '#00f0ff' }}>{(pauseMs / 1000).toFixed(1)}s</strong>
             </span>
             <input
               type="range"
@@ -181,22 +217,9 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
             />
           </label>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {!isRecording ? (
-              <button type="button" className="btn-arcade btn-sm" onClick={startRecording}>
-                🎙 REGISTRA VOCE
-              </button>
-            ) : (
-              <button type="button" className="btn-arcade btn-red btn-sm" onClick={stopRecording}>
-                ⏹ STOP REC
-              </button>
-            )}
-            {recordedUrl && <audio controls src={recordedUrl} className="ru-mini-recorder" />}
-          </div>
+          {recordedUrl && <audio controls src={recordedUrl} className="ru-mini-recorder" />}
         </div>
-        {micError && (
-          <div style={{ marginTop: 8, fontSize: '0.68rem', color: '#fda4af' }}>⚠ {micError}</div>
-        )}
+        {micError && <div style={{ marginTop: 6, fontSize: '0.66rem', color: '#fda4af' }}>⚠ {micError}</div>}
       </div>
 
       <div className="ru-dialogue-lines">
@@ -207,16 +230,14 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
           return (
             <div
               key={idx}
-              className={`ru-card ru-dialogue-line ${isActive ? 'is-active' : ''} ${
-                isSpeakerA ? 'is-a' : 'is-b'
-              }`}
+              className={`ru-card ru-dialogue-line ${isActive ? 'is-active' : ''} ${isSpeakerA ? 'is-a' : 'is-b'}`}
             >
               <div className="ru-dialogue-top">
                 <span
                   className="pixel-badge"
-                  style={{ color: isSpeakerA ? '#00f0ff' : '#ff2a85', fontSize: '0.44rem' }}
+                  style={{ color: isSpeakerA ? '#00f0ff' : '#ff2a85', fontSize: '0.42rem', padding: '2px 5px' }}
                 >
-                  {isSpeakerA ? 'DMITRY (A)' : 'SVETLANA (B)'}
+                  {isSpeakerA ? 'DMITRY' : 'SVETLANA'}
                 </span>
                 <div className="ru-voice-row">
                   <button
@@ -230,14 +251,14 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
                       );
                     }}
                   >
-                    🔊 Ascolta
+                    🔊
                   </button>
                   <button
                     type="button"
                     className={`ru-audio-btn ${isLooping ? 'is-loop' : 'is-alt'}`}
                     onClick={() => toggleLoopLine(idx)}
                   >
-                    🔁 {isLooping ? 'Stop' : 'Loop'}
+                    🔁{isLooping ? ' ON' : ''}
                   </button>
                 </div>
               </div>
@@ -250,8 +271,8 @@ export default function ShadowingBlock({ dayObj, displayMode, playbackRate, onCo
       </div>
 
       <div className="ru-block-footer">
-        <button type="button" className="btn-arcade btn-green" onClick={onComplete}>
-          ✓ COMPLETA BLOCCO 3 → GEMINI LIVE &amp; 4/3/2
+        <button type="button" className="btn-arcade btn-green btn-sm" onClick={onComplete}>
+          ✓ FATTO → GEMINI LIVE
         </button>
       </div>
     </div>

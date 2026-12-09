@@ -5,7 +5,7 @@ import { triggerHaptic } from '../../lib/useIsMobile.js';
 import { hvptAudioPath, playRussianAudio } from './russianAudio.js';
 import PhoneticDisplay from './PhoneticDisplay.jsx';
 
-export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplete }) {
+export default function HvptBlock({ dayObj, displayMode, playbackRate, isMobile = false, onComplete }) {
   const group = HVPT_GROUPS.find((g) => g.id === dayObj.hvptGroupId) || HVPT_GROUPS[0];
   const [mode, setMode] = useState('explore'); // explore | quiz
   const [quizItem, setQuizItem] = useState(null);
@@ -42,12 +42,14 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
   return (
     <div className="ru-block-panel">
       <div className="ru-block-head">
-        <div>
-          <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.45rem' }}>
-            BLOCCO 1 • 5 MIN • HVPT
-          </span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          {!isMobile && (
+            <span className="pixel-badge" style={{ color: '#00f0ff', fontSize: '0.45rem' }}>
+              BLOCCO 1 • 5 MIN • HVPT
+            </span>
+          )}
           <h3 className="ru-block-title">{group.title}</h3>
-          <p className="ru-muted">{group.goal}</p>
+          {!isMobile && <p className="ru-muted">{group.goal}</p>}
         </div>
 
         <div className="ru-seg-row">
@@ -70,7 +72,7 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
               if (!quizItem) startQuizRound();
             }}
           >
-            👂 QUIZ ORECCHIO
+            👂 QUIZ
           </button>
         </div>
       </div>
@@ -94,7 +96,7 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
                             playRussianAudio(hvptAudioPath(pair.id, side, 'f'), playbackRate, item.ru).catch(() => {})
                           }
                         >
-                          🔊 Svetlana (F)
+                          {isMobile ? '🔊 F' : '🔊 Svetlana (F)'}
                         </button>
                         <button
                           type="button"
@@ -103,7 +105,7 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
                             playRussianAudio(hvptAudioPath(pair.id, side, 'm'), playbackRate, item.ru).catch(() => {})
                           }
                         >
-                          🔊 Dmitry (M)
+                          {isMobile ? '🔊 M' : '🔊 Dmitry (M)'}
                         </button>
                       </div>
                     </div>
@@ -118,13 +120,13 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
         <div className="ru-card ru-quiz-card">
           <div className="ru-quiz-topbar">
             <span>
-              Precisione orecchio:{' '}
+              Precisione:{' '}
               <strong className="glow-green">
                 {stats.total > 0 ? `${Math.round((stats.correct / stats.total) * 100)}%` : '—'}
               </strong>{' '}
               ({stats.correct}/{stats.total})
             </span>
-            <span className="ru-muted">Voce casuale (Svetlana / Dmitry)</span>
+            <span className="ru-muted">{isMobile ? 'F/M random' : 'Voce casuale (Svetlana / Dmitry)'}</span>
           </div>
 
           {quizItem && (
@@ -132,7 +134,7 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
               <button
                 type="button"
                 className="btn-arcade btn-gold"
-                style={{ width: '100%', maxWidth: 340 }}
+                style={{ width: '100%', maxWidth: 320 }}
                 onClick={() =>
                   playRussianAudio(
                     hvptAudioPath(quizItem.pair.id, quizItem.side, quizItem.voice),
@@ -141,12 +143,8 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
                   ).catch(() => {})
                 }
               >
-                🔊 RIASCOLTA ({quizItem.voice === 'f' ? 'SVETLANA' : 'DMITRY'})
+                🔊 ASCOLTA ({quizItem.voice === 'f' ? 'F' : 'M'})
               </button>
-
-              <p className="ru-muted" style={{ margin: '4px 0' }}>
-                Quale delle due parole hai sentito?
-              </p>
 
               <div className="ru-quiz-choices">
                 {['a', 'b'].map((side) => {
@@ -172,10 +170,10 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
               {quizFeedback && (
                 <div className={`ru-feedback ${quizFeedback.isCorrect ? 'is-ok' : 'is-err'}`}>
                   {quizFeedback.isCorrect ? (
-                    <>✓ Esatto! Ripetila ad alta voce 2 volte.</>
+                    <>✓ Esatto! Ripetila 2 volte ad alta voce.</>
                   ) : (
                     <>
-                      ✕ Era &ldquo;{quizItem.pair[quizItem.side].meaning}&rdquo; (
+                      ✕ Era <strong>{quizItem.pair[quizItem.side].meaning}</strong> (
                       {displayMode === 'it'
                         ? quizItem.pair[quizItem.side].itPhon
                         : quizItem.pair[quizItem.side].ipa}
@@ -186,7 +184,7 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
               )}
 
               <button type="button" className="btn-arcade btn-sm" onClick={startQuizRound}>
-                🔀 PROSSIMA COPPIA
+                🔀 PROSSIMA
               </button>
             </div>
           )}
@@ -194,8 +192,8 @@ export default function HvptBlock({ dayObj, displayMode, playbackRate, onComplet
       )}
 
       <div className="ru-block-footer">
-        <button type="button" className="btn-arcade btn-green" onClick={onComplete}>
-          ✓ COMPLETA BLOCCO 1 → CHUNK SRS
+        <button type="button" className="btn-arcade btn-green btn-sm" onClick={onComplete}>
+          ✓ FATTO → CHUNK SRS
         </button>
       </div>
     </div>
