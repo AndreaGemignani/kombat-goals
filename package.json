@@ -12,6 +12,7 @@
     "test": "node tests/api-and-logic.test.js"
   },
   "dependencies": {
+    "@andresaya/edge-tts": "^1.9.1",
     "express": "^5.1.0",
     "pg": "^8.23.1",
     "react": "^19.1.0",

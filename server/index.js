@@ -10,6 +10,7 @@ import { runMaintenanceTick } from './gameLogic.js';
 import { router as apiRouter } from './routes.js';
 import { attachPvpServer } from './pvpServer.js';
 import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
+import { attachRussianAudioRoute } from './russianAudio.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -81,6 +82,7 @@ export async function createAppServer() {
   // Soft rate-limit API endpoints (allows bursts of 240 req/min per IP while stopping floods)
   app.use('/api', createRateLimiter({ windowMs: 60000, max: 240 }));
   app.use('/api', apiRouter);
+  attachRussianAudioRoute(app);
   attachTelegramBotRoutes(app);
 
   // Express error boundary so unexpected middleware errors never crash the server
@@ -148,7 +150,7 @@ export async function createAppServer() {
       })
     );
 
-    app.get(/^(?!\/api|\/ws).*/, (req, res) => {
+    app.get(/^(?!\/api|\/ws|\/audio).*/, (req, res) => {
       if (!rawIndexHtml) {
         return res.sendFile(indexHtmlPath);
       }

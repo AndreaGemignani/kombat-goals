@@ -665,6 +665,51 @@ router.get('/players/:id', async (req, res) => {
   }
 });
 
+// ============================================================================
+// RUSSIAN ORAL 14-DAY BOOTCAMP — CLOUD PROGRESS & SRS SYNC
+// ============================================================================
+router.get('/russian/state', requireAuth, async (req, res) => {
+  try {
+    const row = await db.get('SELECT russian_state_json FROM users WHERE id = ?', [req.userId]);
+    let state = {};
+    try {
+      state = JSON.parse(row?.russian_state_json || '{}') || {};
+    } catch {
+      state = {};
+    }
+    res.json({ state });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/russian/state', requireAuth, async (req, res) => {
+  try {
+    const incoming = req.body?.state;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      return res.status(400).json({ error: 'Stato corso russo non valido.' });
+    }
+    const clean = {
+      selectedDay: Math.max(1, Math.min(14, Math.floor(Number(incoming.selectedDay) || 1))),
+      displayMode: ['audio', 'ipa', 'it'].includes(incoming.displayMode) ? incoming.displayMode : 'ipa',
+      voicePref: ['auto', 'f', 'm'].includes(incoming.voicePref) ? incoming.voicePref : 'auto',
+      playbackRate: [0.75, 0.9, 1.0].includes(Number(incoming.playbackRate)) ? Number(incoming.playbackRate) : 0.9,
+      srsStore: incoming.srsStore && typeof incoming.srsStore === 'object' ? incoming.srsStore : {},
+      progress: incoming.progress && typeof incoming.progress === 'object' ? incoming.progress : {},
+      notes: incoming.notes && typeof incoming.notes === 'object' ? incoming.notes : {},
+      updatedAt: new Date().toISOString(),
+    };
+    const serialized = JSON.stringify(clean);
+    if (serialized.length > 131072) {
+      return res.status(400).json({ error: 'Dati del corso troppo grandi.' });
+    }
+    await db.run('UPDATE users SET russian_state_json = ? WHERE id = ?', [serialized, req.userId]);
+    res.json({ ok: true, state: clean });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Record offline (vs CPU / Local 2P) match result — NEVER inflates real Live PvP rank!
 router.post('/matches', requireAuth, async (req, res) => {
   try {

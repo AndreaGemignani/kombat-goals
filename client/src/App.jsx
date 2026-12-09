@@ -30,6 +30,7 @@ import FighterPreview from './game/FighterPreview.jsx';
 const DojoUpgrades = lazy(() => import('./components/DojoUpgrades.jsx'));
 const Leaderboard = lazy(() => import('./components/Leaderboard.jsx'));
 const ArenaPvP = lazy(() => import('./components/ArenaPvP.jsx'));
+const RussianBootcamp = lazy(() => import('./components/russian/RussianBootcamp.jsx'));
 const FocusModeModal = lazy(() => import('./components/FocusModeModal.jsx'));
 const FirstWinWizard = lazy(() => import('./components/FirstWinWizard.jsx'));
 const RulesModal = lazy(() => import('./components/RulesModal.jsx'));
@@ -723,6 +724,15 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'russian' && (
+                  <RussianBootcamp
+                    currentUser={user}
+                    goals={goals}
+                    onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
+                    onNotify={notify}
+                  />
+                )}
+
                 {activeTab === 'leaderboard' && (
                   <Leaderboard
                     currentUser={user}
@@ -736,9 +746,9 @@ export default function App() {
               </Suspense>
             </main>
 
-            {/* 5-Tab Native Game Bottom Dock */}
+            {/* 6-Tab Native Game Bottom Dock */}
             {!inArenaMatch && (
-              <nav className="m-bottom-dock m-dock-5">
+              <nav className="m-bottom-dock m-dock-6">
                 <button
                   type="button"
                   className={`m-dock-btn ${activeTab === 'home' ? 'active' : ''}`}
@@ -755,6 +765,14 @@ export default function App() {
                   {activeGoalCount > 0 && <span className="m-dock-badge">{activeGoalCount}</span>}
                   <span className="m-dock-icon">🎯</span>
                   <span className="m-dock-label">{t.mDockGoals}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`m-dock-btn ${activeTab === 'russian' ? 'active' : ''}`}
+                  onClick={() => switchTab('russian')}
+                >
+                  <span className="m-dock-icon">🎧</span>
+                  <span className="m-dock-label">{t.mDockRussian}</span>
                 </button>
                 <button
                   type="button"
@@ -1148,6 +1166,13 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={`nav-tab ${activeTab === 'russian' ? 'active' : ''}`}
+              onClick={() => switchTab('russian')}
+            >
+              {t.tabRussian}
+            </button>
+            <button
+              type="button"
               className={`nav-tab ${activeTab === 'leaderboard' ? 'active' : ''}`}
               onClick={() => switchTab('leaderboard')}
             >
@@ -1196,6 +1221,15 @@ export default function App() {
                   onMatchRecorded={loadSessionData}
                   onNotify={notify}
                   onMatchActiveChange={setInArenaMatch}
+                />
+              )}
+
+              {activeTab === 'russian' && (
+                <RussianBootcamp
+                  currentUser={user}
+                  goals={goals}
+                  onGoalCreated={(g) => setGoals((prev) => [g, ...prev])}
+                  onNotify={notify}
                 />
               )}
 

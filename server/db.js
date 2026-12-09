@@ -190,6 +190,7 @@ const SQLITE_SCHEMA = [
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
     fake_strikes INTEGER NOT NULL DEFAULT 0,
+    russian_state_json TEXT NOT NULL DEFAULT '{}',
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -360,6 +361,7 @@ const POSTGRES_SCHEMA = [
     unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]',
     last_archetype_switch_at TEXT,
     fake_strikes INTEGER NOT NULL DEFAULT 0,
+    russian_state_json TEXT NOT NULL DEFAULT '{}',
     upgrades_json TEXT NOT NULL,
     is_bot INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
@@ -527,6 +529,7 @@ export async function initDb() {
     await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS unlocked_skins_json TEXT NOT NULL DEFAULT '["default"]'`);
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_archetype_switch_at TEXT');
     await db.run('ALTER TABLE users ADD COLUMN IF NOT EXISTS fake_strikes INTEGER NOT NULL DEFAULT 0');
+    await db.run("ALTER TABLE users ADD COLUMN IF NOT EXISTS russian_state_json TEXT NOT NULL DEFAULT '{}'");
     await db.run("ALTER TABLE goals ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'");
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS tz_offset_min INTEGER');
     await db.run('ALTER TABLE goals ADD COLUMN IF NOT EXISTS notified_expiring INTEGER NOT NULL DEFAULT 0');
@@ -555,6 +558,7 @@ export async function initDb() {
     await addUserCol('unlocked_skins_json', `TEXT NOT NULL DEFAULT '["default"]'`);
     await addUserCol('last_archetype_switch_at', 'TEXT');
     await addUserCol('fake_strikes', 'INTEGER NOT NULL DEFAULT 0');
+    await addUserCol('russian_state_json', "TEXT NOT NULL DEFAULT '{}'");
 
     const goalCols = await db.all('PRAGMA table_info(goals)');
     const addGoalCol = async (name, def) => {

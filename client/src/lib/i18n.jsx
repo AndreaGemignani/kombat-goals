@@ -36,6 +36,7 @@ export const TRANSLATIONS = {
     tabGoals: (count) => `🎯 OBIETTIVI (${count})`,
     tabDojo: '⚡ DOJO UPGRADE',
     tabArena: '⚔ ARENA PVP LIVE',
+    tabRussian: '🎧 RUSSO 14G',
     tabLeaderboard: '🏆 CLASSIFICA',
 
     // App Toasts
@@ -306,6 +307,7 @@ export const TRANSLATIONS = {
     // Mobile Edition compact labels
     mDockGoals: 'QUEST',
     mDockHome: 'HOME',
+    mDockRussian: 'RUSSO',
     mDockDojo: 'DOJO',
     mDockArena: 'ARENA',
     mDockRank: 'CLAN',
@@ -601,6 +603,7 @@ export const TRANSLATIONS = {
     tabGoals: (count) => `🎯 GOALS (${count})`,
     tabDojo: '⚡ DOJO UPGRADES',
     tabArena: '⚔ LIVE PVP ARENA',
+    tabRussian: '🎧 RUSSIAN 14D',
     tabLeaderboard: '🏆 LEADERBOARD',
 
     // App Toasts
@@ -871,6 +874,7 @@ export const TRANSLATIONS = {
     // Mobile Edition compact labels
     mDockGoals: 'QUESTS',
     mDockHome: 'HOME',
+    mDockRussian: 'RUSSIAN',
     mDockDojo: 'DOJO',
     mDockArena: 'ARENA',
     mDockRank: 'CLAN',

@@ -883,7 +883,44 @@ try {
 
   for (const sock of stressSockets) sock.close();
 
-  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1) & TELEGRAM BOT TESTS PASSED!');
+  console.log('12. Verify Integrated Russian Oral 14G Bootcamp (Cloud SRS Sync + Pre-generated MP3 Audio + Security)...');
+  const ruInit = await api('/api/russian/state', { token: token1 });
+  assert.equal(ruInit.status, 200);
+  const ruSave = await api('/api/russian/state', {
+    method: 'PUT',
+    token: token1,
+    body: {
+      state: {
+        selectedDay: 3,
+        displayMode: 'ipa',
+        voicePref: 'auto',
+        playbackRate: 0.9,
+        srsStore: { d01_c01: { reps: 2, ease: 2.3, intervalHours: 48, lapses: 0, dueAt: Date.now() + 86400000 } },
+        progress: { day_1: { hvpt: true, chunks: true } },
+        notes: { day_1: 'Ripassare ы [ɨ]' },
+      },
+    },
+  });
+  assert.equal(ruSave.status, 200);
+  assert.equal(ruSave.data.state.selectedDay, 3);
+  const ruReload = await api('/api/russian/state', { token: token1 });
+  assert.equal(ruReload.status, 200);
+  assert.equal(ruReload.data.state.selectedDay, 3);
+  assert.equal(ruReload.data.state.progress.day_1.hvpt, true);
+  assert.equal(ruReload.data.state.notes.day_1, 'Ripassare ы [ɨ]');
+
+  // Pre-bundled Russian MP3 served cleanly with audio/mpeg & immutable cache headers
+  const mp3Res = await fetch(`${baseUrl}/audio/russian/ipa/ipa_a.mp3`);
+  assert.equal(mp3Res.status, 200, 'Pre-bundled Russian IPA MP3 must be served cleanly');
+  assert.ok(String(mp3Res.headers.get('content-type') || '').includes('audio/mpeg'));
+  const mp3Buf = Buffer.from(await mp3Res.arrayBuffer());
+  assert.ok(mp3Buf.length > 1000, 'MP3 payload must contain real audio bytes');
+
+  // Unknown / path traversal audio path must be rejected with 404
+  const badAudioRes = await fetch(`${baseUrl}/audio/russian/ipa/../../package.json`);
+  assert.equal(badAudioRes.status, 404, 'Path traversal or unknown track must return 404');
+
+  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G & TELEGRAM BOT TESTS PASSED!');
 } finally {
   server.close();
   try {
