@@ -1350,7 +1350,8 @@ try {
   assert.ok(Math.abs(decodedGeo.lat - 43.77) < 0.05 && Math.abs(decodedGeo.lon - 11.25) < 0.05);
   const pickedRelays = pickRelaysForGeohash('srb1', 5);
   assert.equal(pickedRelays.length, 5);
-  assert.ok(pickedRelays.includes('wss://relay.damus.io'));
+  assert.ok(pickedRelays.includes('wss://relay.primal.net'));
+  assert.ok(pickedRelays.includes('wss://relay.chorus.community'));
 
   // 14e. NIP-17 / NIP-44 v2 / NIP-59 Gift Wrap (-48h fuzzing, ephemeral key, anti-eavesdrop)
   const aliceId = generateIdentity();
