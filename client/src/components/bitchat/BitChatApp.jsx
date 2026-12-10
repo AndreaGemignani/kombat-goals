@@ -30,7 +30,7 @@ import {
   encodeGeohash,
   normalizeGeohash,
 } from './geohash.js';
-import { DEFAULT_DM_RELAYS, pickRelaysForGeohash } from './georelays.js';
+import { DEFAULT_DM_RELAYS, pickExactBitChatGeoRelays, pickRelaysForGeohash } from './georelays.js';
 import { BitChatTransport } from './bitchatTransport.js';
 import '../../styles/bitchat.css';
 
@@ -199,10 +199,13 @@ export default function BitChatApp({ onNotify }) {
     } catch {}
   }, [stealthMode, identity.skHex, nickname, contacts, pendingInvites, dmMessages, geohash, customRelays, lastWipeDay]);
 
-  // Active relay list (core BitChat DM relays + nearest georelays + custom relays, max 6)
+  // Exact 5 official BitChat georelays for `#geohash` (1:1 match with iOS/Android BitChat!)
+  const exactGeoRelays = useMemo(() => pickExactBitChatGeoRelays(geohash, 5), [geohash]);
+
+  // Active relay list (5 exact BitChat georelays + core DM relays + custom relays, max 9)
   const activeRelays = useMemo(() => {
-    const base = pickRelaysForGeohash(geohash, 5);
-    const merged = [...new Set([...base, ...customRelays])].slice(0, 6);
+    const base = pickRelaysForGeohash(geohash, 8);
+    const merged = [...new Set([...base, ...customRelays])].slice(0, 9);
     return merged.length > 0 ? merged : DEFAULT_DM_RELAYS;
   }, [geohash, customRelays]);
 
@@ -989,6 +992,7 @@ export default function BitChatApp({ onNotify }) {
   const relayEntries = Object.entries(netStatus.relays || {});
   const openRelays = relayEntries.filter(([, r]) => r.state === 'open');
   const torOpenRelays = openRelays.filter(([, r]) => r.transport === 'tor');
+  const openGeoRelayCount = exactGeoRelays.filter((u) => netStatus.relays?.[u]?.state === 'open').length;
   const totalUnread = Object.values(contacts).reduce((sum, c) => sum + (c.unread || 0), 0);
 
   let netBadgeClass = 'offline';
@@ -1433,6 +1437,13 @@ export default function BitChatApp({ onNotify }) {
             </div>
 
             <div className="bc-peers-strip">
+              <span
+                className={`bc-badge ${openGeoRelayCount > 0 ? 'tor-on' : 'tor-boot'}`}
+                style={{ fontSize: '0.6rem', padding: '1px 6px' }}
+                title={`Georelay ufficiali BitChat per #${geohash}: ${exactGeoRelays.join(', ')}`}
+              >
+                📡 GeoRelay #{geohash}: {openGeoRelayCount}/{exactGeoRelays.length}
+              </span>
               <span style={{ color: '#6ee7b7', whiteSpace: 'nowrap' }}>
                 👥 Attivi ({activeGeoPeerList.length}):
               </span>
@@ -1578,13 +1589,26 @@ export default function BitChatApp({ onNotify }) {
             <div className="bc-card">
               <div className="bc-card-title">
                 <span>🧅 Blind Proxy Tor & Relay Pool ({openRelays.length}/{relayEntries.length} aperti)</span>
-                <span className={`bc-badge ${netStatus.torReady ? 'tor-on' : 'tor-boot'}`}>
-                  {netStatus.torInstalled
-                    ? netStatus.torReady
-                      ? 'Tor Daemon: 100%'
-                      : `Tor Bootstrap: ${netStatus.torBootstrapPct}%`
-                    : 'Tor non installato (dev locale)'}
-                </span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="bc-btn secondary"
+                    style={{ padding: '3px 7px', fontSize: '0.62rem' }}
+                    onClick={() => {
+                      transportRef.current?.reconnectAll();
+                      notify('🔄 Rotazione circuiti Tor in corso...', 'info');
+                    }}
+                  >
+                    🔄 Ruota Circuiti Tor
+                  </button>
+                  <span className={`bc-badge ${netStatus.torReady ? 'tor-on' : 'tor-boot'}`}>
+                    {netStatus.torInstalled
+                      ? netStatus.torReady
+                        ? 'Tor Daemon: 100%'
+                        : `Tor Bootstrap: ${netStatus.torBootstrapPct}%`
+                      : 'Tor non installato (dev locale)'}
+                  </span>
+                </div>
               </div>
               <div className="bc-help-text">
                 Il proxy <code>/ws-bitchat</code> non riceve mai token Kombat Goals, non logga IP né contenuti e assegna

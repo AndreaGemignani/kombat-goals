@@ -1283,7 +1283,7 @@ try {
     unwrapGiftWrappedDm,
   } = await import('../client/src/components/bitchat/bitchatCrypto.js');
   const { decodeGeohash, encodeGeohash } = await import('../client/src/components/bitchat/geohash.js');
-  const { pickRelaysForGeohash } = await import('../client/src/components/bitchat/georelays.js');
+  const { pickExactBitChatGeoRelays, pickRelaysForGeohash } = await import('../client/src/components/bitchat/georelays.js');
 
   // 14a. Public anonymous telemetry endpoint (zero auth, zero PII)
   const bcStatusRes = await api('/api/bitchat/status');
@@ -1348,8 +1348,13 @@ try {
   assert.ok(florenceGeo.startsWith('srb1'), `Expected Florence geohash starting with srb1, got ${florenceGeo}`);
   const decodedGeo = decodeGeohash(florenceGeo);
   assert.ok(Math.abs(decodedGeo.lat - 43.77) < 0.05 && Math.abs(decodedGeo.lon - 11.25) < 0.05);
-  const pickedRelays = pickRelaysForGeohash('srb1', 5);
-  assert.equal(pickedRelays.length, 5);
+  const exactFlGeoRelays = pickExactBitChatGeoRelays('srb1', 5);
+  assert.equal(exactFlGeoRelays.length, 5);
+  assert.equal(exactFlGeoRelays[0], 'wss://nostr.emanuelemiani.it', 'Closest BitChat georelay to Florence must match official CSV');
+  assert.equal(exactFlGeoRelays[1], 'wss://relay.guggero.org');
+  const pickedRelays = pickRelaysForGeohash('srb1', 8);
+  assert.equal(pickedRelays.length, 8);
+  assert.ok(pickedRelays.includes('wss://nostr.emanuelemiani.it'));
   assert.ok(pickedRelays.includes('wss://relay.primal.net'));
   assert.ok(pickedRelays.includes('wss://relay.chorus.community'));
 

@@ -220,7 +220,7 @@ export class BitChatTransport {
   }
 
   connectRelays(relays, strictTor) {
-    this.desiredRelays = [...new Set((relays || []).filter(Boolean))].slice(0, 6);
+    this.desiredRelays = [...new Set((relays || []).filter(Boolean))].slice(0, 9);
     if (typeof strictTor === 'boolean') {
       this.strictTor = strictTor;
     }
@@ -229,6 +229,11 @@ export class BitChatTransport {
       relays: this.desiredRelays,
       ...(typeof this.strictTor === 'boolean' ? { strictTor: this.strictTor } : {}),
     });
+  }
+
+  reconnectAll() {
+    this.relaySubSent.clear();
+    this._sendRaw({ op: 'reconnect_all' });
   }
 
   setStrictTor(strictTor) {

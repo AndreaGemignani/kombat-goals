@@ -13,11 +13,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const MAX_PROXY_CLIENTS = 100;
-const MAX_RELAYS_PER_CLIENT = 6;
+const MAX_RELAYS_PER_CLIENT = 9;
 const MAX_CLIENT_PAYLOAD_BYTES = 64 * 1024;
 const MAX_UPSTREAM_PAYLOAD_BYTES = 256 * 1024;
 const MAX_FRAMES_PER_10S = 120;
 const UPSTREAM_HANDSHAKE_TIMEOUT_MS = 25000;
+const MAX_UPSTREAM_RETRIES = 3;
 const ALLOWED_NOSTR_VERBS = new Set(['EVENT', 'REQ', 'CLOSE', 'AUTH']);
 
 let activeProxyStatusFn = () => ({
@@ -421,6 +422,10 @@ export function createBitchatProxyServer({
   function closeUpstreamEntry(entry) {
     if (!entry) return;
     entry.disposed = true;
+    if (entry.retryTimer) {
+      clearTimeout(entry.retryTimer);
+      entry.retryTimer = null;
+    }
     if (entry.ws) {
       try {
         entry.ws.removeAllListeners();
@@ -430,10 +435,32 @@ export function createBitchatProxyServer({
     }
   }
 
-  async function openUpstreamRelay(session, relayInfo, { forceDirect = false } = {}) {
+  function scheduleUpstreamRetry(session, entry, relayInfo) {
+    if (entry.disposed || session.clientWs.readyState !== WebSocket.OPEN) return;
+    if (entry.retryCount >= MAX_UPSTREAM_RETRIES) return;
+    const nextAttempt = entry.retryCount + 1;
+    const delayMs = nextAttempt === 1 ? 3000 : nextAttempt === 2 ? 8000 : 18000;
+    if (entry.retryTimer) clearTimeout(entry.retryTimer);
+    entry.retryTimer = setTimeout(() => {
+      entry.retryTimer = null;
+      if (entry.disposed || session.clientWs.readyState !== WebSocket.OPEN) return;
+      if (session.upstreams.get(relayInfo.url) !== entry) return;
+      // Rotate to a brand-new Tor circuit (fresh RFC 1929 user:pass) on reconnect
+      openUpstreamRelay(session, relayInfo, { retryCount: nextAttempt, forceReopen: true }).catch(() => {});
+    }, delayMs);
+    entry.retryTimer.unref?.();
+  }
+
+  async function openUpstreamRelay(session, relayInfo, { forceDirect = false, retryCount = 0, forceReopen = false } = {}) {
     const { url, hostname, isLocalTest } = relayInfo;
     const prev = session.upstreams.get(url);
-    if (prev && !prev.disposed && (prev.state === 'open' || prev.state === 'connecting') && !forceDirect) {
+    if (
+      prev &&
+      !prev.disposed &&
+      (prev.state === 'open' || prev.state === 'connecting') &&
+      !forceDirect &&
+      !forceReopen
+    ) {
       return;
     }
     if (prev) closeUpstreamEntry(prev);
@@ -447,6 +474,8 @@ export function createBitchatProxyServer({
       transport: 'tor',
       error: null,
       disposed: false,
+      retryCount,
+      retryTimer: null,
       relayIdx: ++session.relayCounter,
     };
     session.upstreams.set(url, entry);
@@ -515,6 +544,7 @@ export function createBitchatProxyServer({
       }
       entry.state = 'open';
       entry.error = null;
+      entry.retryCount = 0;
       safeJsonSend(session.clientWs, buildClientStatusPayload(session));
     });
 
@@ -545,15 +575,24 @@ export function createBitchatProxyServer({
       entry.state = 'error';
       entry.error = useTor ? 'Relay irraggiungibile via Tor' : 'Relay irraggiungibile';
       safeJsonSend(session.clientWs, buildClientStatusPayload(session));
+      // Automatically retry with a fresh Tor exit circuit (new RFC 1929 credentials)
+      if (!isLocalTest) {
+        scheduleUpstreamRetry(session, entry, relayInfo);
+      }
     });
 
     upstreamWs.on('close', () => {
       if (entry.disposed) return;
+      const wasOpen = entry.state === 'open';
       if (entry.state !== 'error') {
         entry.state = 'closed';
       }
       entry.ws = null;
       safeJsonSend(session.clientWs, buildClientStatusPayload(session));
+      // Auto-reconnect idle/dropped upstream relays cleanly
+      if (wasOpen && !isLocalTest) {
+        scheduleUpstreamRetry(session, entry, relayInfo);
+      }
     });
   }
 
@@ -575,7 +614,7 @@ export function createBitchatProxyServer({
     }
   });
 
-  // 30s client heartbeat to reap silent mobile disconnects
+  // 25s heartbeat: reap silent mobile disconnects AND keep open upstream Tor relays alive!
   const heartbeatTimer = setInterval(() => {
     for (const client of wss.clients) {
       if (client.isAlive === false) {
@@ -589,7 +628,16 @@ export function createBitchatProxyServer({
         client.ping();
       } catch {}
     }
-  }, 30000);
+    for (const session of clientSessions) {
+      for (const entry of session.upstreams.values()) {
+        if (!entry.disposed && entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+          try {
+            entry.ws.ping();
+          } catch {}
+        }
+      }
+    }
+  }, 25000);
   heartbeatTimer.unref?.();
 
   wss.on('connection', (clientWs) => {
@@ -628,6 +676,15 @@ export function createBitchatProxyServer({
 
       if (msg.op === 'ping') {
         return safeJsonSend(clientWs, { op: 'pong', ts: Date.now() });
+      }
+
+      if (msg.op === 'reconnect_all') {
+        for (const [url, entry] of [...session.upstreams.entries()]) {
+          const info = { url, hostname: entry.hostname, isLocalTest: entry.isLocalTest };
+          closeUpstreamEntry(entry);
+          openUpstreamRelay(session, info, { forceReopen: true }).catch(() => {});
+        }
+        return safeJsonSend(clientWs, buildClientStatusPayload(session));
       }
 
       if (msg.op === 'set_policy') {
