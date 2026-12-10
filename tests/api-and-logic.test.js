@@ -1486,7 +1486,9 @@ try {
   const daveId = generateIdentity();
   const trioInvite = createRatchetInvite(aliceId, 'Alice', day0Ms, { roomName: 'Trio Segreto' });
   const bobJoinTrio = parseContactInviteOrNpub(trioInvite.inviteCode);
-  const charlieJoinTrio = parseContactInviteOrNpub(trioInvite.inviteCode);
+  // Also verify invite parsing survives WhatsApp/Telegram line breaks + surrounding text!
+  const wrappedInviteText = `Ecco l'invito:\n${trioInvite.inviteCode.slice(0, 60)}\n  ${trioInvite.inviteCode.slice(60)}\nGrazie!`;
+  const charlieJoinTrio = parseContactInviteOrNpub(wrappedInviteText);
   assert.equal(bobJoinTrio.roomId, trioInvite.roomId);
   assert.equal(charlieJoinTrio.roomId, trioInvite.roomId);
   assert.equal(charlieJoinTrio.roomName, 'Trio Segreto');

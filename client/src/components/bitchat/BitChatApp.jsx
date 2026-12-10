@@ -1634,13 +1634,73 @@ export default function BitChatApp({ onNotify }) {
     setActiveTab('dm');
   };
 
-  // ---- Identity & Encrypted Backup Actions ----
+  // ---- Identity & Encrypted Backup Actions (with iOS/Android WebView clipboard fallback!) ----
   const handleCopy = async (text, label) => {
+    const cleanText = String(text || '');
+    if (!cleanText) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanText);
+        copied = true;
+      }
+    } catch {}
+
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = cleanText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, cleanText.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {}
+    }
+
+    if (copied) {
       notify(`📋 ${label} copiato!`, 'success');
+    } else {
+      notify('Tieni premuto sul codice nel riquadro e tocca Copia.', 'info');
+    }
+  };
+
+  const handleShareInvite = async (inviteCode, roomName) => {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Invito BitChat: ${roomName || 'Stanza Privata'}`,
+          text: inviteCode,
+        });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    handleCopy(inviteCode, 'Codice invito Stanza');
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        notify('Incolla manualmente nel campo sotto (tieni premuto → Incolla).', 'info');
+        return;
+      }
+      const txt = await navigator.clipboard.readText();
+      if (txt && txt.trim()) {
+        setAddContactRaw(txt.trim());
+        setAddContactError('');
+        notify('📋 Codice incollato dagli appunti!', 'success');
+      } else {
+        notify('Appunti vuoti.', 'warning');
+      }
     } catch {
-      notify('Seleziona e copia manualmente il testo.', 'info');
+      notify('Permesso appunti negato: tieni premuto nel campo sotto e tocca Incolla.', 'info');
     }
   };
 
@@ -1845,7 +1905,7 @@ export default function BitChatApp({ onNotify }) {
                   type="button"
                   className="bc-btn secondary"
                   onClick={() => {
-                    setAddContactOpen((v) => !v);
+                    setAddContactOpen(true);
                     setInviteModal(null);
                     setAddContactError('');
                   }}
@@ -1853,68 +1913,6 @@ export default function BitChatApp({ onNotify }) {
                   ➕ Unisciti
                 </button>
               </div>
-
-              {inviteModal && (
-                <div className="bc-panel-box">
-                  <div className="bc-panel-title">
-                    <span>🛡️ Invito: {inviteModal.roomName}</span>
-                    <button
-                      type="button"
-                      className="bc-contact-del"
-                      onClick={() => setInviteModal(null)}
-                      aria-label="Chiudi"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="bc-help-text">
-                    Manda questo codice a <strong>1, 2 o più persone</strong>: se lo incollano 3 persone diventa
-                    automaticamente una <strong>stanza privata cifrata a 3</strong> con Daily HKDF Ratchet condiviso!
-                  </div>
-                  <div className="bc-code-box">{inviteModal.inviteCode}</div>
-                  <button
-                    type="button"
-                    className="bc-btn"
-                    onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Stanza Privata')}
-                  >
-                    📋 Copia Invito
-                  </button>
-                </div>
-              )}
-
-              {addContactOpen && (
-                <form className="bc-panel-box" onSubmit={handleAddContactSubmit}>
-                  <div className="bc-panel-title">
-                    <span>➕ Unisciti / Nuovo Contatto</span>
-                    <button
-                      type="button"
-                      className="bc-contact-del"
-                      onClick={() => setAddContactOpen(false)}
-                      aria-label="Chiudi"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <input
-                    className="bc-input"
-                    placeholder="Nome stanza o contatto (opzionale)"
-                    value={addContactNick}
-                    onChange={(e) => setAddContactNick(e.target.value)}
-                    maxLength={28}
-                  />
-                  <textarea
-                    className="bc-textarea"
-                    placeholder="Incolla invito kgbc1:... (chat privata 1:1 o gruppo 3+) oppure npub1... (BitChat nativo)"
-                    value={addContactRaw}
-                    onChange={(e) => setAddContactRaw(e.target.value)}
-                    required
-                  />
-                  {addContactError && <div style={{ color: '#fda4af', fontSize: '0.66rem' }}>{addContactError}</div>}
-                  <button type="submit" className="bc-btn">
-                    🔐 Entra / Collega
-                  </button>
-                </form>
-              )}
 
               <div className="bc-contact-list">
                 {Object.entries(contacts).length === 0 ? (
@@ -2054,29 +2052,6 @@ export default function BitChatApp({ onNotify }) {
                       </button>
                     </div>
                   </div>
-
-                  {inviteModal && (selectedPeer.kind === 'room' || selectedPeer.roomId) && (
-                    <div className="bc-panel-box" style={{ margin: '6px 8px 0' }}>
-                      <div className="bc-panel-title">
-                        <span>🛡️ Invito Stanza ({inviteModal.roomName}) — Valido per 2, 3+ persone</span>
-                        <button
-                          type="button"
-                          className="bc-contact-del"
-                          onClick={() => setInviteModal(null)}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      <div className="bc-code-box">{inviteModal.inviteCode}</div>
-                      <button
-                        type="button"
-                        className="bc-btn"
-                        onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Stanza')}
-                      >
-                        📋 Copia Invito
-                      </button>
-                    </div>
-                  )}
 
                   <div className="bc-messages" ref={dmScrollRef}>
                     {activeDmThread.length === 0 ? (
@@ -2641,6 +2616,129 @@ export default function BitChatApp({ onNotify }) {
           </div>
         )}
       </div>
+
+      {/* =================================================================
+          KEYBOARD-SAFE DEDICATED MODALS (Join Invite / Share Invite)
+          Anchored at top of viewport so mobile keyboard NEVER hides inputs!
+         ================================================================= */}
+      {addContactOpen && (
+        <div className="bc-modal-backdrop" role="dialog" aria-modal="true" aria-label="Unisciti o nuovo contatto">
+          <form className="bc-modal-sheet" onSubmit={handleAddContactSubmit}>
+            <div className="bc-panel-title">
+              <span>➕ Unisciti a Stanza / Nuovo Contatto</span>
+              <button
+                type="button"
+                className="bc-contact-del"
+                style={{ fontSize: '1rem', color: '#e2e8f0' }}
+                onClick={() => setAddContactOpen(false)}
+                aria-label="Chiudi"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bc-geo-row" style={{ justifyContent: 'space-between' }}>
+              <span className="bc-help-text">Incolla invito <code>kgbc1:...</code> o <code>npub1...</code></span>
+              <button
+                type="button"
+                className="bc-btn"
+                onClick={handlePasteFromClipboard}
+              >
+                📋 Incolla dagli appunti
+              </button>
+            </div>
+
+            <textarea
+              className="bc-textarea"
+              style={{ minHeight: 82 }}
+              placeholder="kgbc1:... (chat privata 1:1 o gruppo 3+) oppure npub1... (BitChat nativo)"
+              value={addContactRaw}
+              onChange={(e) => {
+                setAddContactRaw(e.target.value);
+                if (addContactError) setAddContactError('');
+              }}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+            />
+
+            <input
+              className="bc-input"
+              placeholder="Nome stanza o contatto (opzionale)"
+              value={addContactNick}
+              onChange={(e) => setAddContactNick(e.target.value)}
+              maxLength={28}
+            />
+
+            {addContactError && (
+              <div style={{ color: '#fda4af', fontSize: '0.72rem', lineHeight: 1.35 }}>{addContactError}</div>
+            )}
+
+            <div className="bc-geo-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="bc-btn secondary" onClick={() => setAddContactOpen(false)}>
+                Annulla
+              </button>
+              <button type="submit" className="bc-btn">
+                🔐 Entra / Collega
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {inviteModal && (
+        <div className="bc-modal-backdrop" role="dialog" aria-modal="true" aria-label="Codice invito Stanza Privata">
+          <div className="bc-modal-sheet">
+            <div className="bc-panel-title">
+              <span>🛡️ Invito: {inviteModal.roomName}</span>
+              <button
+                type="button"
+                className="bc-contact-del"
+                style={{ fontSize: '1rem', color: '#e2e8f0' }}
+                onClick={() => setInviteModal(null)}
+                aria-label="Chiudi"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bc-help-text">
+              Invia questo codice a <strong>1, 2 o più persone</strong>: chiunque lo incolla entra automaticamente
+              nella stessa stanza privata cifrata con Daily HKDF Ratchet!
+            </div>
+
+            <textarea
+              className="bc-textarea"
+              style={{ minHeight: 84, color: '#86efac' }}
+              readOnly
+              value={inviteModal.inviteCode}
+              onFocus={(e) => e.target.select()}
+              onClick={(e) => e.target.select()}
+            />
+
+            <div className="bc-geo-row" style={{ justifyContent: 'space-between' }}>
+              <button
+                type="button"
+                className="bc-btn"
+                onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Stanza')}
+              >
+                📋 Copia Invito
+              </button>
+              <button
+                type="button"
+                className="bc-btn secondary"
+                onClick={() => handleShareInvite(inviteModal.inviteCode, inviteModal.roomName)}
+              >
+                📤 Condividi
+              </button>
+              <button type="button" className="bc-btn secondary" onClick={() => setInviteModal(null)}>
+                Chiudi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

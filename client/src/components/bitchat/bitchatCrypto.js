@@ -249,8 +249,9 @@ export function createRatchetInvite(
     if (peerSet.size >= 12) break;
   }
 
+  // Use v: 1 for full backward compatibility with any cached client while carrying v2 multi-member fields (roomId, name, peers)
   const payload = {
-    v: 2,
+    v: 1,
     id: roomId,
     roomId,
     name: cleanName,
@@ -300,22 +301,46 @@ export function parseRoomPacket(rawText) {
  * OR a standard `npub1...` (1:1 BitChat native NIP-17 contact).
  */
 export function parseContactInviteOrNpub(rawInput) {
-  const clean = String(rawInput || '').trim();
-  if (!clean) throw new Error('Incolla un codice invito kgbc1:... o un npub1...');
+  const raw = String(rawInput || '').trim();
+  if (!raw) throw new Error('Incolla un codice invito kgbc1:... o un npub1...');
 
-  if (clean.startsWith(INVITE_PREFIX)) {
-    const encoded = clean.slice(INVITE_PREFIX.length);
+  // Extract kgbc1:... even if pasted with surrounding text or line breaks from WhatsApp/Telegram!
+  const lowerIdx = raw.toLowerCase().indexOf(INVITE_PREFIX);
+  if (lowerIdx !== -1) {
+    const afterPrefix = raw.slice(lowerIdx + INVITE_PREFIX.length);
+    const lines = afterPrefix.split(/\r?\n/);
+    const firstLine = lines[0].trim();
+    const firstParts = firstLine.split(/\s+/);
+    let encoded = firstParts[0].replace(/[^A-Za-z0-9_+\-/=]/g, '');
+    // If first line had no trailing words, continue joining wrapped base64url continuation lines
+    if (firstParts.length === 1) {
+      for (let i = 1; i < lines.length; i += 1) {
+        const seg = lines[i].trim();
+        if (!seg || !/^[A-Za-z0-9_+\-/=]+$/.test(seg)) break;
+        encoded += seg;
+      }
+    }
+    if (!encoded) {
+      throw new Error('Codice invito BitChat incompleto: riprova a copiarlo per intero.');
+    }
     let data;
     try {
       data = JSON.parse(utf8Dec.decode(base64UrlToBytes(encoded)));
     } catch {
-      throw new Error('Codice invito BitChat corrotto o non valido');
+      throw new Error('Codice invito BitChat corrotto o troncato: copialo usando il pulsante "Copia Invito".');
     }
-    if (!data || (data.v !== 1 && data.v !== 2) || !data.npub || !data.key || !Number.isInteger(data.day)) {
+    const parsedDay = Number(data?.day);
+    if (
+      !data ||
+      (data.v !== undefined && data.v !== 1 && data.v !== 2) ||
+      !data.npub ||
+      !data.key ||
+      !Number.isInteger(parsedDay)
+    ) {
       throw new Error('Campi mancanti nel codice invito Ratchet');
     }
     const { pkHex, npub } = parsePublicKey(data.npub);
-    const keyBytes = base64UrlToBytes(data.key);
+    const keyBytes = base64UrlToBytes(String(data.key).replace(/\s+/g, ''));
     if (keyBytes.length !== 32) {
       throw new Error('Chiave Ratchet nell invito non valida');
     }
@@ -350,8 +375,8 @@ export function parseContactInviteOrNpub(rawInput) {
       peers: [...peers],
       ratchet: {
         version: 1,
-        day: data.day,
-        keyB64: data.key,
+        day: parsedDay,
+        keyB64: String(data.key).replace(/\s+/g, ''),
         prevDay: null,
         prevKeyB64: null,
         prevExpiresAt: 0,
@@ -359,7 +384,9 @@ export function parseContactInviteOrNpub(rawInput) {
     };
   }
 
-  const { pkHex, npub } = parsePublicKey(clean);
+  // Also extract npub1... cleanly if pasted with extra whitespace/text
+  const npubMatch = /npub1[02-9ac-hj-np-z]{20,}/i.exec(raw);
+  const { pkHex, npub } = parsePublicKey(npubMatch ? npubMatch[0] : raw.replace(/\s+/g, ''));
   return {
     mode: 'nip17',
     roomId: null,
