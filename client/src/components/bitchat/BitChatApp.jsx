@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DM_CLEAR_PREFIX,
   DM_PANIC_PREFIX,
   EVENT_KIND_GEOHASH_MSG,
   EVENT_KIND_GEOHASH_PRESENCE,
@@ -288,6 +289,30 @@ export default function BitChatApp({ onNotify }) {
               ratchetError = '🔒 Messaggio Daily Ratchet ricevuto senza invito condiviso.';
             }
           }
+        }
+
+        // Check if this is an authenticated Remote DM Clear signal (`__kg_dm_clear__:v1:...`)
+        // Wipes chat messages for BOTH peers while keeping the contact & Daily Ratchet connected!
+        if (!ratchetError && decryptedText.startsWith(DM_CLEAR_PREFIX)) {
+          const ageSec = Math.abs(Math.floor(Date.now() / 1000) - rumor.createdAt);
+          if (ageSec <= 300) {
+            dmWipedAtRef.current[senderPk] = Math.max(dmWipedAtRef.current[senderPk] || 0, rumor.createdAt);
+            setDmMessages((prev) => ({ ...prev, [senderPk]: [] }));
+            setContacts((prev) =>
+              prev[senderPk]
+                ? {
+                    ...prev,
+                    [senderPk]: {
+                      ...prev[senderPk],
+                      ratchet: updatedRatchet || prev[senderPk].ratchet,
+                      unread: 0,
+                    },
+                  }
+                : prev
+            );
+            notify('🧹 Chat privata svuotata per entrambi (collegamento mantenuto).', 'info');
+          }
+          return;
         }
 
         // Check if this is an authenticated Remote DM Panic Wipe signal (`__kg_panic_wipe__:v1:...`)
@@ -785,6 +810,53 @@ export default function BitChatApp({ onNotify }) {
     }
   };
 
+  // ---- Clear Private DM for BOTH peers (keeps contact, identity & Daily Ratchet intact!) ----
+  const handleClearDmForBoth = useCallback(
+    async (peerPk) => {
+      if (!peerPk) return;
+      const peer = contactsRef.current[peerPk];
+      const nowSec = Math.floor(Date.now() / 1000);
+      dmWipedAtRef.current[peerPk] = nowSec;
+      setDmMessages((prev) => ({ ...prev, [peerPk]: [] }));
+
+      if (peer && transportRef.current && identityRef.current?.skHex) {
+        try {
+          let wireContent = `${DM_CLEAR_PREFIX}${Date.now()}`;
+          if (peer.ratchet) {
+            const enc = await encryptRatchetPayload(peer.ratchet, wireContent);
+            wireContent = enc.payload;
+            setContacts((prev) =>
+              prev[peerPk] ? { ...prev, [peerPk]: { ...prev[peerPk], ratchet: enc.ratchet } } : prev
+            );
+          }
+          const wrap = createGiftWrappedDm(identityRef.current.skHex, peer.pkHex, wireContent, {
+            realTimestampSec: nowSec,
+          });
+          transportRef.current.publish(wrap);
+        } catch {}
+      }
+      notify('🧹 Chat pulita per entrambi (collegamento mantenuto).', 'info');
+    },
+    [notify]
+  );
+
+  // ---- Clear active Geohash room for all Kombat Goals BitChat users (keeps identity & contacts!) ----
+  const handleClearGeoForAll = useCallback(() => {
+    const activeGeo = geohashRef.current;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (activeGeo) {
+      geoWipedAtRef.current[activeGeo] = nowSec;
+    }
+    setGeoMessages([]);
+    if (activeGeo && transportRef.current && identityRef.current?.skHex) {
+      try {
+        const roomClearEv = createGeohashPanicEvent(identityRef.current.skHex, activeGeo);
+        transportRef.current.publish(roomClearEv);
+      } catch {}
+    }
+    notify(`🧹 Stanza #${activeGeo} pulita per tutti.`, 'info');
+  }, [notify]);
+
   // ---- Send Private DM (NIP-17/59 -48h + optional Daily HKDF Ratchet) ----
   const handleSendDm = async (e) => {
     e.preventDefault();
@@ -799,7 +871,7 @@ export default function BitChatApp({ onNotify }) {
     }
     if (raw === '/clear') {
       setDmInput('');
-      setDmMessages((prev) => ({ ...prev, [selectedPeerPk]: [] }));
+      handleClearDmForBoth(selectedPeerPk);
       return;
     }
     if (raw.startsWith('/nick ')) {
@@ -883,7 +955,7 @@ export default function BitChatApp({ onNotify }) {
     }
     if (raw === '/clear') {
       setGeoInput('');
-      setGeoMessages([]);
+      handleClearGeoForAll();
       return;
     }
     if (raw === '/who') {
@@ -1363,7 +1435,8 @@ export default function BitChatApp({ onNotify }) {
                       <button
                         type="button"
                         className="bc-btn secondary"
-                        onClick={() => setDmMessages((prev) => ({ ...prev, [selectedPeer.pkHex]: [] }))}
+                        title="Pulisci messaggi di questa chat per ENTRAMBI (mantiene il contatto collegato)"
+                        onClick={() => handleClearDmForBoth(selectedPeer.pkHex)}
                       >
                         🧹
                       </button>
@@ -1501,6 +1574,15 @@ export default function BitChatApp({ onNotify }) {
 
                 <button type="button" className="bc-btn secondary" onClick={handleUseLocalGps} disabled={gpsBusy}>
                   {gpsBusy ? '⏳ GPS...' : '📍 GPS Locale'}
+                </button>
+
+                <button
+                  type="button"
+                  className="bc-btn secondary"
+                  title="Pulisci la stanza Geohash per tutti (mantiene identità e contatti)"
+                  onClick={handleClearGeoForAll}
+                >
+                  🧹 Pulisci
                 </button>
               </div>
 

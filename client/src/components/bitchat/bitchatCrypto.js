@@ -27,6 +27,7 @@ export const RATCHET_PREFIX = 'kg-ratchet:v1:';
 export const INVITE_PREFIX = 'kgbc1:';
 export const GEO_PANIC_TAG = 'kg-room-panic';
 export const DM_PANIC_PREFIX = '__kg_panic_wipe__:v1:';
+export const DM_CLEAR_PREFIX = '__kg_dm_clear__:v1:';
 export const GIFT_WRAP_LOOKBACK_SEC = 3 * 24 * 60 * 60; // 72h (> 48h NIP-59 fuzzing window)
 export const RATCHET_GRACE_MS = 3 * 60 * 60 * 1000; // 3h midnight boundary grace window
 

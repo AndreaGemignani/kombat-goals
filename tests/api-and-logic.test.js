@@ -1266,6 +1266,7 @@ try {
     '../server/nostrBlindProxy.js'
   );
   const {
+    DM_CLEAR_PREFIX,
     DM_PANIC_PREFIX,
     advanceRatchetToDay,
     createDeletionEvent,
@@ -1463,6 +1464,19 @@ try {
   });
   assert.equal(decDmPanic.ok, true);
   assert.ok(decDmPanic.plaintext.startsWith(DM_PANIC_PREFIX), 'Authenticated remote DM panic must decrypt cleanly');
+
+  // Authenticated Remote DM Clear roundtrip (wipes chat for both peers while preserving contact/ratchet)
+  const encDmClear = await encryptRatchetPayload(encDmPanic.ratchet, `${DM_CLEAR_PREFIX}99999`, {
+    nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+  });
+  const dmClearWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, encDmClear.payload);
+  const decDmClear = await decryptRatchetPayload(
+    bobRatchetPurgedD1,
+    unwrapGiftWrappedDm(dmClearWrap, bobId.skHex).content,
+    { nowMs: day1EarlyMs + 6 * 60 * 60 * 1000 }
+  );
+  assert.equal(decDmClear.ok, true);
+  assert.ok(decDmClear.plaintext.startsWith(DM_CLEAR_PREFIX), 'Authenticated remote DM clear must decrypt cleanly');
 
   const backupBundle = await encryptBackupBundle({ skHex: aliceId.skHex, nick: 'Alice' }, 'super-secret-pass');
   const decryptedBackup = await decryptBackupBundle(backupBundle, 'super-secret-pass');
