@@ -10,6 +10,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kombat-goals-test-'));
 process.env.DATA_DIR = tempDir;
 process.env.DB_PATH = path.join(tempDir, 'test.db');
 process.env.BITCHAT_DISABLE_TOR = '1';
+process.env.BITCHAT_DISABLE_NOTIFIER = '1';
 
 const { createAppServer } = await import('../server/index.js');
 const { db, toPgSql } = await import('../server/db.js');
@@ -1573,7 +1574,157 @@ try {
     mockRelayWss.close();
   }
 
+  // 14i. Zero-Knowledge Telegram DM Alerts (1-click account Kompai + anonymous pairing + live relay EOSE guard + zero-content assertion)
+  console.log('14i. BitChat Zero-Knowledge Telegram DM Alerts (EOSE guard, zero-content guarantee, 1-click & anon pairing)...');
+  assert.equal(
+    toPgSql('INSERT INTO bitchat_tg_alerts (pubkey_hex, manage_token_hash) VALUES (?, ?)', true),
+    'INSERT INTO bitchat_tg_alerts (pubkey_hex, manage_token_hash) VALUES ($1, $2)',
+    'bitchat_tg_alerts has no id column and must NOT append RETURNING id on PostgreSQL!'
+  );
+
+  const { createBitchatDmNotifier } = await import('../server/bitchatDmNotifier.js');
+  process.env.TELEGRAM_BOT_TOKEN = '123456:TEST_ARCADE_TOKEN';
+  process.env.KOMPAI_TELEGRAM_BOT_TOKEN = '654321:TEST_KOMPAI_TOKEN';
+
+  // (a) Anonymous pairing without Kombat Goals JWT
+  const startPairRes = await api('/api/bitchat/alerts/start-pair', {
+    method: 'POST',
+    body: { pubkeyHex: bobId.pkHex },
+  });
+  assert.equal(startPairRes.status, 200);
+  assert.match(startPairRes.data.pairCode, /^BC-[A-Z0-9]{6}$/);
+  assert.ok(startPairRes.data.manageToken.length >= 32);
+  const bobManageTok = startPairRes.data.manageToken;
+
+  // Simulate Bob tapping Start in @KombatGoalsArcadebot
+  const bcTgCalls = [];
+  const bcMockTgFetch = async (url, opts) => {
+    bcTgCalls.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, json: async () => ({ ok: true, result: { message_id: bcTgCalls.length } }) };
+  };
+  const pairUpdateRes = await processTelegramUpdate(
+    {
+      message: {
+        chat: { id: 777888, type: 'private' },
+        from: { first_name: 'Bob' },
+        text: `/start bitchat_${startPairRes.data.pairCode}`,
+      },
+    },
+    bcMockTgFetch,
+    '123456:TEST_ARCADE_TOKEN'
+  );
+  assert.equal(pairUpdateRes.handled, true);
+
+  // Status with valid manage token -> active=true; wrong token -> active=false (anti-enumeration!)
+  const bobAlertStatus = await api(`/api/bitchat/alerts/status?pubkey=${bobId.pkHex}`, {
+    headers: { 'X-BitChat-Manage': bobManageTok },
+  });
+  assert.equal(bobAlertStatus.status, 200);
+  assert.equal(bobAlertStatus.data.active, true);
+  assert.equal(bobAlertStatus.data.botKind, 'arcade');
+
+  const unauthAlertStatus = await api(`/api/bitchat/alerts/status?pubkey=${bobId.pkHex}`, {
+    headers: { 'X-BitChat-Manage': 'wrong-token' },
+  });
+  assert.equal(unauthAlertStatus.data.active, false, 'Wrong manage token must never reveal alert status');
+
+  // (b) 1-Click account activation via Sensei's already-linked Kompai Telegram chat (90001 from Suite 13!)
+  const enableAccRes = await api('/api/bitchat/alerts/enable-account', {
+    method: 'POST',
+    token: senseiToken,
+    body: { pubkeyHex: aliceId.pkHex, botKind: 'kompai' },
+  });
+  assert.equal(enableAccRes.status, 200);
+  assert.equal(enableAccRes.data.active, true);
+  assert.equal(enableAccRes.data.botKind, 'kompai');
+  const aliceManageTok = enableAccRes.data.manageToken;
+
+  // (c) Live Mock Relay Watcher Test: pre-EOSE historical Gift Wrap MUST be ignored, live post-EOSE triggers 1 neutral alert!
+  const alertRelayWss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => alertRelayWss.once('listening', resolve));
+  const alertRelayUrl = `ws://127.0.0.1:${alertRelayWss.address().port}`;
+
+  const oldHistoricWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, 'OLD MESSAGE MUST NOT ALERT');
+  const liveSecretText = 'TOP_SECRET_PAYLOAD_NEVER_LEAK_9911';
+  const liveNewWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, liveSecretText);
+
+  const alertTgCalls = [];
+  const alertMockFetch = async (url, opts) => {
+    alertTgCalls.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, json: async () => ({ ok: true, result: { message_id: alertTgCalls.length } }) };
+  };
+
+  alertRelayWss.on('connection', (rws) => {
+    rws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString());
+      if (frame[0] === 'REQ') {
+        const subId = frame[1];
+        // 1) Replay historical Gift Wrap BEFORE EOSE -> must NOT trigger Telegram alert!
+        rws.send(JSON.stringify(['EVENT', subId, oldHistoricWrap]));
+        rws.send(JSON.stringify(['EOSE', subId]));
+        // 2) Push brand-new live Gift Wrap AFTER EOSE (twice to also test event.id deduplication!)
+        setTimeout(() => {
+          if (rws.readyState === WebSocket.OPEN) {
+            rws.send(JSON.stringify(['EVENT', subId, liveNewWrap]));
+            rws.send(JSON.stringify(['EVENT', subId, liveNewWrap]));
+          }
+        }, 60);
+      }
+    });
+  });
+
+  const liveNotifier = createBitchatDmNotifier({
+    relays: [alertRelayUrl],
+    disableWatcher: false,
+    cooldownMs: 5000,
+    customFetch: alertMockFetch,
+  });
+
+  try {
+    await liveNotifier.refreshFromDb();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    assert.equal(alertTgCalls.length, 1, 'Expected EXACTLY 1 neutral Telegram alert (pre-EOSE & duplicate ignored)');
+    const sentAlert = alertTgCalls[0];
+    assert.equal(sentAlert.body.chat_id, 777888);
+    assert.ok(sentAlert.body.text.includes('Nuovo messaggio cifrato'), 'Alert must state neutral encrypted DM notice');
+    assert.ok(!sentAlert.body.text.includes(liveSecretText), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER contain plaintext!');
+    assert.ok(!sentAlert.body.text.includes(aliceId.pkHex), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER leak sender pubkey!');
+    assert.ok(!sentAlert.body.text.includes(bobId.pkHex), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER leak recipient pubkey!');
+    assert.ok(
+      sentAlert.body.reply_markup?.inline_keyboard?.[0]?.[0]?.url?.endsWith('/?lab=bitchat'),
+      'Alert button must deep-link directly to /?lab=bitchat'
+    );
+  } finally {
+    liveNotifier.close();
+    alertRelayWss.close();
+  }
+
+  // (d) Disable via API (Panic Wipe path) + /mutebitchat via Telegram
+  const disableAliceRes = await api('/api/bitchat/alerts/disable', {
+    method: 'POST',
+    body: { pubkeyHex: aliceId.pkHex, manageToken: aliceManageTok },
+  });
+  assert.equal(disableAliceRes.status, 200);
+  const aliceAfterDisable = await api(`/api/bitchat/alerts/status?pubkey=${aliceId.pkHex}`, {
+    headers: { 'X-BitChat-Manage': aliceManageTok },
+  });
+  assert.equal(aliceAfterDisable.data.active, false);
+
+  await processTelegramUpdate(
+    { message: { chat: { id: 777888, type: 'private' }, from: { first_name: 'Bob' }, text: '/mutebitchat' } },
+    bcMockTgFetch,
+    '123456:TEST_ARCADE_TOKEN'
+  );
+  const bobAfterMute = await api(`/api/bitchat/alerts/status?pubkey=${bobId.pkHex}`, {
+    headers: { 'X-BitChat-Manage': bobManageTok },
+  });
+  assert.equal(bobAfterMute.data.active, false, '/mutebitchat must remove Bob alerts cleanly');
+
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.KOMPAI_TELEGRAM_BOT_TOKEN;
   delete process.env.BITCHAT_DISABLE_TOR;
+  delete process.env.BITCHAT_DISABLE_NOTIFIER;
 
   console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G, ONLINENOTE ANTI-LEAK, KOMPAI & BITCHAT TOR/E2EE TESTS PASSED!');
 } finally {

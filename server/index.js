@@ -11,6 +11,7 @@ import { router as apiRouter } from './routes.js';
 import { createNotesRouter } from './notesRoutes.js';
 import { attachPvpServer } from './pvpServer.js';
 import { createBitchatProxyServer } from './nostrBlindProxy.js';
+import { createBitchatDmNotifier } from './bitchatDmNotifier.js';
 import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
 import { attachRussianAudioRoute } from './russianAudio.js';
 
@@ -71,13 +72,22 @@ function createRateLimiter({ windowMs = 60000, max = 160 } = {}) {
   };
 }
 
-export async function createAppServer({ allowLocalBitchatRelays = false, disableBitchatTor } = {}) {
+export async function createAppServer({
+  allowLocalBitchatRelays = false,
+  disableBitchatTor,
+  disableBitchatNotifier,
+} = {}) {
   await initDb();
   await initWebPush();
 
   const bitchatProxy = createBitchatProxyServer({
     allowLocalForTest: allowLocalBitchatRelays,
     disableTor: disableBitchatTor ?? process.env.BITCHAT_DISABLE_TOR === '1',
+  });
+  const bitchatNotifier = createBitchatDmNotifier({
+    disableWatcher: disableBitchatNotifier ?? process.env.BITCHAT_DISABLE_NOTIFIER === '1',
+    createTorAgent: bitchatProxy.createWatcherTorAgent,
+    onTorChange: bitchatProxy.onTorChange,
   });
 
   const app = express();
@@ -99,6 +109,7 @@ export async function createAppServer({ allowLocalBitchatRelays = false, disable
   attachRussianAudioRoute(app);
   attachTelegramBotRoutes(app);
   bitchatProxy.attachRoutes(app);
+  bitchatNotifier.attachRoutes(app);
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint API non trovato.' });
   });
@@ -229,10 +240,14 @@ export async function createAppServer({ allowLocalBitchatRelays = false, disable
     try {
       pvpWss.close();
     } catch {}
+    bitchatNotifier.close();
     bitchatProxy.close();
   });
 
-  return { app, server, bitchatProxy };
+  // Load any persisted Zero-Knowledge BitChat Telegram alert subscriptions on startup
+  bitchatNotifier.refreshFromDb().catch(() => {});
+
+  return { app, server, bitchatProxy, bitchatNotifier };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);

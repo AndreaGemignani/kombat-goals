@@ -36,6 +36,7 @@ import {
 } from './geohash.js';
 import { DEFAULT_DM_RELAYS, pickExactBitChatGeoRelays, pickRelaysForGeohash } from './georelays.js';
 import { BitChatTransport } from './bitchatTransport.js';
+import { getStoredToken } from '../../lib/api.js';
 import '../../styles/bitchat.css';
 
 const STORAGE_KEY = 'kombat_bitchat_state_v1';
@@ -172,6 +173,22 @@ export default function BitChatApp({ onNotify }) {
   // Delivery acknowledgements: eventId -> Set<relayUrl> count
   const [ackCounts, setAckCounts] = useState({});
 
+  // Zero-Knowledge Telegram DM Alert state (stores ONLY manageToken locally; server sees ONLY pubkeyHex!)
+  const [tgManageToken, setTgManageToken] = useState(() => initialStored?.tgManageToken || '');
+  const [tgAlertState, setTgAlertState] = useState({
+    loading: false,
+    active: false,
+    botKind: null,
+    hasAccountTelegram: false,
+    accountBots: [],
+    arcadeBotConfigured: false,
+    arcadeBotUsername: null,
+    watcherRelaysOpen: 0,
+    watcherRelaysTotal: 3,
+  });
+  const [tgPairInfo, setTgPairInfo] = useState(null); // { pairCode, deepLink, botUsername }
+  const [tgBusy, setTgBusy] = useState(false);
+
   // Refs for fresh state inside WebSocket callbacks
   const transportRef = useRef(null);
   const identityRef = useRef(identity);
@@ -180,6 +197,7 @@ export default function BitChatApp({ onNotify }) {
   const selectedPeerRef = useRef(selectedPeerPk);
   const geohashRef = useRef(geohash);
   const globalWipeAtRef = useRef(globalWipeAtSec);
+  const tgManageTokenRef = useRef(tgManageToken);
   const dmScrollRef = useRef(null);
   const geoScrollRef = useRef(null);
 
@@ -189,6 +207,7 @@ export default function BitChatApp({ onNotify }) {
   selectedPeerRef.current = selectedPeerPk;
   geohashRef.current = geohash;
   globalWipeAtRef.current = globalWipeAtSec;
+  tgManageTokenRef.current = tgManageToken;
 
   const notify = useCallback(
     (msg, type = 'info') => {
@@ -217,6 +236,7 @@ export default function BitChatApp({ onNotify }) {
         customRelays,
         lastWipeDay,
         globalWipeAtSec,
+        tgManageToken,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
     } catch {}
@@ -231,7 +251,140 @@ export default function BitChatApp({ onNotify }) {
     customRelays,
     lastWipeDay,
     globalWipeAtSec,
+    tgManageToken,
   ]);
+
+  // Fetch Zero-Knowledge Telegram Alert status for current pubkey
+  const fetchTgAlertStatus = useCallback(async (pkHex, manageTok) => {
+    if (!pkHex) return;
+    try {
+      const headers = {};
+      const jwt = getStoredToken();
+      if (jwt) headers.Authorization = `Bearer ${jwt}`;
+      if (manageTok) headers['X-BitChat-Manage'] = manageTok;
+      const res = await fetch(`/api/bitchat/alerts/status?pubkey=${encodeURIComponent(pkHex)}`, { headers });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) {
+        setTgAlertState({
+          loading: false,
+          active: Boolean(data.active),
+          botKind: data.botKind || null,
+          hasAccountTelegram: Boolean(data.hasAccountTelegram),
+          accountBots: Array.isArray(data.accountBots) ? data.accountBots : [],
+          arcadeBotConfigured: Boolean(data.arcadeBotConfigured),
+          arcadeBotUsername: data.arcadeBotUsername || null,
+          watcherRelaysOpen: Number(data.watcherRelaysOpen || 0),
+          watcherRelaysTotal: Number(data.watcherRelaysTotal || 3),
+        });
+        if (data.active) {
+          setTgPairInfo(null);
+        }
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    fetchTgAlertStatus(identity.pkHex, tgManageToken);
+  }, [identity.pkHex, tgManageToken, fetchTgAlertStatus]);
+
+  // Poll every 3s while waiting for anonymous Telegram `/start bitchat_BC-...` confirmation
+  useEffect(() => {
+    if (!tgPairInfo) return;
+    const timer = setInterval(() => {
+      fetchTgAlertStatus(identityRef.current.pkHex, tgManageTokenRef.current);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [tgPairInfo, fetchTgAlertStatus]);
+
+  const disableTgAlertsForIdentity = useCallback(async (pkHex, manageTok) => {
+    if (!pkHex || !manageTok) return;
+    try {
+      await fetch('/api/bitchat/alerts/disable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkeyHex: pkHex, manageToken: manageTok }),
+      });
+    } catch {}
+  }, []);
+
+  const handleEnableAccountTgAlerts = async (botKind) => {
+    setTgBusy(true);
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      const jwt = getStoredToken();
+      if (jwt) headers.Authorization = `Bearer ${jwt}`;
+      const res = await fetch('/api/bitchat/alerts/enable-account', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ pubkeyHex: identity.pkHex, botKind }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Attivazione fallita');
+      setTgManageToken(data.manageToken || '');
+      setTgPairInfo(null);
+      await fetchTgAlertStatus(identity.pkHex, data.manageToken);
+      notify(`🔔 Avvisi Telegram DM attivati su ${data.label || 'Telegram'}!`, 'success');
+    } catch (err) {
+      notify(err?.message || 'Errore attivazione avvisi Telegram', 'error');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleStartAnonTgPair = async () => {
+    setTgBusy(true);
+    try {
+      const res = await fetch('/api/bitchat/alerts/start-pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkeyHex: identity.pkHex }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Errore generazione link Telegram');
+      setTgManageToken(data.manageToken || '');
+      setTgPairInfo({
+        pairCode: data.pairCode,
+        deepLink: data.deepLink,
+        botUsername: data.botUsername,
+      });
+      notify('✈ Apri il link Telegram e premi Avvia per completare il collegamento anonimo!', 'info');
+    } catch (err) {
+      notify(err?.message || 'Errore avvio collegamento Telegram', 'error');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleDisableTgAlerts = async () => {
+    setTgBusy(true);
+    try {
+      await disableTgAlertsForIdentity(identity.pkHex, tgManageToken);
+      setTgManageToken('');
+      setTgPairInfo(null);
+      setTgAlertState((prev) => ({ ...prev, active: false, botKind: null }));
+      notify('🔕 Avvisi Telegram DM disattivati.', 'info');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleSendTestTgAlert = async () => {
+    setTgBusy(true);
+    try {
+      const res = await fetch('/api/bitchat/alerts/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkeyHex: identity.pkHex, manageToken: tgManageToken }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Invio test fallito');
+      notify('🔔 Notifica di test inviata su Telegram!', 'success');
+    } catch (err) {
+      notify(err?.message || 'Errore test Telegram', 'error');
+    } finally {
+      setTgBusy(false);
+    }
+  };
 
   // Exact 5 official BitChat georelays for `#geohash` (1:1 match with iOS/Android BitChat!)
   const exactGeoRelays = useMemo(() => pickExactBitChatGeoRelays(geohash, 5), [geohash]);
@@ -726,7 +879,10 @@ export default function BitChatApp({ onNotify }) {
       }
     }
 
-    // 3) Instant 0ms local crypto-shredding & fresh virgin anonymous identity
+    // 3) Instant 0ms local crypto-shredding, unregister old Telegram pubkey alert & rotate identity
+    if (oldIdentity?.pkHex && tgManageTokenRef.current) {
+      disableTgAlertsForIdentity(oldIdentity.pkHex, tgManageTokenRef.current);
+    }
     if (oldGeo) {
       geoWipedAtRef.current[oldGeo] = Math.floor(Date.now() / 1000);
     }
@@ -734,6 +890,9 @@ export default function BitChatApp({ onNotify }) {
     const fresh = generateIdentity();
     setIdentity(fresh);
     setNickname(getDefaultAnonNick(fresh));
+    setTgManageToken('');
+    setTgPairInfo(null);
+    setTgAlertState((prev) => ({ ...prev, active: false, botKind: null }));
     setContacts({});
     setPendingInvites([]);
     setDmMessages({});
@@ -1110,6 +1269,11 @@ export default function BitChatApp({ onNotify }) {
   const handleImportNsec = () => {
     try {
       const next = identityFromSecret(importNsecDraft);
+      if (tgManageTokenRef.current && identity.pkHex !== next.pkHex) {
+        disableTgAlertsForIdentity(identity.pkHex, tgManageTokenRef.current);
+        setTgManageToken('');
+        setTgPairInfo(null);
+      }
       setIdentity(next);
       setImportNsecDraft('');
       transportRef.current?.clearSeenCache();
@@ -1233,6 +1397,14 @@ export default function BitChatApp({ onNotify }) {
             title="Stealth = solo RAM (0 dati sul browser). Locale = salva contatti sul dispositivo con Wipe chat alle 23:59"
           >
             {stealthMode ? '👻 STEALTH (RAM)' : '💾 LOCALE'}
+          </button>
+          <button
+            type="button"
+            className={`bc-toggle-btn ${tgAlertState.active ? 'active' : ''}`}
+            onClick={() => setActiveTab('identity')}
+            title="Configura avvisi Telegram Zero-Knowledge per i DM privati (senza contenuto)"
+          >
+            {tgAlertState.active ? '🔔 TG ON' : '🔕 TG OFF'}
           </button>
           <span className="bc-badge wipe-pill" title="Azzeramento automatico cronologia locale e rotazione chiavi alle 23:59">
             🕛 Wipe 23:59 ({wipeCountdown})
@@ -1750,6 +1922,11 @@ export default function BitChatApp({ onNotify }) {
                   type="button"
                   className="bc-btn danger"
                   onClick={() => {
+                    if (tgManageTokenRef.current) {
+                      disableTgAlertsForIdentity(identity.pkHex, tgManageTokenRef.current);
+                      setTgManageToken('');
+                      setTgPairInfo(null);
+                    }
                     const fresh = generateIdentity();
                     setIdentity(fresh);
                     setNickname(getDefaultAnonNick(fresh));
@@ -1784,6 +1961,112 @@ export default function BitChatApp({ onNotify }) {
                   Importa nsec
                 </button>
               </div>
+            </div>
+
+            <div className="bc-card">
+              <div className="bc-card-title">
+                <span>🔔 Notifiche Telegram per DM Privati (Zero-Knowledge)</span>
+                <span className={`bc-badge ${tgAlertState.active ? 'tor-on' : 'offline'}`}>
+                  {tgAlertState.active
+                    ? `ATTIVE (${tgAlertState.botKind === 'kompai' ? 'Kompai' : 'Telegram'})`
+                    : 'DISATTIVE'}
+                </span>
+              </div>
+              <div className="bc-help-text">
+                Ricevi un avviso neutro su Telegram anche a <strong>browser chiuso</strong> quando arriva un nuovo DM
+                privato. Il server osserva solo la tua chiave pubblica <code>npub</code> per i pacchetti cifrati{' '}
+                <code>Kind 1059</code>: <strong>non conosce mai mittente né contenuto</strong>. Al 🔥 Panic Wipe
+                l'avviso viene rimosso automaticamente.
+              </div>
+
+              {tgAlertState.active ? (
+                <div className="bc-geo-row">
+                  <button
+                    type="button"
+                    className="bc-btn"
+                    disabled={tgBusy}
+                    onClick={handleSendTestTgAlert}
+                  >
+                    🔔 Invia Notifica Test
+                  </button>
+                  <button
+                    type="button"
+                    className="bc-btn danger"
+                    disabled={tgBusy}
+                    onClick={handleDisableTgAlerts}
+                  >
+                    🔕 Disattiva Avvisi
+                  </button>
+                  <span className="bc-help-text">
+                    Watcher relay DM: {tgAlertState.watcherRelaysOpen}/{tgAlertState.watcherRelaysTotal} aperti
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="bc-geo-row">
+                    {tgAlertState.accountBots.map((bot) => (
+                      <button
+                        key={bot.botKind}
+                        type="button"
+                        className="bc-btn"
+                        disabled={tgBusy}
+                        onClick={() => handleEnableAccountTgAlerts(bot.botKind)}
+                      >
+                        🔔 Attiva 1-Click ({bot.label})
+                      </button>
+                    ))}
+                    {tgAlertState.arcadeBotConfigured && (
+                      <button
+                        type="button"
+                        className={`bc-btn ${tgAlertState.accountBots.length > 0 ? 'secondary' : ''}`}
+                        disabled={tgBusy}
+                        onClick={handleStartAnonTgPair}
+                      >
+                        ✈ Collega Telegram Anonimo
+                      </button>
+                    )}
+                  </div>
+
+                  {tgPairInfo && (
+                    <div className="bc-panel-box" style={{ margin: 0 }}>
+                      <div className="bc-panel-title">
+                        <span>✈ Completa collegamento su Telegram</span>
+                        <button
+                          type="button"
+                          className="bc-contact-del"
+                          onClick={() => setTgPairInfo(null)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="bc-help-text">
+                        1) Clicca il pulsante qui sotto per aprire <strong>@{tgPairInfo.botUsername}</strong> su
+                        Telegram e premi <strong>Avvia</strong> (codice: <code>{tgPairInfo.pairCode}</code>).
+                        <br />
+                        2) Questa pagina rileverà l'attivazione automaticamente in 3 secondi.
+                      </div>
+                      <div className="bc-geo-row">
+                        <a
+                          href={tgPairInfo.deepLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bc-btn"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          ✈ Apri @{tgPairInfo.botUsername}
+                        </a>
+                        <button
+                          type="button"
+                          className="bc-btn secondary"
+                          onClick={() => fetchTgAlertStatus(identity.pkHex, tgManageToken)}
+                        >
+                          🔄 Verifica ora
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
             <div className="bc-card">

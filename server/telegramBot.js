@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getLeaderboard } from './gameLogic.js';
+import { completeTelegramBitchatPairing, muteBitchatAlertsForChat } from './bitchatDmNotifier.js';
 
 const DEFAULT_PUBLIC_URL = 'https://kombat-goals.onrender.com';
 
@@ -277,11 +278,43 @@ export async function processTelegramUpdate(update, customFetch = fetch, token =
 
   let reply = null;
   if (command === '/start' || command === '/play' || command === '/gioca') {
-    // Support deep link `/start MK-4821` or `/start pvp`!
-    if (argText && /^MK-[A-Z0-9]+$/i.test(argText)) {
+    // Support deep link `/start bitchat_BC-XXXXXX` for anonymous Zero-Knowledge BitChat DM alerts!
+    const bcMatch = /^bitchat_(BC-[A-Z0-9]{6})$/i.exec(argText || '');
+    if (bcMatch && isPrivate) {
+      const paired = await completeTelegramBitchatPairing(bcMatch[1], chatId);
+      if (paired.ok) {
+        reply = {
+          text: [
+            '🔔 <b>Avvisi BitChat DM attivati!</b>',
+            '',
+            'Riceverai un avviso discreto su Telegram ogni volta che arriva un nuovo messaggio cifrato nella tua chat privata.',
+            '<i>Contenuto e mittente restano cifrati E2EE e completamente invisibili al server.</i>',
+            '',
+            'Puoi disattivarli in qualsiasi momento da BitChat Lab oppure scrivendo /mutebitchat qui.',
+          ].join('\n'),
+          reply_markup: {
+            inline_keyboard: [[{ text: '📡 APRI BITCHAT', url: `${getPublicBaseUrl()}/?lab=bitchat` }]],
+          },
+        };
+      } else {
+        reply = {
+          text: '⚠️ Codice di collegamento BitChat non trovato o scaduto. Generane uno nuovo in <b>Labs → BitChat E2EE → Identità &amp; Relay</b>.',
+          reply_markup: {
+            inline_keyboard: [[{ text: '📡 APRI BITCHAT', url: `${getPublicBaseUrl()}/?lab=bitchat` }]],
+          },
+        };
+      }
+    } else if (argText && /^MK-[A-Z0-9]+$/i.test(argText)) {
       reply = buildChallengeMessage(msg.from?.first_name, argText, isPrivate);
     } else {
       reply = buildWelcomeMessage(msg.from?.first_name, isPrivate);
+    }
+  } else if (command === '/mutebitchat' || command === '/stopbitchat') {
+    if (isPrivate) {
+      await muteBitchatAlertsForChat(chatId);
+      reply = {
+        text: '🔕 <b>Avvisi BitChat DM disattivati.</b> Non riceverai più notifiche finché non li riattivi da BitChat Lab.',
+      };
     }
   } else if (command === '/rank' || command === '/classifica' || command === '/top') {
     reply = await buildRankMessage(isPrivate);

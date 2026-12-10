@@ -840,5 +840,10 @@ export function createBitchatProxyServer({
     } catch {}
   }
 
-  return { wss, getStatus, attachRoutes, close };
+  function createWatcherTorAgent(idx = 0) {
+    if (!torManager.isReady()) return null;
+    return torManager.createIsolatedAgent('bcwatch', idx);
+  }
+
+  return { wss, getStatus, attachRoutes, close, createWatcherTorAgent, onTorChange: (fn) => torManager.onChange(fn) };
 }

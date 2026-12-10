@@ -70,7 +70,7 @@ export function toPgSql(sql, appendReturningId = false) {
   if (
     appendReturningId &&
     /^\s*INSERT\s+INTO\s+/i.test(out) &&
-    !/^\s*INSERT\s+INTO\s+(app_settings|kompai_profiles|telegram_updates|user_notes|shared_notes|daily_tasks|telegram_prompts)\b/i.test(out) &&
+    !/^\s*INSERT\s+INTO\s+(app_settings|kompai_profiles|telegram_updates|user_notes|shared_notes|daily_tasks|telegram_prompts|bitchat_tg_alerts)\b/i.test(out) &&
     !/\bRETURNING\b/i.test(out)
   ) {
     out = `${out.trim().replace(/;$/, '')} RETURNING id`;
@@ -401,6 +401,16 @@ const SQLITE_SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE SET NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS bitchat_tg_alerts (
+    pubkey_hex TEXT PRIMARY KEY,
+    chat_id BIGINT,
+    bot_kind TEXT NOT NULL DEFAULT 'arcade',
+    pair_code TEXT UNIQUE,
+    manage_token_hash TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_bitchat_tg_alerts_enabled ON bitchat_tg_alerts(enabled, chat_id)`,
 ];
 
 const POSTGRES_SCHEMA = [
@@ -625,6 +635,16 @@ const POSTGRES_SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT),
     updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
   )`,
+  `CREATE TABLE IF NOT EXISTS bitchat_tg_alerts (
+    pubkey_hex TEXT PRIMARY KEY,
+    chat_id BIGINT,
+    bot_kind TEXT NOT NULL DEFAULT 'arcade',
+    pair_code TEXT UNIQUE,
+    manage_token_hash TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_bitchat_tg_alerts_enabled ON bitchat_tg_alerts(enabled, chat_id)`,
 ];
 
 const TAG_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
