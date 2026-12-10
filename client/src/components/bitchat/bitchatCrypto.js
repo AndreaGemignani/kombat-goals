@@ -19,11 +19,14 @@ import { unwrapEvent, wrapEvent } from 'nostr-tools/nip59';
 export const EVENT_KIND_DM_RUMOR = 14;
 export const EVENT_KIND_SEAL = 13;
 export const EVENT_KIND_GIFT_WRAP = 1059;
+export const EVENT_KIND_DELETION = 5;
 export const EVENT_KIND_GEOHASH_MSG = 20000;
 export const EVENT_KIND_GEOHASH_PRESENCE = 20001;
 
 export const RATCHET_PREFIX = 'kg-ratchet:v1:';
 export const INVITE_PREFIX = 'kgbc1:';
+export const GEO_PANIC_TAG = 'kg-room-panic';
+export const DM_PANIC_PREFIX = '__kg_panic_wipe__:v1:';
 export const GIFT_WRAP_LOOKBACK_SEC = 3 * 24 * 60 * 60; // 72h (> 48h NIP-59 fuzzing window)
 export const RATCHET_GRACE_MS = 3 * 60 * 60 * 1000; // 3h midnight boundary grace window
 
@@ -503,6 +506,45 @@ export function createGeohashPresenceEvent(senderSkHex, geohash) {
   );
 }
 
+/**
+ * Signed ephemeral Kind 20000 global room-wipe signal for Kombat Goals BitChat peers.
+ * Uses empty content so native BitChat phone apps cleanly ignore it without showing noise.
+ */
+export function createGeohashPanicEvent(senderSkHex, geohash) {
+  const skBytes = hexToBytes(senderSkHex);
+  const cleanGeo = String(geohash || 'sr').trim().toLowerCase();
+  return finalizeEvent(
+    {
+      kind: EVENT_KIND_GEOHASH_MSG,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['g', cleanGeo],
+        ['t', GEO_PANIC_TAG],
+      ],
+      content: '',
+    },
+    skBytes
+  );
+}
+
+/**
+ * NIP-09 Event Deletion Request (Kind 5) asking compliant Nostr relays to purge published event IDs.
+ */
+export function createDeletionEvent(senderSkHex, eventIds = []) {
+  const cleanIds = (eventIds || []).filter((id) => typeof id === 'string' && /^[0-9a-f]{64}$/i.test(id)).slice(-50);
+  if (cleanIds.length === 0) return null;
+  const skBytes = hexToBytes(senderSkHex);
+  return finalizeEvent(
+    {
+      kind: EVENT_KIND_DELETION,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: cleanIds.map((id) => ['e', id]),
+      content: '',
+    },
+    skBytes
+  );
+}
+
 export function parseGeohashEvent(ev) {
   if (!ev || (ev.kind !== EVENT_KIND_GEOHASH_MSG && ev.kind !== EVENT_KIND_GEOHASH_PRESENCE)) {
     return null;
@@ -512,6 +554,7 @@ export function parseGeohashEvent(ev) {
   const geoTag = tags.find((t) => Array.isArray(t) && t[0] === 'g' && t[1]);
   const nickTag = tags.find((t) => Array.isArray(t) && t[0] === 'n' && t[1]);
   const teleportTag = tags.find((t) => Array.isArray(t) && t[0] === 't' && t[1] === 'teleport');
+  const panicTag = tags.find((t) => Array.isArray(t) && t[0] === 't' && t[1] === GEO_PANIC_TAG);
   if (!geoTag) return null;
 
   return {
@@ -522,6 +565,7 @@ export function parseGeohashEvent(ev) {
     npub: npubEncode(String(ev.pubkey || '').toLowerCase()),
     nickname: nickTag ? String(nickTag[1]).slice(0, 24) : shortFingerprint(ev.pubkey),
     teleported: Boolean(teleportTag),
+    isRoomPanic: Boolean(panicTag && ev.kind === EVENT_KIND_GEOHASH_MSG),
     content: String(ev.content || ''),
     createdAt: Number(ev.created_at || Math.floor(Date.now() / 1000)),
   };

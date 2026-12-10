@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DM_PANIC_PREFIX,
   EVENT_KIND_GEOHASH_MSG,
   EVENT_KIND_GEOHASH_PRESENCE,
   EVENT_KIND_GIFT_WRAP,
   GIFT_WRAP_LOOKBACK_SEC,
   advanceRatchetToDay,
+  createDeletionEvent,
   createGeohashMessageEvent,
+  createGeohashPanicEvent,
   createGeohashPresenceEvent,
   createGiftWrappedDm,
   createRatchetInvite,
@@ -145,9 +148,14 @@ export default function BitChatApp({ onNotify }) {
   const [backupPass, setBackupPass] = useState('');
   const [importBackupDraft, setImportBackupDraft] = useState('');
 
-  // Panic Wipe 2-tap safety + 23:59 countdown
-  const [panicArmed, setPanicArmed] = useState(false);
+  // 23:59 Auto-Wipe countdown (Panic Wipe is immediate 1-tap with ZERO confirmation!)
   const [wipeCountdown, setWipeCountdown] = useState(() => formatCountdownHhMm(msUntilNext2359()));
+
+  // Track our published Kind 20000 event IDs in RAM so Panic Wipe can also send NIP-09 Kind 5 deletion
+  const sentGeoEventIdsRef = useRef([]);
+  // Monotonic wipe watermarks so slower Tor relays never replay pre-panic messages back onto a wiped screen!
+  const geoWipedAtRef = useRef({});
+  const dmWipedAtRef = useRef({});
 
   // Delivery acknowledgements: eventId -> Set<relayUrl> count
   const [ackCounts, setAckCounts] = useState({});
@@ -282,6 +290,34 @@ export default function BitChatApp({ onNotify }) {
           }
         }
 
+        // Check if this is an authenticated Remote DM Panic Wipe signal (`__kg_panic_wipe__:v1:...`)
+        if (!ratchetError && decryptedText.startsWith(DM_PANIC_PREFIX)) {
+          const ageSec = Math.abs(Math.floor(Date.now() / 1000) - rumor.createdAt);
+          if (ageSec <= 300) {
+            dmWipedAtRef.current[senderPk] = Math.max(dmWipedAtRef.current[senderPk] || 0, rumor.createdAt);
+            setDmMessages((prev) => ({ ...prev, [senderPk]: [] }));
+            if (updatedRatchet) {
+              try {
+                const purged = await advanceRatchetToDay(
+                  updatedRatchet,
+                  Math.max(updatedRatchet.day, getUtcDayIndex()),
+                  { purgeGrace: true }
+                );
+                setContacts((prev) =>
+                  prev[senderPk] ? { ...prev, [senderPk]: { ...prev[senderPk], ratchet: purged, unread: 0 } } : prev
+                );
+              } catch {}
+            }
+            notify('🔥 Panic Mode globale: chat privata azzerata per tutti.', 'warning');
+          }
+          return;
+        }
+
+        // Ignore slower-relay replays older than the latest remote DM panic watermark
+        if (dmWipedAtRef.current[senderPk] && rumor.createdAt <= dmWipedAtRef.current[senderPk]) {
+          return;
+        }
+
         // Check if this is an automatic silent handshake hello (`__kg_ratchet_hello__:nick`)
         let helloNick = null;
         if (!ratchetError && decryptedText.startsWith(RATCHET_HELLO_PREFIX)) {
@@ -338,6 +374,29 @@ export default function BitChatApp({ onNotify }) {
       ) {
         const parsed = parseGeohashEvent(event);
         if (!parsed || parsed.geohash !== geohashRef.current) return;
+
+        // Global Room Panic Wipe signal (`Kind 20000` with `["t", "kg-room-panic"]`):
+        // immediately clears the Geohash room for EVERY Kombat Goals BitChat participant!
+        if (parsed.isRoomPanic) {
+          const ageSec = Math.abs(Math.floor(Date.now() / 1000) - parsed.createdAt);
+          if (ageSec <= 300) {
+            geoWipedAtRef.current[parsed.geohash] = Math.max(
+              geoWipedAtRef.current[parsed.geohash] || 0,
+              parsed.createdAt
+            );
+            setGeoMessages([]);
+            setGeoPeers({});
+            if (parsed.pubkey !== identityRef.current.pkHex) {
+              notify(`🔥 Panic Mode globale: stanza #${parsed.geohash} azzerata per tutti.`, 'warning');
+            }
+          }
+          return;
+        }
+
+        // Ignore slower-relay replays older than the room's panic watermark
+        if (geoWipedAtRef.current[parsed.geohash] && parsed.createdAt <= geoWipedAtRef.current[parsed.geohash]) {
+          return;
+        }
 
         // Track active peer presence
         setGeoPeers((prev) => ({
@@ -565,15 +624,54 @@ export default function BitChatApp({ onNotify }) {
     }
   }, [geoMessages]);
 
-  // Auto-disarm Panic button after 4 seconds
-  useEffect(() => {
-    if (!panicArmed) return;
-    const t = setTimeout(() => setPanicArmed(false), 4000);
-    return () => clearTimeout(t);
-  }, [panicArmed]);
-
-  // ---- Panic Wipe (instant crypto-shredding of all keys, contacts, ratchets & messages) ----
+  // ---- Immediate 1-Tap Global Panic Wipe (NO confirmation!) ----
+  // Broadcasts room panic to #geohash + authenticated DM panic to all contacts,
+  // sends NIP-09 Kind 5 deletion for published session events, and instantly wipes local device.
   const executePanicWipe = useCallback(() => {
+    const oldIdentity = identityRef.current;
+    const oldGeo = geohashRef.current;
+    const oldContacts = Object.values(contactsRef.current || {});
+    const oldGeoIds = [...sentGeoEventIdsRef.current];
+    sentGeoEventIdsRef.current = [];
+    const tr = transportRef.current;
+
+    // 1) Broadcast signed Global Room Panic (`Kind 20000` + `["t", "kg-room-panic"]`) to #geohash
+    if (tr && oldIdentity?.skHex) {
+      try {
+        if (oldGeo) {
+          const geoPanicEv = createGeohashPanicEvent(oldIdentity.skHex, oldGeo);
+          tr.publish(geoPanicEv);
+        }
+        const delEv = createDeletionEvent(oldIdentity.skHex, oldGeoIds);
+        if (delEv) tr.publish(delEv);
+      } catch {}
+
+      // 2) Broadcast authenticated encrypted DM Panic Wipe to every private DM contact
+      if (oldContacts.length > 0) {
+        const panicBody = `${DM_PANIC_PREFIX}${Date.now()}`;
+        const nowSec = Math.floor(Date.now() / 1000);
+        Promise.all(
+          oldContacts.map(async (peer) => {
+            try {
+              let wireContent = panicBody;
+              if (peer.ratchet) {
+                const enc = await encryptRatchetPayload(peer.ratchet, panicBody);
+                wireContent = enc.payload;
+              }
+              const wrap = createGiftWrappedDm(oldIdentity.skHex, peer.pkHex, wireContent, {
+                realTimestampSec: nowSec,
+              });
+              tr.publish(wrap);
+            } catch {}
+          })
+        ).catch(() => {});
+      }
+    }
+
+    // 3) Instant 0ms local crypto-shredding & fresh virgin anonymous identity
+    if (oldGeo) {
+      geoWipedAtRef.current[oldGeo] = Math.floor(Date.now() / 1000);
+    }
     purgeStoredState();
     const fresh = generateIdentity();
     setIdentity(fresh);
@@ -581,30 +679,16 @@ export default function BitChatApp({ onNotify }) {
     setContacts({});
     setPendingInvites([]);
     setDmMessages({});
-    setGeoMessages([
-      {
-        id: `sys-panic-${Date.now()}`,
-        system: true,
-        createdAt: Math.floor(Date.now() / 1000),
-        text: '🔥 PANIC WIPE COMPLETATO: chiavi private, contatti, ratchet e cronologia distrutti. Nuova identità vergine generata.',
-      },
-    ]);
+    setGeoMessages([]);
+    setGeoPeers({});
     setSelectedPeerPk(null);
     setInviteModal(null);
     setAddContactOpen(false);
-    setPanicArmed(false);
     setShowNsec(false);
-    transportRef.current?.clearSeenCache();
-    notify('🔥 PANIC WIPE eseguito! Tutte le chiavi e chat locali distrutte.', 'warning');
+    setDmInput('');
+    setGeoInput('');
+    notify('🔥 PANIC WIPE GLOBALE eseguito: stanza e chat azzerate per tutti + nuova identità.', 'warning');
   }, [notify]);
-
-  const handlePanicClick = () => {
-    if (!panicArmed) {
-      setPanicArmed(true);
-      return;
-    }
-    executePanicWipe();
-  };
 
   // ---- Toggle Strict Tor & Stealth Mode ----
   const toggleStrictTor = () => {
@@ -848,6 +932,7 @@ export default function BitChatApp({ onNotify }) {
     try {
       const ev = createGeohashMessageEvent(identity.skHex, geohash, raw, { nickname });
       transportRef.current?.publish(ev);
+      sentGeoEventIdsRef.current = [...sentGeoEventIdsRef.current.slice(-49), ev.id];
       setGeoMessages((prev) => [
         ...prev,
         {
@@ -1051,11 +1136,11 @@ export default function BitChatApp({ onNotify }) {
 
         <button
           type="button"
-          className={`bc-panic-btn ${panicArmed ? 'armed' : ''}`}
-          onClick={handlePanicClick}
-          title="Cancella istantaneamente chiavi, contatti, ratchet e cronologia locale"
+          className="bc-panic-btn"
+          onClick={executePanicWipe}
+          title="1-tap immediato (senza conferma): azzera la stanza per tutti e distrugge chiavi/chat locali"
         >
-          {panicArmed ? '⚠ CONFERMA PANIC!' : '🔥 PANIC WIPE'}
+          🔥 PANIC WIPE
         </button>
       </div>
 

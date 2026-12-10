@@ -1266,8 +1266,11 @@ try {
     '../server/nostrBlindProxy.js'
   );
   const {
+    DM_PANIC_PREFIX,
     advanceRatchetToDay,
+    createDeletionEvent,
     createGeohashMessageEvent,
+    createGeohashPanicEvent,
     createGeohashPresenceEvent,
     createGiftWrappedDm,
     createRatchetInvite,
@@ -1437,6 +1440,29 @@ try {
   const parsedPres = parseGeohashEvent(presEv);
   assert.equal(parsedPres.kind, 20001);
   assert.equal(parsedPres.content, '');
+
+  // Global Room Panic Wipe event (`Kind 20000` + `["t", "kg-room-panic"]`, empty content for native phone silence)
+  const geoPanicEv = createGeohashPanicEvent(aliceId.skHex, 'srb1');
+  const parsedGeoPanic = parseGeohashEvent(geoPanicEv);
+  assert.equal(parsedGeoPanic.kind, 20000);
+  assert.equal(parsedGeoPanic.geohash, 'srb1');
+  assert.equal(parsedGeoPanic.isRoomPanic, true);
+  assert.equal(parsedGeoPanic.content, '');
+  const delEv = createDeletionEvent(aliceId.skHex, [geoEv.id]);
+  assert.equal(delEv.kind, 5);
+  assert.deepEqual(delEv.tags, [['e', geoEv.id]]);
+
+  // Authenticated Remote DM Panic Wipe roundtrip (inside NIP-59 + Daily HKDF Ratchet)
+  const encDmPanic = await encryptRatchetPayload(encD1Second.ratchet, `${DM_PANIC_PREFIX}12345`, {
+    nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+  });
+  const dmPanicWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, encDmPanic.payload);
+  const unwrappedDmPanic = unwrapGiftWrappedDm(dmPanicWrap, bobId.skHex);
+  const decDmPanic = await decryptRatchetPayload(bobRatchetPurgedD1, unwrappedDmPanic.content, {
+    nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+  });
+  assert.equal(decDmPanic.ok, true);
+  assert.ok(decDmPanic.plaintext.startsWith(DM_PANIC_PREFIX), 'Authenticated remote DM panic must decrypt cleanly');
 
   const backupBundle = await encryptBackupBundle({ skHex: aliceId.skHex, nick: 'Alice' }, 'super-secret-pass');
   const decryptedBackup = await decryptBackupBundle(backupBundle, 'super-secret-pass');
