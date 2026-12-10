@@ -17,6 +17,7 @@ export default function MobileHomeLobby({
   onOpenNewGoal,
   onOpenAllGoals,
   onOpenDojo,
+  onOpenLabApp,
   onChallengeFriend,
   onNotify,
 }) {
@@ -205,6 +206,46 @@ export default function MobileHomeLobby({
           </div>
         </div>
       </div>
+
+      {/* QUICK LAB LAUNCHER BAR RIGHT UNDER FIGHTER ANIMATION */}
+      {onOpenLabApp && (
+        <div className="m-home-lab-bar" role="navigation" aria-label="Lab">
+          <button
+            type="button"
+            className="m-home-lab-hub-btn"
+            onClick={() => onOpenLabApp(null)}
+            title={t.labsSubtitle}
+          >
+            🧪 LAB
+          </button>
+          <div className="m-home-lab-pills">
+            <button
+              type="button"
+              className="m-home-lab-pill accent-cyan"
+              onClick={() => onOpenLabApp('russian')}
+            >
+              <span>🎧</span>
+              <span>{lang === 'en' ? 'Russian' : 'Russo'}</span>
+            </button>
+            <button
+              type="button"
+              className="m-home-lab-pill accent-gold"
+              onClick={() => onOpenLabApp('notes')}
+            >
+              <span>{user?.notesUnlocked ? '📓' : '🔒'}</span>
+              <span>Note</span>
+            </button>
+            <button
+              type="button"
+              className="m-home-lab-pill accent-green"
+              onClick={() => onOpenLabApp('bitchat')}
+            >
+              <span>📡</span>
+              <span>BitChat</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* URGENT MISSIONS QUICK DECK */}
       <div className="m-home-quests-box">

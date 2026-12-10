@@ -492,6 +492,13 @@ function KombatGoalsApp() {
     if (tab === 'dojo' || tab === 'goals' || tab === 'home') loadSessionData();
   };
 
+  const openLabApp = (appId = null) => {
+    sfx.click();
+    triggerHaptic(12);
+    setPendingLabApp(appId || null);
+    setActiveTab('labs');
+  };
+
   if (booting) {
     return (
       <div
@@ -740,6 +747,7 @@ function KombatGoalsApp() {
                   }}
                   onOpenAllGoals={() => switchTab('goals')}
                   onOpenDojo={() => switchTab('dojo')}
+                  onOpenLabApp={openLabApp}
                   onChallengeFriend={() => {
                     setPendingArenaMode('pvp_online');
                     setActiveTab('arena');
@@ -1266,6 +1274,49 @@ function KombatGoalsApp() {
           </nav>
 
           {openChallengeBar && <div style={{ marginBottom: 12 }}>{openChallengeBar}</div>}
+
+          {activeTab === 'goals' && (
+            <div className="desktop-lab-bar" role="navigation" aria-label="Lab">
+              <button
+                type="button"
+                className="desktop-lab-label"
+                onClick={() => openLabApp(null)}
+                title={t.labsSubtitle}
+              >
+                🧪 LAB
+              </button>
+              <div className="desktop-lab-pills">
+                <button
+                  type="button"
+                  className="desktop-lab-pill accent-cyan"
+                  onClick={() => openLabApp('russian')}
+                >
+                  🎧 {lang === 'en' ? 'Oral Russian 14D' : 'Russo Orale 14G'}
+                </button>
+                <button
+                  type="button"
+                  className="desktop-lab-pill accent-gold"
+                  onClick={() => openLabApp('notes')}
+                >
+                  {user?.notesUnlocked ? '📓' : '🔒'} OnlineNote + Kompai
+                </button>
+                <button
+                  type="button"
+                  className="desktop-lab-pill accent-green"
+                  onClick={() => openLabApp('bitchat')}
+                >
+                  📡 BitChat E2EE
+                </button>
+              </div>
+              <button
+                type="button"
+                className="desktop-lab-all"
+                onClick={() => openLabApp(null)}
+              >
+                {lang === 'en' ? 'All Labs →' : 'Tutti i Lab →'}
+              </button>
+            </div>
+          )}
 
           <main>
             {activeTab === 'goals' && (

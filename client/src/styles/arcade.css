@@ -589,3 +589,101 @@ body {
 .table-arcade tr.is-me td {
   background: rgba(255, 42, 133, 0.12);
 }
+
+/* Desktop Quick Lab Bar on Home Screen */
+.desktop-lab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: linear-gradient(90deg, rgba(10, 6, 28, 0.95), rgba(8, 20, 30, 0.95));
+  border: 1.5px solid rgba(0, 240, 255, 0.42);
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.1);
+  flex-wrap: wrap;
+}
+
+.desktop-lab-label {
+  background: rgba(0, 240, 255, 0.12);
+  border: 1.5px solid var(--neon-cyan);
+  color: #aef9ff;
+  font-family: var(--font-arcade);
+  font-size: 0.52rem;
+  padding: 5px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.desktop-lab-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+
+.desktop-lab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  background: rgba(8, 4, 20, 0.92);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  font-family: var(--font-pixel);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.desktop-lab-pill:hover {
+  transform: translateY(-1px);
+  color: #fff;
+}
+
+.desktop-lab-pill.accent-cyan {
+  border-color: rgba(0, 240, 255, 0.55);
+  color: #a5f3fc;
+}
+
+.desktop-lab-pill.accent-cyan:hover {
+  border-color: var(--neon-cyan);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+}
+
+.desktop-lab-pill.accent-gold {
+  border-color: rgba(255, 208, 0, 0.55);
+  color: #fef08a;
+}
+
+.desktop-lab-pill.accent-gold:hover {
+  border-color: var(--neon-gold);
+  box-shadow: 0 0 10px rgba(255, 208, 0, 0.25);
+}
+
+.desktop-lab-pill.accent-green {
+  border-color: rgba(34, 255, 136, 0.6);
+  color: #86efac;
+  background: rgba(5, 22, 16, 0.92);
+}
+
+.desktop-lab-pill.accent-green:hover {
+  border-color: #22ff88;
+  box-shadow: 0 0 10px rgba(34, 255, 136, 0.28);
+}
+
+.desktop-lab-all {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-family: var(--font-arcade);
+  font-size: 0.45rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.desktop-lab-all:hover {
+  color: var(--neon-cyan);
+}
