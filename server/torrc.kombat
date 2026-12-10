@@ -1,0 +1,10 @@
+# Low-RAM Tor client configuration for Kombat Goals BitChat Blind Proxy (Render Free 512MB)
+ClientOnly 1
+SocksPort 127.0.0.1:9050 IsolateClientAuth
+DataDirectory /tmp/kombat-tor-data
+MaxMemInQueues 24 MB
+AvoidDiskWrites 1
+NumEntryGuards 2
+ConnectionPadding 0
+DisableDebuggerAttachment 0
+Log notice stdout

@@ -22,9 +22,11 @@
     "@tiptap/react": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
     "express": "^5.1.0",
+    "nostr-tools": "^2.26.1",
     "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "socks-proxy-agent": "^10.1.0",
     "ws": "^8.18.1"
   },
   "devDependencies": {

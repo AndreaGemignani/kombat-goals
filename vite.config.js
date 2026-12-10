@@ -19,6 +19,10 @@ export default defineConfig({
         target: 'ws://localhost:3000',
         ws: true,
       },
+      '/ws-bitchat': {
+        target: 'ws://localhost:3000',
+        ws: true,
+      },
     },
   },
   build: {

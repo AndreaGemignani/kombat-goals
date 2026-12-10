@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 // Use isolated temp DB for automated test suite
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kombat-goals-test-'));
 process.env.DATA_DIR = tempDir;
 process.env.DB_PATH = path.join(tempDir, 'test.db');
+process.env.BITCHAT_DISABLE_TOR = '1';
 
 const { createAppServer } = await import('../server/index.js');
 const { db, toPgSql } = await import('../server/db.js');
@@ -1259,7 +1261,275 @@ try {
 
   delete process.env.NOTES_UNLOCK_PASSWORD;
 
-  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G, ONLINENOTE ANTI-LEAK & KOMPAI TESTS PASSED!');
+  console.log('14. BitChat Lab: Blind Proxy anti-SSRF, NIP-17/59 (-48h), Daily HKDF Ratchet Forward Secrecy & Geohash Kind 20000...');
+  const { createBitchatProxyServer, isPrivateOrReservedIp, validateRelayUrl } = await import(
+    '../server/nostrBlindProxy.js'
+  );
+  const {
+    advanceRatchetToDay,
+    createGeohashMessageEvent,
+    createGeohashPresenceEvent,
+    createGiftWrappedDm,
+    createRatchetInvite,
+    decryptBackupBundle,
+    decryptRatchetPayload,
+    encryptBackupBundle,
+    encryptRatchetPayload,
+    generateIdentity,
+    getUtcDayIndex,
+    identityFromSecret,
+    parseContactInviteOrNpub,
+    parseGeohashEvent,
+    unwrapGiftWrappedDm,
+  } = await import('../client/src/components/bitchat/bitchatCrypto.js');
+  const { decodeGeohash, encodeGeohash } = await import('../client/src/components/bitchat/geohash.js');
+  const { pickRelaysForGeohash } = await import('../client/src/components/bitchat/georelays.js');
+
+  // 14a. Public anonymous telemetry endpoint (zero auth, zero PII)
+  const bcStatusRes = await api('/api/bitchat/status');
+  assert.equal(bcStatusRes.status, 200);
+  assert.equal(bcStatusRes.data.ok, true);
+  assert.equal(typeof bcStatusRes.data.torInstalled, 'boolean');
+  assert.equal(typeof bcStatusRes.data.torReady, 'boolean');
+  const healthWithBc = await api('/api/health');
+  assert.ok(healthWithBc.data.runtime?.bitchatTor, '/api/health must include runtime.bitchatTor');
+
+  // 14b. Strict SSRF URL & private IP blocking
+  assert.equal(isPrivateOrReservedIp('127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('10.20.30.40'), true);
+  assert.equal(isPrivateOrReservedIp('169.254.169.254'), true);
+  assert.equal(isPrivateOrReservedIp('192.168.1.5'), true);
+  assert.equal(isPrivateOrReservedIp('172.16.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('::1'), true);
+  assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('1.1.1.1'), false);
+
+  for (const badUrl of [
+    'ws://127.0.0.1:8080',
+    'wss://127.0.0.1',
+    'wss://localhost',
+    'wss://169.254.169.254',
+    'wss://10.0.0.1',
+    'wss://192.168.1.1',
+    'wss://[::1]',
+    'http://relay.damus.io',
+    'wss://user:pass@relay.damus.io',
+    'wss://relay.damus.io:9999',
+  ]) {
+    assert.equal(validateRelayUrl(badUrl).ok, false, `SSRF URL must be blocked: ${badUrl}`);
+  }
+  assert.equal(validateRelayUrl('wss://relay.damus.io').ok, true);
+  assert.equal(validateRelayUrl('wss://nos.lol:443').ok, true);
+  assert.equal(validateRelayUrl('wss://relay.chorus.community:8443').ok, true);
+
+  // 14c. Production /ws-bitchat connects anonymously without JWT and rejects SSRF targets
+  const prodBcWs = new WebSocket(`ws://127.0.0.1:${port}/ws-bitchat`);
+  const prodBcMsgs = [];
+  await new Promise((resolve, reject) => {
+    prodBcWs.once('error', reject);
+    prodBcWs.on('message', (d) => {
+      const m = JSON.parse(d.toString());
+      prodBcMsgs.push(m);
+      if (m.op === 'error' && m.code === 'invalid_relay') resolve();
+    });
+    prodBcWs.once('open', () => {
+      prodBcWs.send(JSON.stringify({ op: 'connect', relays: ['ws://127.0.0.1:9999'], strictTor: false }));
+    });
+  });
+  assert.ok(prodBcMsgs.some((m) => m.op === 'status'), 'Blind proxy must send initial status');
+  assert.ok(
+    prodBcMsgs.some((m) => m.op === 'error' && m.code === 'invalid_relay'),
+    'Production Blind Proxy MUST reject local SSRF relay URL'
+  );
+  prodBcWs.close();
+
+  // 14d. Geohash encoding/decoding + nearest georelay selection
+  const florenceGeo = encodeGeohash(43.77, 11.25, 5);
+  assert.ok(florenceGeo.startsWith('srb1'), `Expected Florence geohash starting with srb1, got ${florenceGeo}`);
+  const decodedGeo = decodeGeohash(florenceGeo);
+  assert.ok(Math.abs(decodedGeo.lat - 43.77) < 0.05 && Math.abs(decodedGeo.lon - 11.25) < 0.05);
+  const pickedRelays = pickRelaysForGeohash('srb1', 5);
+  assert.equal(pickedRelays.length, 5);
+  assert.ok(pickedRelays.includes('wss://relay.damus.io'));
+
+  // 14e. NIP-17 / NIP-44 v2 / NIP-59 Gift Wrap (-48h fuzzing, ephemeral key, anti-eavesdrop)
+  const aliceId = generateIdentity();
+  const bobId = generateIdentity();
+  const eveId = generateIdentity();
+  const restoredAlice = identityFromSecret(aliceId.nsec);
+  assert.equal(restoredAlice.pkHex, aliceId.pkHex);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const stdWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, 'Ciao Bob da BitChat NIP-17!', {
+    realTimestampSec: nowSec,
+  });
+  assert.equal(stdWrap.kind, 1059);
+  assert.notEqual(stdWrap.pubkey, aliceId.pkHex, 'Outer gift wrap MUST use an ephemeral key (hide sender!)');
+  assert.deepEqual(stdWrap.tags, [['p', bobId.pkHex]], 'Outer wrap tags must only contain recipient p-tag');
+  assert.ok(
+    stdWrap.created_at <= nowSec + 5 && stdWrap.created_at >= nowSec - 2 * 24 * 60 * 60 - 5,
+    'Outer wrap timestamp MUST be fuzzed within [now - 48h, now]'
+  );
+
+  const unwrapped = unwrapGiftWrappedDm(stdWrap, bobId.skHex);
+  assert.equal(unwrapped.senderPubkey, aliceId.pkHex);
+  assert.equal(unwrapped.content, 'Ciao Bob da BitChat NIP-17!');
+  assert.throws(() => unwrapGiftWrappedDm(stdWrap, eveId.skHex), 'Third-party Eve MUST NOT decrypt Bob gift wrap');
+
+  // 14f. Daily HKDF Ratchet Mathematical Forward Secrecy Proof
+  const day0Ms = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const day0 = getUtcDayIndex(day0Ms);
+  const { inviteCode, ratchet: aliceRatchetD0 } = createRatchetInvite(aliceId, 'Alice', day0Ms);
+  const bobParsedInvite = parseContactInviteOrNpub(inviteCode);
+  assert.equal(bobParsedInvite.mode, 'ratchet');
+  assert.equal(bobParsedInvite.pkHex, aliceId.pkHex);
+
+  // Day 0 message encrypt & decrypt
+  const encD0 = await encryptRatchetPayload(aliceRatchetD0, 'Segreto del Giorno 0', { nowMs: day0Ms });
+  const decD0 = await decryptRatchetPayload(bobParsedInvite.ratchet, encD0.payload, { nowMs: day0Ms });
+  assert.equal(decD0.ok, true);
+  assert.equal(decD0.plaintext, 'Segreto del Giorno 0');
+
+  // Advance to Day + 1 (within 3h grace window -> late Day 0 message still decryptable)
+  const day1EarlyMs = day0Ms + 24 * 60 * 60 * 1000;
+  const encD1 = await encryptRatchetPayload(encD0.ratchet, 'Messaggio del Giorno 1', { nowMs: day1EarlyMs });
+  assert.equal(encD1.day, day0 + 1);
+  const decD1 = await decryptRatchetPayload(decD0.ratchet, encD1.payload, { nowMs: day1EarlyMs });
+  assert.equal(decD1.ok, true);
+  assert.equal(decD1.plaintext, 'Messaggio del Giorno 1');
+
+  const lateD0InGrace = await decryptRatchetPayload(decD1.ratchet, encD0.payload, { nowMs: day1EarlyMs });
+  assert.equal(lateD0InGrace.ok, true, 'Message from Day 0 should still decrypt within short midnight grace window');
+
+  // After 23:59 Auto-Wipe / grace expiry -> Day 0 ciphertext MUST be permanently undecryptable!
+  const bobRatchetPurgedD1 = await advanceRatchetToDay(decD1.ratchet, day0 + 1, { purgeGrace: true });
+  assert.equal(bobRatchetPurgedD1.prevKeyB64, null, 'Grace key MUST be destroyed after purge');
+  const forwardSecrecyCheck = await decryptRatchetPayload(bobRatchetPurgedD1, encD0.payload, {
+    nowMs: day1EarlyMs + 5 * 60 * 60 * 1000,
+  });
+  assert.equal(forwardSecrecyCheck.ok, false, 'FORWARD SECRECY: Day+1 key MUST NOT decrypt Day 0 ciphertext!');
+  assert.equal(forwardSecrecyCheck.expired, true);
+
+  // Day+1 new messages still work automatically without re-exchanging any invite!
+  const encD1Second = await encryptRatchetPayload(encD1.ratchet, 'Ancora sincronizzati!', {
+    nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+  });
+  const decD1Second = await decryptRatchetPayload(bobRatchetPurgedD1, encD1Second.payload, {
+    nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+  });
+  assert.equal(decD1Second.ok, true);
+  assert.equal(decD1Second.plaintext, 'Ancora sincronizzati!');
+
+  // 14g. Geohash Kind 20000 / 20001 & Encrypted Backup roundtrip
+  const geoEv = createGeohashMessageEvent(aliceId.skHex, 'spz', 'Ciao Firenze!', { nickname: 'anon_fi' });
+  const parsedGeoEv = parseGeohashEvent(geoEv);
+  assert.equal(parsedGeoEv.kind, 20000);
+  assert.equal(parsedGeoEv.geohash, 'spz');
+  assert.equal(parsedGeoEv.nickname, 'anon_fi');
+  assert.equal(parsedGeoEv.content, 'Ciao Firenze!');
+  const presEv = createGeohashPresenceEvent(aliceId.skHex, 'spz');
+  const parsedPres = parseGeohashEvent(presEv);
+  assert.equal(parsedPres.kind, 20001);
+  assert.equal(parsedPres.content, '');
+
+  const backupBundle = await encryptBackupBundle({ skHex: aliceId.skHex, nick: 'Alice' }, 'super-secret-pass');
+  const decryptedBackup = await decryptBackupBundle(backupBundle, 'super-secret-pass');
+  assert.equal(decryptedBackup.skHex, aliceId.skHex);
+  await assert.rejects(() => decryptBackupBundle(backupBundle, 'wrong-password'));
+
+  // 14h. Full End-to-End Relay Multiplexing through Blind Proxy (Alice -> Blind Proxy -> Mock Nostr Relay -> Blind Proxy -> Bob)
+  const mockRelayWss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => mockRelayWss.once('listening', resolve));
+  const mockRelayPort = mockRelayWss.address().port;
+  const mockRelayUrl = `ws://127.0.0.1:${mockRelayPort}`;
+  const relaySubs = new Map(); // ws -> Set<subId>
+  mockRelayWss.on('connection', (rws) => {
+    relaySubs.set(rws, new Set());
+    rws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString());
+      if (frame[0] === 'REQ') {
+        relaySubs.get(rws).add(frame[1]);
+        rws.send(JSON.stringify(['EOSE', frame[1]]));
+      } else if (frame[0] === 'EVENT') {
+        const ev = frame[1];
+        rws.send(JSON.stringify(['OK', ev.id, true, '']));
+        for (const [peerWs, subs] of relaySubs.entries()) {
+          if (peerWs.readyState === WebSocket.OPEN) {
+            for (const subId of subs) {
+              peerWs.send(JSON.stringify(['EVENT', subId, ev]));
+            }
+          }
+        }
+      }
+    });
+    rws.on('close', () => relaySubs.delete(rws));
+  });
+
+  const testProxy = createBitchatProxyServer({ allowLocalForTest: true, disableTor: true });
+  const testProxyHttp = http.createServer();
+  testProxyHttp.on('upgrade', (req, sock, head) => {
+    testProxy.wss.handleUpgrade(req, sock, head, (ws) => testProxy.wss.emit('connection', ws, req));
+  });
+  await new Promise((resolve) => testProxyHttp.listen(0, '127.0.0.1', resolve));
+  const testProxyPort = testProxyHttp.address().port;
+
+  try {
+    const connectProxyClient = () =>
+      new Promise((resolve, reject) => {
+        const cws = new WebSocket(`ws://127.0.0.1:${testProxyPort}/ws-bitchat`);
+        cws.once('error', reject);
+        cws.on('message', function onMsg(d) {
+          const m = JSON.parse(d.toString());
+          if (m.op === 'status' && m.relays?.[mockRelayUrl]?.state === 'open') {
+            cws.off('message', onMsg);
+            resolve(cws);
+          }
+        });
+        cws.once('open', () => {
+          cws.send(JSON.stringify({ op: 'connect', relays: [mockRelayUrl], strictTor: false }));
+        });
+      });
+
+    const [aliceProxyWs, bobProxyWs] = await Promise.all([connectProxyClient(), connectProxyClient()]);
+    bobProxyWs.send(
+      JSON.stringify({ op: 'send', frame: ['REQ', 'inbox-bob', { kinds: [1059], '#p': [bobId.pkHex] }] })
+    );
+
+    // Wait briefly for REQ EOSE then Alice publishes an encrypted Gift Wrap DM through the Blind Proxy
+    await new Promise((r) => setTimeout(r, 80));
+    const liveWrap = createGiftWrappedDm(aliceId.skHex, bobId.pkHex, encD1Second.payload);
+
+    const bobReceivedPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout ricezione Gift Wrap via Blind Proxy')), 4000);
+      bobProxyWs.on('message', (d) => {
+        const m = JSON.parse(d.toString());
+        if (m.op === 'relay_msg' && m.frame?.[0] === 'EVENT' && m.frame?.[2]?.id === liveWrap.id) {
+          clearTimeout(timer);
+          resolve(m.frame[2]);
+        }
+      });
+    });
+
+    aliceProxyWs.send(JSON.stringify({ op: 'send', frame: ['EVENT', liveWrap] }));
+    const receivedWrap = await bobReceivedPromise;
+    const bobUnwrappedLive = unwrapGiftWrappedDm(receivedWrap, bobId.skHex);
+    const bobDecryptedLive = await decryptRatchetPayload(bobRatchetPurgedD1, bobUnwrappedLive.content, {
+      nowMs: day1EarlyMs + 6 * 60 * 60 * 1000,
+    });
+    assert.equal(bobDecryptedLive.ok, true);
+    assert.equal(bobDecryptedLive.plaintext, 'Ancora sincronizzati!');
+
+    aliceProxyWs.close();
+    bobProxyWs.close();
+  } finally {
+    testProxy.close();
+    testProxyHttp.close();
+    mockRelayWss.close();
+  }
+
+  delete process.env.BITCHAT_DISABLE_TOR;
+
+  console.log('\nALL BACKEND, DOWNGRADE, LIVE PVP, STRESS (5x CONCURRENT 1v1), RUSSIAN 14G, ONLINENOTE ANTI-LEAK, KOMPAI & BITCHAT TOR/E2EE TESTS PASSED!');
 } finally {
   server.close();
   try {

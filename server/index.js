@@ -10,6 +10,7 @@ import { runMaintenanceTick } from './gameLogic.js';
 import { router as apiRouter } from './routes.js';
 import { createNotesRouter } from './notesRoutes.js';
 import { attachPvpServer } from './pvpServer.js';
+import { createBitchatProxyServer } from './nostrBlindProxy.js';
 import { attachTelegramBotRoutes, initTelegramBot } from './telegramBot.js';
 import { attachRussianAudioRoute } from './russianAudio.js';
 
@@ -70,9 +71,14 @@ function createRateLimiter({ windowMs = 60000, max = 160 } = {}) {
   };
 }
 
-export async function createAppServer() {
+export async function createAppServer({ allowLocalBitchatRelays = false, disableBitchatTor } = {}) {
   await initDb();
   await initWebPush();
+
+  const bitchatProxy = createBitchatProxyServer({
+    allowLocalForTest: allowLocalBitchatRelays,
+    disableTor: disableBitchatTor ?? process.env.BITCHAT_DISABLE_TOR === '1',
+  });
 
   const app = express();
   app.set('trust proxy', 1);
@@ -92,6 +98,7 @@ export async function createAppServer() {
   app.use('/api', apiRouter);
   attachRussianAudioRoute(app);
   attachTelegramBotRoutes(app);
+  bitchatProxy.attachRoutes(app);
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint API non trovato.' });
   });
@@ -194,8 +201,38 @@ export async function createAppServer() {
   const server = http.createServer(app);
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
-  attachPvpServer(server);
-  return { app, server };
+
+  // Unified WebSocket upgrade router so /ws (PvP + Chat) and /ws-bitchat (anonymous Blind Proxy) coexist cleanly
+  const pvpWss = attachPvpServer(server, { noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname === '/ws') {
+      pvpWss.handleUpgrade(req, socket, head, (ws) => {
+        pvpWss.emit('connection', ws, req);
+      });
+    } else if (pathname === '/ws-bitchat') {
+      bitchatProxy.wss.handleUpgrade(req, socket, head, (ws) => {
+        bitchatProxy.wss.emit('connection', ws, req);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  server.on('close', () => {
+    try {
+      pvpWss.close();
+    } catch {}
+    bitchatProxy.close();
+  });
+
+  return { app, server, bitchatProxy };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);

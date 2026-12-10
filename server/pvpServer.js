@@ -577,14 +577,22 @@ function leaveCurrentRoom(ws, wss) {
   scheduleRoomListBroadcast(wss);
 }
 
-export function attachPvpServer(httpServer) {
+export function attachPvpServer(httpServer, { noServer = false } = {}) {
   // Disable perMessageDeflate for ultra-low CPU on high-frequency 20Hz live PvP packets + enforce 16KB maxPayload!
-  const wss = new WebSocketServer({
-    server: httpServer,
-    path: '/ws',
-    maxPayload: 16 * 1024,
-    perMessageDeflate: false,
-  });
+  const wss = new WebSocketServer(
+    noServer
+      ? {
+          noServer: true,
+          maxPayload: 16 * 1024,
+          perMessageDeflate: false,
+        }
+      : {
+          server: httpServer,
+          path: '/ws',
+          maxPayload: 16 * 1024,
+          perMessageDeflate: false,
+        }
+  );
   activeWss = wss;
   chatCache = null; // fresh cache per server instance
 

@@ -39,6 +39,7 @@ import { ARCHETYPES, DEFAULT_UPGRADES, getCurrentSeasonInfo } from '../shared/co
 import { shouldRunUserMaintenance } from './cache.js';
 import { getTelegramBotStatus } from './telegramBot.js';
 import { getOnlinePlayerCount, getPvpServerStats, getRecentChatMessages } from './pvpServer.js';
+import { getBitchatProxyHealth } from './nostrBlindProxy.js';
 
 export const router = express.Router();
 
@@ -73,6 +74,7 @@ router.get('/health', (_req, res) => {
       rssMb: Math.round(mem.rss / (1024 * 1024)),
       heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
       ...getPvpServerStats(),
+      bitchatTor: getBitchatProxyHealth(),
     },
     timestamp: new Date().toISOString(),
   });

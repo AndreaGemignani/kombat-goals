@@ -7,6 +7,7 @@ import '../styles/labs.css';
 // Each integrated personal web-app is lazy-loaded on demand so Kombat Goals stays ultra-light!
 const RussianBootcamp = lazy(() => import('./russian/RussianBootcamp.jsx'));
 const OnlineNoteApp = lazy(() => import('./notes/OnlineNoteApp.jsx'));
+const BitChatApp = lazy(() => import('./bitchat/BitChatApp.jsx'));
 
 /**
  * Modular Mini-Apps Registry.
@@ -53,6 +54,19 @@ export const LAB_APPS = [
         onNotify={onNotify}
       />
     ),
+  },
+  {
+    id: 'bitchat',
+    icon: '📡',
+    categoryIt: 'PRIVACY • NOSTR + TOR',
+    categoryEn: 'PRIVACY • NOSTR + TOR',
+    titleIt: 'BitChat E2EE',
+    titleEn: 'BitChat E2EE',
+    descIt: 'Messaggistica cifrata client-side (NIP-17/59 -48h, Daily HKDF Ratchet, stanze Geohash Kind 20000, Auto-Wipe 23:59) via Blind Proxy Tor.',
+    descEn: 'Client-side E2EE messaging (NIP-17/59 -48h, Daily HKDF Ratchet, Kind 20000 Geohash rooms, 23:59 Auto-Wipe) over Tor Blind Proxy.',
+    tags: ['🧅 Tor Proxy', '🛡️ Daily Ratchet', '🔥 Panic Wipe'],
+    accent: 'green',
+    render: ({ onNotify }) => <BitChatApp onNotify={onNotify} />,
   },
 ];
 

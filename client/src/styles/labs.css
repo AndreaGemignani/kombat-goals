@@ -178,6 +178,15 @@
   border-color: rgba(255, 208, 0, 0.55);
 }
 
+.labs-card.accent-green {
+  border-color: rgba(34, 255, 136, 0.55);
+}
+
+.labs-card.accent-green .labs-card-icon {
+  border-color: rgba(34, 255, 136, 0.8);
+  box-shadow: inset 0 0 12px rgba(34, 255, 136, 0.2);
+}
+
 .labs-card-top {
   display: flex;
   align-items: flex-start;
