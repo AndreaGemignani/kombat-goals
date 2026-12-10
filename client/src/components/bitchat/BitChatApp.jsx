@@ -106,6 +106,17 @@ export default function BitChatApp({ onNotify }) {
     return initialStored?.dmMessages || {};
   });
   const [lastWipeDay, setLastWipeDay] = useState(() => getLocalDayKey());
+  // Unix timestamp (sec) of the last 23:59 daily wipe so next-morning relay replays never resurrect yesterday's chat!
+  const [globalWipeAtSec, setGlobalWipeAtSec] = useState(() => {
+    const todayKey = getLocalDayKey();
+    if (initialStored?.lastWipeDay && initialStored.lastWipeDay !== todayKey) {
+      // A midnight/23:59 boundary passed while browser was closed -> watermark at start of today (00:00 local)
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      return Math.floor(startOfToday.getTime() / 1000);
+    }
+    return Number(initialStored?.globalWipeAtSec || 0);
+  });
 
   // Navigation & UI state
   const [activeTab, setActiveTab] = useState('dm'); // 'dm' | 'geo' | 'identity'
@@ -168,6 +179,7 @@ export default function BitChatApp({ onNotify }) {
   const pendingInvitesRef = useRef(pendingInvites);
   const selectedPeerRef = useRef(selectedPeerPk);
   const geohashRef = useRef(geohash);
+  const globalWipeAtRef = useRef(globalWipeAtSec);
   const dmScrollRef = useRef(null);
   const geoScrollRef = useRef(null);
 
@@ -176,6 +188,7 @@ export default function BitChatApp({ onNotify }) {
   pendingInvitesRef.current = pendingInvites;
   selectedPeerRef.current = selectedPeerPk;
   geohashRef.current = geohash;
+  globalWipeAtRef.current = globalWipeAtSec;
 
   const notify = useCallback(
     (msg, type = 'info') => {
@@ -203,10 +216,22 @@ export default function BitChatApp({ onNotify }) {
         geohash,
         customRelays,
         lastWipeDay,
+        globalWipeAtSec,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
     } catch {}
-  }, [stealthMode, identity.skHex, nickname, contacts, pendingInvites, dmMessages, geohash, customRelays, lastWipeDay]);
+  }, [
+    stealthMode,
+    identity.skHex,
+    nickname,
+    contacts,
+    pendingInvites,
+    dmMessages,
+    geohash,
+    customRelays,
+    lastWipeDay,
+    globalWipeAtSec,
+  ]);
 
   // Exact 5 official BitChat georelays for `#geohash` (1:1 match with iOS/Android BitChat!)
   const exactGeoRelays = useMemo(() => pickExactBitChatGeoRelays(geohash, 5), [geohash]);
@@ -245,11 +270,17 @@ export default function BitChatApp({ onNotify }) {
         const senderPk = rumor.senderPubkey;
         if (!senderPk || senderPk === identityRef.current.pkHex) return;
 
+        // Silently drop relay replays from BEFORE the latest 23:59 daily wipe (keeps next-morning chat 100% clean!)
+        if (globalWipeAtRef.current > 0 && rumor.createdAt <= globalWipeAtRef.current) {
+          return;
+        }
+
         let contact = contactsRef.current[senderPk] || null;
         let decryptedText = rumor.content;
         let isRatchet = false;
         let ratchetDay = null;
         let ratchetError = null;
+        let ratchetExpired = false;
         let updatedRatchet = contact?.ratchet || null;
 
         // Check if message carries Daily HKDF Ratchet inner layer
@@ -265,6 +296,7 @@ export default function BitChatApp({ onNotify }) {
               updatedRatchet = dec.ratchet;
             } else {
               ratchetError = dec.error;
+              ratchetExpired = Boolean(dec.expired);
               updatedRatchet = dec.ratchet || contact.ratchet;
             }
           } else {
@@ -335,6 +367,11 @@ export default function BitChatApp({ onNotify }) {
             }
             notify('🔥 Panic Mode globale: chat privata azzerata per tutti.', 'warning');
           }
+          return;
+        }
+
+        // Silently drop expired past-day Ratchet ciphertexts replayed by relays after Forward Secrecy rotation
+        if (ratchetExpired) {
           return;
         }
 
@@ -590,15 +627,11 @@ export default function BitChatApp({ onNotify }) {
   // Auto-Wipe Scheduler at 23:59 local time (wipes local chat history + purges old Ratchet grace keys)
   const executeDailyAutoWipe = useCallback(async () => {
     const todayUtc = getUtcDayIndex();
+    const wipeNowSec = Math.floor(Date.now() / 1000);
+    globalWipeAtRef.current = wipeNowSec;
+    setGlobalWipeAtSec(wipeNowSec);
     setDmMessages({});
-    setGeoMessages([
-      {
-        id: `sys-wipe-${Date.now()}`,
-        system: true,
-        createdAt: Math.floor(Date.now() / 1000),
-        text: '🕛 Auto-Wipe 23:59 eseguito: cronologia locale azzerata e chiavi Ratchet del giorno precedente distrutte.',
-      },
-    ]);
+    setGeoMessages([]);
     setLastWipeDay(getLocalDayKey());
 
     // Advance & purge previous-day grace key on every Ratchet contact!
