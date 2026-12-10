@@ -28,6 +28,7 @@ export const INVITE_PREFIX = 'kgbc1:';
 export const GEO_PANIC_TAG = 'kg-room-panic';
 export const DM_PANIC_PREFIX = '__kg_panic_wipe__:v1:';
 export const DM_CLEAR_PREFIX = '__kg_dm_clear__:v1:';
+export const ROOM_PACKET_PREFIX = '__kg_room__:v1:';
 export const GIFT_WRAP_LOOKBACK_SEC = 3 * 24 * 60 * 60; // 72h (> 48h NIP-59 fuzzing window)
 export const RATCHET_GRACE_MS = 3 * 60 * 60 * 1000; // 3h midnight boundary grace window
 
@@ -223,35 +224,80 @@ async function hkdfStepDayKey(currentKeyBytes, targetDayIndex) {
 }
 
 /**
- * Creates a fresh Daily HKDF Ratchet state + shareable one-time invite token.
+ * Creates a Daily HKDF Ratchet Private Room invite (`kgbc1:...`, v2).
+ * Works seamlessly for 2-person private DMs AND small private E2EE groups (3, 4, 5+ people):
+ * anyone pasting the same invite joins the exact same encrypted room and auto-syncs roster!
+ * When exporting an invite for an existing room on day D, only day D's key is exported
+ * (past days' keys are never exposed -> full Forward Secrecy!).
  */
-export function createRatchetInvite(identity, nickname = '', nowMs = Date.now()) {
-  const day = getUtcDayIndex(nowMs);
-  const rootKeyBytes = randomBytes(32);
-  const keyB64 = bytesToBase64Url(rootKeyBytes);
-  const inviteId = bytesToHex(randomBytes(6));
+export function createRatchetInvite(
+  identity,
+  nickname = '',
+  nowMs = Date.now(),
+  { roomName = '', existingRoomId = null, existingRatchet = null, existingPeers = [] } = {}
+) {
+  const day = existingRatchet ? existingRatchet.day : getUtcDayIndex(nowMs);
+  const keyB64 = existingRatchet ? existingRatchet.keyB64 : bytesToBase64Url(randomBytes(32));
+  const roomId = existingRoomId || bytesToHex(randomBytes(6));
+  const cleanName = String(roomName || '').trim().slice(0, 28) || `Stanza #${roomId.slice(0, 4)}`;
+
+  const peerSet = new Set([identity.pkHex]);
+  for (const pk of existingPeers || []) {
+    if (typeof pk === 'string' && /^[0-9a-f]{64}$/i.test(pk)) {
+      peerSet.add(pk.toLowerCase());
+    }
+    if (peerSet.size >= 12) break;
+  }
+
   const payload = {
-    v: 1,
-    id: inviteId,
+    v: 2,
+    id: roomId,
+    roomId,
+    name: cleanName,
     npub: identity.npub,
     nick: String(nickname || '').trim().slice(0, 24),
+    peers: [...peerSet],
     key: keyB64,
     day,
   };
   const inviteCode = `${INVITE_PREFIX}${bytesToBase64Url(utf8Enc.encode(JSON.stringify(payload)))}`;
-  const ratchet = {
-    version: 1,
-    day,
-    keyB64,
-    prevDay: null,
-    prevKeyB64: null,
-    prevExpiresAt: 0,
-  };
-  return { inviteId, inviteCode, ratchet };
+  const ratchet = existingRatchet
+    ? { ...existingRatchet }
+    : {
+        version: 1,
+        day,
+        keyB64,
+        prevDay: null,
+        prevKeyB64: null,
+        prevExpiresAt: 0,
+      };
+  return { roomId, inviteId: roomId, roomName: cleanName, inviteCode, ratchet };
 }
 
 /**
- * Parses either a Kombat BitChat Daily Ratchet invite (`kgbc1:...`) OR a standard `npub1...`.
+ * Encodes / parses structured E2EE private room packets (encrypted inside Daily HKDF Ratchet + NIP-59).
+ */
+export function encodeRoomPacket(packet) {
+  return `${ROOM_PACKET_PREFIX}${JSON.stringify(packet)}`;
+}
+
+export function parseRoomPacket(rawText) {
+  const str = String(rawText || '');
+  if (!str.startsWith(ROOM_PACKET_PREFIX)) return null;
+  try {
+    const obj = JSON.parse(str.slice(ROOM_PACKET_PREFIX.length));
+    if (!obj || typeof obj !== 'object' || typeof obj.t !== 'string' || typeof obj.r !== 'string') {
+      return null;
+    }
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parses either a Kombat BitChat Private Room / Daily Ratchet invite (`kgbc1:...`, v1 or v2)
+ * OR a standard `npub1...` (1:1 BitChat native NIP-17 contact).
  */
 export function parseContactInviteOrNpub(rawInput) {
   const clean = String(rawInput || '').trim();
@@ -265,7 +311,7 @@ export function parseContactInviteOrNpub(rawInput) {
     } catch {
       throw new Error('Codice invito BitChat corrotto o non valido');
     }
-    if (!data || data.v !== 1 || !data.npub || !data.key || !Number.isInteger(data.day)) {
+    if (!data || (data.v !== 1 && data.v !== 2) || !data.npub || !data.key || !Number.isInteger(data.day)) {
       throw new Error('Campi mancanti nel codice invito Ratchet');
     }
     const { pkHex, npub } = parsePublicKey(data.npub);
@@ -273,12 +319,35 @@ export function parseContactInviteOrNpub(rawInput) {
     if (keyBytes.length !== 32) {
       throw new Error('Chiave Ratchet nell invito non valida');
     }
+    const roomId =
+      typeof data.roomId === 'string' && data.roomId.trim()
+        ? data.roomId.trim().slice(0, 24)
+        : typeof data.id === 'string' && data.id.trim()
+          ? data.id.trim().slice(0, 24)
+          : pkHex.slice(0, 12);
+
+    const peers = new Set([pkHex]);
+    if (Array.isArray(data.peers)) {
+      for (const p of data.peers) {
+        if (typeof p === 'string' && /^[0-9a-f]{64}$/i.test(p)) {
+          peers.add(p.toLowerCase());
+        }
+        if (peers.size >= 12) break;
+      }
+    }
+
+    const nick = String(data.nick || '').trim().slice(0, 24);
+    const roomName = String(data.name || '').trim().slice(0, 28) || nick || `Stanza #${roomId.slice(0, 4)}`;
+
     return {
       mode: 'ratchet',
-      inviteId: typeof data.id === 'string' ? data.id.slice(0, 24) : null,
+      roomId,
+      inviteId: roomId,
+      roomName,
       pkHex,
       npub,
-      nick: String(data.nick || '').trim().slice(0, 24),
+      nick,
+      peers: [...peers],
       ratchet: {
         version: 1,
         day: data.day,
@@ -293,9 +362,12 @@ export function parseContactInviteOrNpub(rawInput) {
   const { pkHex, npub } = parsePublicKey(clean);
   return {
     mode: 'nip17',
+    roomId: null,
+    roomName: '',
     pkHex,
     npub,
     nick: '',
+    peers: [pkHex],
     ratchet: null,
   };
 }

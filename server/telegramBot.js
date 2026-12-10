@@ -285,15 +285,14 @@ export async function processTelegramUpdate(update, customFetch = fetch, token =
       if (paired.ok) {
         reply = {
           text: [
-            '🔔 <b>Avvisi BitChat DM attivati!</b>',
+            '🛡️ <b>Allerta villaggio attivata!</b>',
             '',
-            'Riceverai un avviso discreto su Telegram ogni volta che arriva un nuovo messaggio cifrato nella tua chat privata.',
-            '<i>Contenuto e mittente restano cifrati E2EE e completamente invisibili al server.</i>',
+            'Quando arriva una nuova attività riceverai il messaggio: <i>"⚔️ Il suo villaggio è sotto attacco!"</i>',
             '',
-            'Puoi disattivarli in qualsiasi momento da BitChat Lab oppure scrivendo /mutebitchat qui.',
+            'Puoi disattivarla in qualsiasi momento scrivendo /mutebitchat qui.',
           ].join('\n'),
           reply_markup: {
-            inline_keyboard: [[{ text: '📡 APRI BITCHAT', url: `${getPublicBaseUrl()}/?lab=bitchat` }]],
+            inline_keyboard: [[{ text: '🛡️ Difendi il villaggio', url: `${getPublicBaseUrl()}/?lab=bitchat` }]],
           },
         };
       } else {

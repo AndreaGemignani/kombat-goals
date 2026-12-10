@@ -1278,6 +1278,7 @@ try {
     createRatchetInvite,
     decryptBackupBundle,
     decryptRatchetPayload,
+    encodeRoomPacket,
     encryptBackupBundle,
     encryptRatchetPayload,
     generateIdentity,
@@ -1285,6 +1286,7 @@ try {
     identityFromSecret,
     parseContactInviteOrNpub,
     parseGeohashEvent,
+    parseRoomPacket,
     unwrapGiftWrappedDm,
   } = await import('../client/src/components/bitchat/bitchatCrypto.js');
   const { decodeGeohash, encodeGeohash } = await import('../client/src/components/bitchat/geohash.js');
@@ -1479,6 +1481,74 @@ try {
   assert.equal(decDmClear.ok, true);
   assert.ok(decDmClear.plaintext.startsWith(DM_CLEAR_PREFIX), 'Authenticated remote DM clear must decrypt cleanly');
 
+  // 3-Person Private E2EE Group Room (Alice + Bob + Charlie sharing the exact same invite) + Day+1 4th member Forward Secrecy!
+  const charlieId = generateIdentity();
+  const daveId = generateIdentity();
+  const trioInvite = createRatchetInvite(aliceId, 'Alice', day0Ms, { roomName: 'Trio Segreto' });
+  const bobJoinTrio = parseContactInviteOrNpub(trioInvite.inviteCode);
+  const charlieJoinTrio = parseContactInviteOrNpub(trioInvite.inviteCode);
+  assert.equal(bobJoinTrio.roomId, trioInvite.roomId);
+  assert.equal(charlieJoinTrio.roomId, trioInvite.roomId);
+  assert.equal(charlieJoinTrio.roomName, 'Trio Segreto');
+
+  // Charlie sends an encrypted group message to both Alice & Bob
+  const charlieMsgRaw = encodeRoomPacket({
+    t: 'msg',
+    r: trioInvite.roomId,
+    id: 'm-trio-1',
+    n: 'Charlie',
+    body: 'Ciao Alice e Bob nella stanza a 3!',
+    m: [
+      [aliceId.pkHex, 'Alice'],
+      [bobId.pkHex, 'Bob'],
+      [charlieId.pkHex, 'Charlie'],
+    ],
+  });
+  const charlieEncD0 = await encryptRatchetPayload(charlieJoinTrio.ratchet, charlieMsgRaw, { nowMs: day0Ms });
+  const wrapForAlice = createGiftWrappedDm(charlieId.skHex, aliceId.pkHex, charlieEncD0.payload);
+  const wrapForBob = createGiftWrappedDm(charlieId.skHex, bobId.pkHex, charlieEncD0.payload);
+
+  const aliceDecTrio = await decryptRatchetPayload(
+    trioInvite.ratchet,
+    unwrapGiftWrappedDm(wrapForAlice, aliceId.skHex).content,
+    { nowMs: day0Ms }
+  );
+  const bobDecTrio = await decryptRatchetPayload(
+    bobJoinTrio.ratchet,
+    unwrapGiftWrappedDm(wrapForBob, bobId.skHex).content,
+    { nowMs: day0Ms }
+  );
+  assert.equal(aliceDecTrio.ok, true);
+  assert.equal(bobDecTrio.ok, true);
+  assert.equal(parseRoomPacket(aliceDecTrio.plaintext).body, 'Ciao Alice e Bob nella stanza a 3!');
+  assert.equal(parseRoomPacket(bobDecTrio.plaintext).n, 'Charlie');
+
+  // Day+1: Alice invites 4th member Dave using ONLY Day+1 key -> Dave joins all 3 peers & CANNOT read Day 0!
+  const aliceTrioD1 = await advanceRatchetToDay(trioInvite.ratchet, day0 + 1, { purgeGrace: true });
+  const day1InviteForDave = createRatchetInvite(aliceId, 'Alice', day1EarlyMs, {
+    roomName: 'Trio Segreto',
+    existingRoomId: trioInvite.roomId,
+    existingRatchet: aliceTrioD1,
+    existingPeers: [aliceId.pkHex, bobId.pkHex, charlieId.pkHex],
+  });
+  const daveJoin = parseContactInviteOrNpub(day1InviteForDave.inviteCode);
+  assert.equal(daveJoin.roomId, trioInvite.roomId);
+  assert.equal(daveJoin.peers.length, 3, 'Existing room invite must include all current members for instant roster sync');
+  const daveCannotReadDay0 = await decryptRatchetPayload(daveJoin.ratchet, charlieEncD0.payload, {
+    nowMs: day1EarlyMs + 5 * 60 * 60 * 1000,
+  });
+  assert.equal(daveCannotReadDay0.ok, false, '4th member invited on Day+1 MUST NOT decrypt Day 0 room messages!');
+  const aliceD1GroupEnc = await encryptRatchetPayload(
+    aliceTrioD1,
+    encodeRoomPacket({ t: 'msg', r: trioInvite.roomId, id: 'm-trio-2', n: 'Alice', body: 'Benvenuto Dave!' }),
+    { nowMs: day1EarlyMs + 5 * 60 * 60 * 1000 }
+  );
+  const daveCanReadDay1 = await decryptRatchetPayload(daveJoin.ratchet, aliceD1GroupEnc.payload, {
+    nowMs: day1EarlyMs + 5 * 60 * 60 * 1000,
+  });
+  assert.equal(daveCanReadDay1.ok, true);
+  assert.equal(parseRoomPacket(daveCanReadDay1.plaintext).body, 'Benvenuto Dave!');
+
   const backupBundle = await encryptBackupBundle({ skHex: aliceId.skHex, nick: 'Alice' }, 'super-secret-pass');
   const decryptedBackup = await decryptBackupBundle(backupBundle, 'super-secret-pass');
   assert.equal(decryptedBackup.skHex, aliceId.skHex);
@@ -1628,15 +1698,16 @@ try {
   });
   assert.equal(unauthAlertStatus.data.active, false, 'Wrong manage token must never reveal alert status');
 
-  // (b) 1-Click account activation via Sensei's already-linked Kompai Telegram chat (90001 from Suite 13!)
+  // (b) 1-Click account activation uses ONLY the official Kombat Goals bot (@KombatGoalsArcadebot, never Kompai!)
+  await db.run('UPDATE users SET telegram_id = ? WHERE username = ?', ['90001', 'sensei']);
   const enableAccRes = await api('/api/bitchat/alerts/enable-account', {
     method: 'POST',
     token: senseiToken,
-    body: { pubkeyHex: aliceId.pkHex, botKind: 'kompai' },
+    body: { pubkeyHex: aliceId.pkHex },
   });
   assert.equal(enableAccRes.status, 200);
   assert.equal(enableAccRes.data.active, true);
-  assert.equal(enableAccRes.data.botKind, 'kompai');
+  assert.equal(enableAccRes.data.botKind, 'arcade', 'BitChat stealth alerts must always use Kombat Goals bot');
   const aliceManageTok = enableAccRes.data.manageToken;
 
   // (c) Live Mock Relay Watcher Test: pre-EOSE historical Gift Wrap MUST be ignored, live post-EOSE triggers 1 neutral alert!
@@ -1684,10 +1755,14 @@ try {
     await liveNotifier.refreshFromDb();
     await new Promise((resolve) => setTimeout(resolve, 350));
 
-    assert.equal(alertTgCalls.length, 1, 'Expected EXACTLY 1 neutral Telegram alert (pre-EOSE & duplicate ignored)');
+    assert.equal(alertTgCalls.length, 1, 'Expected EXACTLY 1 stealth Telegram alert (pre-EOSE & duplicate ignored)');
     const sentAlert = alertTgCalls[0];
+    assert.ok(sentAlert.url.includes('123456:TEST_ARCADE_TOKEN'), 'Must send via Kombat Goals bot token only');
     assert.equal(sentAlert.body.chat_id, 777888);
-    assert.ok(sentAlert.body.text.includes('Nuovo messaggio cifrato'), 'Alert must state neutral encrypted DM notice');
+    assert.ok(
+      sentAlert.body.text.includes('Il suo villaggio è sotto attacco'),
+      'Alert must use stealth Kombat Goals village attack wording'
+    );
     assert.ok(!sentAlert.body.text.includes(liveSecretText), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER contain plaintext!');
     assert.ok(!sentAlert.body.text.includes(aliceId.pkHex), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER leak sender pubkey!');
     assert.ok(!sentAlert.body.text.includes(bobId.pkHex), 'ZERO-KNOWLEDGE: Telegram alert MUST NEVER leak recipient pubkey!');

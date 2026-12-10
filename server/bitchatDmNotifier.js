@@ -43,39 +43,28 @@ function generatePairCode() {
   return out;
 }
 
-function resolveBotToken(botKind) {
-  const arcade = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const kompai = String(process.env.KOMPAI_TELEGRAM_BOT_TOKEN || '').trim();
-  if (botKind === 'kompai') return kompai || arcade;
-  return arcade || kompai;
+function resolveBotToken() {
+  return String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 }
 
 export function buildNeutralDmAlertPayload({ isTest = false } = {}) {
   const baseUrl = getPublicBaseUrl();
   const text = isTest
-    ? [
-        '🔔 <b>Test Avvisi BitChat riuscito!</b>',
-        'Riceverai un avviso discreto come questo quando arriva un nuovo messaggio cifrato in chat privata.',
-        '<i>Mittente e contenuto restano sempre cifrati E2EE e invisibili al server.</i>',
-      ].join('\n')
-    : [
-        '📡 <b>Nuovo messaggio cifrato</b>',
-        'Hai ricevuto un nuovo messaggio in chat privata su <b>BitChat</b>.',
-        '<i>Mittente e contenuto sono cifrati E2EE e invisibili al server.</i>',
-      ].join('\n');
+    ? '⚔️ <b>Il suo villaggio è sotto attacco!</b>\n<i>(Test notifica attivo)</i>'
+    : '⚔️ <b>Il suo villaggio è sotto attacco!</b>';
 
   return {
     text,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
     reply_markup: {
-      inline_keyboard: [[{ text: '📡 APRI BITCHAT', url: `${baseUrl}/?lab=bitchat` }]],
+      inline_keyboard: [[{ text: '🛡️ Difendi il villaggio', url: `${baseUrl}/?lab=bitchat` }]],
     },
   };
 }
 
-async function sendTelegramAlert(chatId, botKind, { isTest = false, customFetch = fetch } = {}) {
-  const token = resolveBotToken(botKind);
+async function sendTelegramAlert(chatId, _botKind = 'arcade', { isTest = false, customFetch = fetch } = {}) {
+  const token = resolveBotToken();
   if (!token || !chatId) return { ok: false, reason: 'bot_not_configured' };
 
   const body = {
@@ -104,20 +93,9 @@ async function resolveAccountTelegramTargets(req) {
   const userRow = await db.get('SELECT id, telegram_id FROM users WHERE id = ?', [payload.uid]);
   if (!userRow) return { authenticated: false, userId: null, targets: [] };
 
-  const kompaiRow = await db.get(
-    'SELECT telegram_chat_id, telegram_username FROM kompai_profiles WHERE user_id = ?',
-    [userRow.id]
-  );
-
+  // Always use the official Kombat Goals bot (@KombatGoalsArcadebot) for stealth alerts!
   const targets = [];
-  if (kompaiRow?.telegram_chat_id && resolveBotToken('kompai')) {
-    targets.push({
-      botKind: 'kompai',
-      chatId: Number(kompaiRow.telegram_chat_id),
-      label: kompaiRow.telegram_username ? `Kompai (@${kompaiRow.telegram_username})` : 'Bot Kompai',
-    });
-  }
-  if (userRow.telegram_id && /^\d+$/.test(String(userRow.telegram_id)) && resolveBotToken('arcade')) {
+  if (userRow.telegram_id && /^\d+$/.test(String(userRow.telegram_id)) && resolveBotToken()) {
     const botStatus = getTelegramBotStatus();
     targets.push({
       botKind: 'arcade',
@@ -418,7 +396,7 @@ export function createBitchatDmNotifier({
       if (isValidPubkeyHex(r.pubkey_hex) && r.chat_id) {
         activeSubs.set(r.pubkey_hex.toLowerCase(), {
           chatId: Number(r.chat_id),
-          botKind: r.bot_kind === 'kompai' ? 'kompai' : 'arcade',
+          botKind: 'arcade',
         });
       }
     }
@@ -492,7 +470,7 @@ export function createBitchatDmNotifier({
           pendingPairCode,
           hasAccountTelegram: account.targets.length > 0,
           accountBots: account.targets.map((t) => ({ botKind: t.botKind, label: t.label })),
-          arcadeBotConfigured: Boolean(resolveBotToken('arcade')),
+          arcadeBotConfigured: Boolean(resolveBotToken()),
           arcadeBotUsername: botStatus.username || null,
           ...getWatcherStatus(),
         });
@@ -550,8 +528,8 @@ export function createBitchatDmNotifier({
         if (!isValidPubkeyHex(pubkey)) {
           return res.status(400).json({ error: 'Chiave pubblica BitChat non valida.' });
         }
-        if (!resolveBotToken('arcade')) {
-          return res.status(503).json({ error: 'Bot Telegram non configurato su questo server.' });
+        if (!resolveBotToken()) {
+          return res.status(503).json({ error: 'Bot Telegram Kombat Goals non configurato su questo server.' });
         }
 
         const manageToken = crypto.randomBytes(24).toString('hex');

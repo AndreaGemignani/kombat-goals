@@ -15,6 +15,7 @@ import {
   createRatchetInvite,
   decryptBackupBundle,
   decryptRatchetPayload,
+  encodeRoomPacket,
   encryptBackupBundle,
   encryptRatchetPayload,
   formatCountdownHhMm,
@@ -25,6 +26,7 @@ import {
   msUntilNext2359,
   parseContactInviteOrNpub,
   parseGeohashEvent,
+  parseRoomPacket,
   shortFingerprint,
   unwrapGiftWrappedDm,
 } from './bitchatCrypto.js';
@@ -70,6 +72,50 @@ function formatShortTime(unixSec) {
 
 function getDefaultAnonNick(identity) {
   return `anon_${String(identity?.pkHex || '0000').slice(0, 4)}`;
+}
+
+function compactRoomMembers(membersObj) {
+  return Object.values(membersObj || {})
+    .filter((m) => m && /^[0-9a-f]{64}$/i.test(m.pkHex))
+    .slice(0, 12)
+    .map((m) => [m.pkHex.toLowerCase(), String(m.nick || '').slice(0, 24)]);
+}
+
+function mergeRoomMembers(existingObj, incomingPairs, senderPk, senderNick, selfPk, selfNick) {
+  const merged = { ...(existingObj || {}) };
+  const addedPks = [];
+
+  const upsert = (pk, nick) => {
+    if (!pk || !/^[0-9a-f]{64}$/i.test(pk)) return;
+    const cleanPk = pk.toLowerCase();
+    const cleanNick = String(nick || '').trim().slice(0, 24);
+    const prev = merged[cleanPk];
+    if (!prev) {
+      if (cleanPk !== selfPk) addedPks.push(cleanPk);
+      merged[cleanPk] = { pkHex: cleanPk, nick: cleanNick || `peer_${cleanPk.slice(0, 5)}` };
+    } else if (cleanNick && (!prev.nick || prev.nick.startsWith('peer_'))) {
+      merged[cleanPk] = { pkHex: cleanPk, nick: cleanNick };
+    } else if (cleanPk === selfPk && cleanNick) {
+      merged[cleanPk] = { pkHex: cleanPk, nick: cleanNick };
+    }
+  };
+
+  if (selfPk) upsert(selfPk, selfNick);
+  if (senderPk) upsert(senderPk, senderNick);
+  if (Array.isArray(incomingPairs)) {
+    for (const pair of incomingPairs) {
+      if (Array.isArray(pair) && pair[0]) upsert(pair[0], pair[1]);
+    }
+  }
+  return { merged, addedPks };
+}
+
+function getOtherRoomPeerPks(entry, selfPk) {
+  if (!entry) return [];
+  if (entry.kind === 'room' || entry.roomId) {
+    return Object.keys(entry.members || {}).filter((pk) => pk && pk !== selfPk);
+  }
+  return entry.pkHex && entry.pkHex !== selfPk ? [entry.pkHex] : [];
 }
 
 export default function BitChatApp({ onNotify }) {
@@ -149,7 +195,8 @@ export default function BitChatApp({ onNotify }) {
   });
 
   // Modals / Panels
-  const [inviteModal, setInviteModal] = useState(null); // { inviteCode, inviteId }
+  const [inviteModal, setInviteModal] = useState(null); // { inviteCode, roomId, roomName }
+  const [newRoomNameDraft, setNewRoomNameDraft] = useState('');
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [addContactRaw, setAddContactRaw] = useState('');
   const [addContactNick, setAddContactNick] = useState('');
@@ -196,6 +243,7 @@ export default function BitChatApp({ onNotify }) {
   const pendingInvitesRef = useRef(pendingInvites);
   const selectedPeerRef = useRef(selectedPeerPk);
   const geohashRef = useRef(geohash);
+  const nicknameRef = useRef(nickname);
   const globalWipeAtRef = useRef(globalWipeAtSec);
   const tgManageTokenRef = useRef(tgManageToken);
   const dmScrollRef = useRef(null);
@@ -206,6 +254,7 @@ export default function BitChatApp({ onNotify }) {
   pendingInvitesRef.current = pendingInvites;
   selectedPeerRef.current = selectedPeerPk;
   geohashRef.current = geohash;
+  nicknameRef.current = nickname;
   globalWipeAtRef.current = globalWipeAtSec;
   tgManageTokenRef.current = tgManageToken;
 
@@ -406,12 +455,46 @@ export default function BitChatApp({ onNotify }) {
     });
   }, []);
 
+  // Helper to encrypt & fan-out a Private Room packet to every member via independent NIP-59 Gift Wraps
+  const fanOutRoomPacket = useCallback(
+    async (roomEntry, packetObj, { targetPks = null, overrideIdentity = null, nowSec = Math.floor(Date.now() / 1000), persistRatchet = true } = {}) => {
+      const idObj = overrideIdentity || identityRef.current;
+      const tr = transportRef.current;
+      if (!roomEntry?.ratchet || !idObj?.skHex || !tr) {
+        return { ok: false, sentCount: 0, day: roomEntry?.ratchet?.day ?? null, ratchet: roomEntry?.ratchet, firstWrapId: null };
+      }
+
+      const enc = await encryptRatchetPayload(roomEntry.ratchet, encodeRoomPacket(packetObj));
+      const roomKey = roomEntry.id || `room:${roomEntry.roomId}`;
+      if (persistRatchet) {
+        setContacts((prev) =>
+          prev[roomKey] ? { ...prev, [roomKey]: { ...prev[roomKey], ratchet: enc.ratchet } } : prev
+        );
+      }
+
+      const recipients = (targetPks || getOtherRoomPeerPks(roomEntry, idObj.pkHex)).filter(
+        (pk) => pk && pk !== idObj.pkHex
+      );
+      let sentCount = 0;
+      let firstWrapId = null;
+      for (const peerPk of recipients) {
+        try {
+          const wrap = createGiftWrappedDm(idObj.skHex, peerPk, enc.payload, { realTimestampSec: nowSec });
+          if (!firstWrapId) firstWrapId = wrap.id;
+          if (tr.publish(wrap)) sentCount += 1;
+        } catch {}
+      }
+      return { ok: sentCount > 0, sentCount, day: enc.day, ratchet: enc.ratchet, firstWrapId };
+    },
+    []
+  );
+
   // Handle incoming Nostr events from /ws-bitchat Blind Proxy
   const handleIncomingRelayEvent = useCallback(
     async ({ subId, event }) => {
       if (!event || typeof event !== 'object') return;
 
-      // 1) NIP-17 / NIP-59 Gift Wrap Private DM (Kind 1059)
+      // 1) NIP-17 / NIP-59 Gift Wrap Private DM & Private E2EE Group Room (Kind 1059)
       if (event.kind === EVENT_KIND_GIFT_WRAP) {
         let rumor;
         try {
@@ -428,7 +511,9 @@ export default function BitChatApp({ onNotify }) {
           return;
         }
 
-        let contact = contactsRef.current[senderPk] || null;
+        const allEntries = contactsRef.current || {};
+        let contact = allEntries[senderPk] || null;
+        let matchedRoomEntry = null;
         let decryptedText = rumor.content;
         let isRatchet = false;
         let ratchetDay = null;
@@ -436,24 +521,41 @@ export default function BitChatApp({ onNotify }) {
         let ratchetExpired = false;
         let updatedRatchet = contact?.ratchet || null;
 
-        // Check if message carries Daily HKDF Ratchet inner layer
+        // Check if message carries Daily HKDF Ratchet inner layer (either 1:1 DM or Multi-Member Private Room!)
         if (rumor.content.startsWith('kg-ratchet:v1:')) {
           isRatchet = true;
 
-          // Case A: Known ratchet contact
-          if (contact?.ratchet) {
-            const dec = await decryptRatchetPayload(contact.ratchet, rumor.content);
+          // Try decrypting against candidate ratchet entries: direct 1:1 contact first, then all Private Rooms!
+          const candidates = [];
+          if (contact?.ratchet) candidates.push({ key: senderPk, entry: contact });
+          for (const [k, c] of Object.entries(allEntries)) {
+            if (k !== senderPk && c?.ratchet) {
+              candidates.push({ key: k, entry: c });
+            }
+          }
+
+          let decSuccess = null;
+          let lastExpired = false;
+          for (const cand of candidates) {
+            const dec = await decryptRatchetPayload(cand.entry.ratchet, rumor.content);
             if (dec.ok) {
-              decryptedText = dec.plaintext;
-              ratchetDay = dec.day;
-              updatedRatchet = dec.ratchet;
+              decSuccess = { ...dec, key: cand.key, entry: cand.entry };
+              break;
+            }
+            if (dec.expired) lastExpired = true;
+          }
+
+          if (decSuccess) {
+            decryptedText = decSuccess.plaintext;
+            ratchetDay = decSuccess.day;
+            updatedRatchet = decSuccess.ratchet;
+            if (decSuccess.entry.kind === 'room' || decSuccess.entry.roomId) {
+              matchedRoomEntry = decSuccess.entry;
             } else {
-              ratchetError = dec.error;
-              ratchetExpired = Boolean(dec.expired);
-              updatedRatchet = dec.ratchet || contact.ratchet;
+              contact = decSuccess.entry;
             }
           } else {
-            // Case B: Auto-match against Alice's Pending Ratchet Invites!
+            // Fallback: legacy v1 pending invites
             let matchedInvite = null;
             let matchedDec = null;
             for (const inv of pendingInvitesRef.current) {
@@ -463,21 +565,171 @@ export default function BitChatApp({ onNotify }) {
                 matchedDec = dec;
                 break;
               }
+              if (dec.expired) lastExpired = true;
             }
             if (matchedInvite && matchedDec) {
               decryptedText = matchedDec.plaintext;
               ratchetDay = matchedDec.day;
               updatedRatchet = matchedDec.ratchet;
-              // Remove matched pending invite
               setPendingInvites((prev) => prev.filter((p) => p.inviteId !== matchedInvite.inviteId));
+            } else if (lastExpired) {
+              ratchetExpired = true;
+              ratchetError = '🔒 Chiave del giorno precedente già distrutta (Forward Secrecy attiva).';
             } else {
               ratchetError = '🔒 Messaggio Daily Ratchet ricevuto senza invito condiviso.';
             }
           }
         }
 
+        // Silently drop expired past-day Ratchet ciphertexts replayed by relays after Forward Secrecy rotation
+        if (ratchetExpired) {
+          return;
+        }
+
+        // -----------------------------------------------------------------
+        // 1A) MULTI-MEMBER PRIVATE ROOM PACKET (`__kg_room__:v1:...`)
+        // -----------------------------------------------------------------
+        const roomPkt = !ratchetError ? parseRoomPacket(decryptedText) : null;
+        if (roomPkt && (matchedRoomEntry || allEntries[`room:${roomPkt.r}`])) {
+          const roomKey = `room:${roomPkt.r}`;
+          const existingRoom = matchedRoomEntry || allEntries[roomKey];
+          const myId = identityRef.current;
+          const myNick = nicknameRef.current;
+
+          const { merged: nextMembers, addedPks } = mergeRoomMembers(
+            existingRoom.members,
+            roomPkt.m,
+            senderPk,
+            roomPkt.n,
+            myId.pkHex,
+            myNick
+          );
+          const nextRoom = {
+            ...existingRoom,
+            id: roomKey,
+            kind: 'room',
+            roomId: roomPkt.r,
+            nick: existingRoom.nick || roomPkt.name || `Stanza #${roomPkt.r.slice(0, 4)}`,
+            ratchet: updatedRatchet || existingRoom.ratchet,
+            members: nextMembers,
+          };
+
+          // Handle Room CLEAR for ALL members (keeps room, members & ratchet intact!)
+          if (roomPkt.t === 'clear') {
+            const ageSec = Math.abs(Math.floor(Date.now() / 1000) - rumor.createdAt);
+            if (ageSec <= 300) {
+              dmWipedAtRef.current[roomKey] = Math.max(dmWipedAtRef.current[roomKey] || 0, rumor.createdAt);
+              setDmMessages((prev) => ({ ...prev, [roomKey]: [] }));
+              setContacts((prev) => ({ ...prev, [roomKey]: { ...nextRoom, unread: 0 } }));
+              notify(`🧹 Stanza "${nextRoom.nick}" pulita per tutti (collegamento mantenuto).`, 'info');
+            }
+            return;
+          }
+
+          // Handle Room PANIC for ALL members (clears messages + purges previous-day grace key!)
+          if (roomPkt.t === 'panic') {
+            const ageSec = Math.abs(Math.floor(Date.now() / 1000) - rumor.createdAt);
+            if (ageSec <= 300) {
+              dmWipedAtRef.current[roomKey] = Math.max(dmWipedAtRef.current[roomKey] || 0, rumor.createdAt);
+              setDmMessages((prev) => ({ ...prev, [roomKey]: [] }));
+              let purgedRatchet = nextRoom.ratchet;
+              if (purgedRatchet) {
+                try {
+                  purgedRatchet = await advanceRatchetToDay(
+                    purgedRatchet,
+                    Math.max(purgedRatchet.day, getUtcDayIndex()),
+                    { purgeGrace: true }
+                  );
+                } catch {}
+              }
+              setContacts((prev) => ({ ...prev, [roomKey]: { ...nextRoom, ratchet: purgedRatchet, unread: 0 } }));
+              notify(`🔥 Panic Mode globale: stanza "${nextRoom.nick}" azzerata per tutti.`, 'warning');
+            }
+            return;
+          }
+
+          // Ignore slower-relay replays older than the room's clear/panic watermark
+          if (dmWipedAtRef.current[roomKey] && rumor.createdAt <= dmWipedAtRef.current[roomKey]) {
+            return;
+          }
+
+          const senderNick =
+            String(roomPkt.n || '').trim().slice(0, 24) ||
+            nextMembers[senderPk]?.nick ||
+            shortFingerprint(senderPk);
+
+          // Handle Room JOIN -> add newcomer & broadcast SYNC with full member list to ALL peers!
+          if (roomPkt.t === 'join') {
+            setContacts((prev) => ({ ...prev, [roomKey]: { ...nextRoom } }));
+            const memberCount = Object.keys(nextMembers).length;
+            if (addedPks.length > 0) {
+              appendDmMessage(roomKey, {
+                id: `join-${rumor.id}`,
+                mine: false,
+                system: true,
+                createdAt: rumor.createdAt,
+                text: `🛡️ @${senderNick} è entrato nella stanza privata (${memberCount} membri).`,
+              });
+              notify(`🛡️ @${senderNick} è entrato in "${nextRoom.nick}" (${memberCount} membri)`, 'success');
+            }
+            // Fan-out updated member roster to ALL other peers so everyone (e.g. Bob & Charlie) discovers each other!
+            const otherPeers = Object.keys(nextMembers).filter((pk) => pk !== myId.pkHex);
+            if (otherPeers.length > 0) {
+              fanOutRoomPacket(
+                nextRoom,
+                {
+                  t: 'sync',
+                  r: roomPkt.r,
+                  n: myNick,
+                  name: nextRoom.nick,
+                  m: compactRoomMembers(nextMembers),
+                },
+                { targetPks: otherPeers }
+              ).catch(() => {});
+            }
+            return;
+          }
+
+          // Handle Room SYNC -> absorb full member roster silently (notify only when new members join!)
+          if (roomPkt.t === 'sync') {
+            setContacts((prev) => ({ ...prev, [roomKey]: { ...nextRoom } }));
+            if (addedPks.length > 0) {
+              const memberCount = Object.keys(nextMembers).length;
+              const addedNames = addedPks.map((pk) => `@${nextMembers[pk]?.nick || shortFingerprint(pk)}`).join(', ');
+              appendDmMessage(roomKey, {
+                id: `sync-${rumor.id}`,
+                mine: false,
+                system: true,
+                createdAt: rumor.createdAt,
+                text: `👥 Nuovo membro sincronizzato: ${addedNames} (${memberCount} nella stanza).`,
+              });
+            }
+            return;
+          }
+
+          // Handle Room MSG -> display with sender nickname & update unread counter
+          if (roomPkt.t === 'msg') {
+            const nextUnread = selectedPeerRef.current === roomKey ? 0 : (existingRoom.unread || 0) + 1;
+            setContacts((prev) => ({ ...prev, [roomKey]: { ...nextRoom, unread: nextUnread } }));
+            appendDmMessage(roomKey, {
+              id: roomPkt.id || rumor.id,
+              mine: false,
+              senderPk,
+              senderNick,
+              createdAt: rumor.createdAt,
+              wrapCreatedAt: rumor.wrapCreatedAt,
+              isRatchet: true,
+              ratchetDay,
+              text: String(roomPkt.body || ''),
+            });
+            return;
+          }
+        }
+
+        // -----------------------------------------------------------------
+        // 1B) LEGACY / STANDARD 1:1 NIP-17 DM (native BitChat & 1:1 npub)
+        // -----------------------------------------------------------------
         // Check if this is an authenticated Remote DM Clear signal (`__kg_dm_clear__:v1:...`)
-        // Wipes chat messages for BOTH peers while keeping the contact & Daily Ratchet connected!
         if (!ratchetError && decryptedText.startsWith(DM_CLEAR_PREFIX)) {
           const ageSec = Math.abs(Math.floor(Date.now() / 1000) - rumor.createdAt);
           if (ageSec <= 300) {
@@ -523,11 +775,6 @@ export default function BitChatApp({ onNotify }) {
           return;
         }
 
-        // Silently drop expired past-day Ratchet ciphertexts replayed by relays after Forward Secrecy rotation
-        if (ratchetExpired) {
-          return;
-        }
-
         // Ignore slower-relay replays older than the latest remote DM panic watermark
         if (dmWipedAtRef.current[senderPk] && rumor.createdAt <= dmWipedAtRef.current[senderPk]) {
           return;
@@ -539,7 +786,7 @@ export default function BitChatApp({ onNotify }) {
           helloNick = decryptedText.slice(RATCHET_HELLO_PREFIX.length).trim().slice(0, 24);
         }
 
-        // Upsert contact cleanly
+        // Upsert 1:1 contact cleanly
         const peerNpub = parseContactInviteOrNpub(senderPk).npub;
         setContacts((prev) => {
           const existing = prev[senderPk];
@@ -547,6 +794,8 @@ export default function BitChatApp({ onNotify }) {
           return {
             ...prev,
             [senderPk]: {
+              id: senderPk,
+              kind: 'dm',
               pkHex: senderPk,
               npub: peerNpub,
               nick: helloNick || existing?.nick || `peer_${senderPk.slice(0, 5)}`,
@@ -644,7 +893,7 @@ export default function BitChatApp({ onNotify }) {
         }
       }
     },
-    [appendDmMessage, notify]
+    [appendDmMessage, fanOutRoomPacket, notify]
   );
 
   // Enforce startup Ratchet hygiene: immediately purge any expired grace keys if browser was closed overnight
@@ -857,19 +1106,27 @@ export default function BitChatApp({ onNotify }) {
         if (delEv) tr.publish(delEv);
       } catch {}
 
-      // 2) Broadcast authenticated encrypted DM Panic Wipe to every private DM contact
+      // 2) Broadcast authenticated encrypted Panic Wipe to every Private Room member & 1:1 DM contact
       if (oldContacts.length > 0) {
         const panicBody = `${DM_PANIC_PREFIX}${Date.now()}`;
         const nowSec = Math.floor(Date.now() / 1000);
         Promise.all(
-          oldContacts.map(async (peer) => {
+          oldContacts.map(async (entry) => {
             try {
+              if ((entry.kind === 'room' || entry.roomId) && entry.ratchet) {
+                await fanOutRoomPacket(
+                  entry,
+                  { t: 'panic', r: entry.roomId, ts: nowSec },
+                  { overrideIdentity: oldIdentity, nowSec, persistRatchet: false }
+                );
+                return;
+              }
               let wireContent = panicBody;
-              if (peer.ratchet) {
-                const enc = await encryptRatchetPayload(peer.ratchet, panicBody);
+              if (entry.ratchet) {
+                const enc = await encryptRatchetPayload(entry.ratchet, panicBody);
                 wireContent = enc.payload;
               }
-              const wrap = createGiftWrappedDm(oldIdentity.skHex, peer.pkHex, wireContent, {
+              const wrap = createGiftWrappedDm(oldIdentity.skHex, entry.pkHex, wireContent, {
                 realTimestampSec: nowSec,
               });
               tr.publish(wrap);
@@ -905,7 +1162,7 @@ export default function BitChatApp({ onNotify }) {
     setDmInput('');
     setGeoInput('');
     notify('🔥 PANIC WIPE GLOBALE eseguito: stanza e chat azzerate per tutti + nuova identità.', 'warning');
-  }, [notify]);
+  }, [disableTgAlertsForIdentity, fanOutRoomPacket, notify]);
 
   // ---- Toggle Strict Tor & Stealth Mode ----
   const toggleStrictTor = () => {
@@ -930,24 +1187,56 @@ export default function BitChatApp({ onNotify }) {
     }
   };
 
-  // ---- Create Daily HKDF Ratchet Invite ----
-  const handleGenerateInvite = () => {
-    const { inviteId, inviteCode, ratchet } = createRatchetInvite(identity, nickname);
-    setPendingInvites((prev) => [...prev.slice(-9), { inviteId, ratchet, createdAt: Date.now() }]);
-    setInviteModal({ inviteId, inviteCode });
+  // ---- Create Private E2EE Room + Daily HKDF Ratchet Invite (works for 2, 3, 4+ people!) ----
+  const handleGenerateInvite = (customRoomName = '') => {
+    const { roomId, roomName, inviteCode, ratchet } = createRatchetInvite(identity, nickname, Date.now(), {
+      roomName: customRoomName || newRoomNameDraft,
+    });
+    const roomKey = `room:${roomId}`;
+    const newRoom = {
+      id: roomKey,
+      kind: 'room',
+      roomId,
+      nick: roomName,
+      mode: 'ratchet',
+      ratchet,
+      members: {
+        [identity.pkHex]: { pkHex: identity.pkHex, nick: nickname },
+      },
+      unread: 0,
+    };
+    setContacts((prev) => ({ ...prev, [roomKey]: newRoom }));
+    setSelectedPeerPk(roomKey);
+    setInviteModal({ roomId, roomName, inviteCode });
+    setNewRoomNameDraft('');
+    setAddContactOpen(false);
+    appendDmMessage(roomKey, {
+      id: `sys-room-new-${Date.now()}`,
+      system: true,
+      createdAt: Math.floor(Date.now() / 1000),
+      text: `🛡️ Stanza privata "${roomName}" creata! Condividi il codice invito con 1, 2 o più persone: chiunque lo incolla entra automaticamente in questa stanza cifrata.`,
+    });
+  };
+
+  // ---- Export a fresh SAME-DAY invite for an existing Private Room (adds 3rd/4th member without leaking past days' keys!) ----
+  const handleInviteMoreToRoom = (roomEntry) => {
+    if (!roomEntry?.roomId || !roomEntry?.ratchet) return;
+    const { roomId, roomName, inviteCode } = createRatchetInvite(identity, nickname, Date.now(), {
+      roomName: roomEntry.nick,
+      existingRoomId: roomEntry.roomId,
+      existingRatchet: roomEntry.ratchet,
+      existingPeers: Object.keys(roomEntry.members || {}),
+    });
+    setInviteModal({ roomId, roomName, inviteCode });
     setAddContactOpen(false);
   };
 
-  // ---- Add Contact (either Daily Ratchet invite `kgbc1:...` or standard BitChat `npub1...`) ----
+  // ---- Add Contact or Join Private E2EE Room (`kgbc1:...` for 2/3+ people OR `npub1...` 1:1 BitChat) ----
   const handleAddContactSubmit = async (e) => {
     e.preventDefault();
     setAddContactError('');
     try {
       const parsed = parseContactInviteOrNpub(addContactRaw);
-      if (parsed.pkHex === identity.pkHex) {
-        setAddContactError('Non puoi aggiungere la tua stessa chiave pubblica.');
-        return;
-      }
 
       let readyRatchet = parsed.ratchet;
       if (readyRatchet) {
@@ -955,17 +1244,83 @@ export default function BitChatApp({ onNotify }) {
         readyRatchet = await advanceRatchetToDay(readyRatchet, Math.max(readyRatchet.day, today));
       }
 
+      // Case A: Private E2EE Room / Daily HKDF Ratchet Invite (`kgbc1:...` -> 2, 3, 4+ members!)
+      if (parsed.mode === 'ratchet' && readyRatchet && parsed.roomId) {
+        const roomKey = `room:${parsed.roomId}`;
+        const existing = contactsRef.current[roomKey];
+        const finalName =
+          addContactNick.trim().slice(0, 28) ||
+          existing?.nick ||
+          parsed.roomName ||
+          `Stanza #${parsed.roomId.slice(0, 4)}`;
+
+        const seedPairs = (parsed.peers || [parsed.pkHex]).map((pk) => [
+          pk,
+          pk === parsed.pkHex ? parsed.nick || `peer_${pk.slice(0, 5)}` : `peer_${pk.slice(0, 5)}`,
+        ]);
+        const { merged: initialMembers } = mergeRoomMembers(
+          existing?.members,
+          seedPairs,
+          parsed.pkHex,
+          parsed.nick,
+          identity.pkHex,
+          nickname
+        );
+
+        const joinedRoom = {
+          id: roomKey,
+          kind: 'room',
+          roomId: parsed.roomId,
+          nick: finalName,
+          mode: 'ratchet',
+          ratchet: readyRatchet,
+          members: initialMembers,
+          unread: 0,
+        };
+
+        setContacts((prev) => ({ ...prev, [roomKey]: joinedRoom }));
+        setSelectedPeerPk(roomKey);
+        setAddContactRaw('');
+        setAddContactNick('');
+        setAddContactOpen(false);
+
+        // Broadcast encrypted JOIN packet to all known members in the invite so everyone syncs our presence!
+        await fanOutRoomPacket(joinedRoom, {
+          t: 'join',
+          r: parsed.roomId,
+          n: nickname,
+          name: finalName,
+          m: compactRoomMembers(initialMembers),
+        });
+
+        appendDmMessage(roomKey, {
+          id: `sys-linked-${Date.now()}`,
+          system: true,
+          createdAt: Math.floor(Date.now() / 1000),
+          text: `🛡️ Entrato nella stanza privata "${finalName}" (Daily HKDF Ratchet + NIP-17/59 -48h • ${Object.keys(initialMembers).length} membri).`,
+        });
+        notify(`🛡️ Stanza "${finalName}" collegata!`, 'success');
+        return;
+      }
+
+      // Case B: Plain BitChat `npub1...` (standard 1:1 NIP-17 contact)
+      if (parsed.pkHex === identity.pkHex) {
+        setAddContactError('Non puoi aggiungere la tua stessa chiave pubblica.');
+        return;
+      }
       const finalNick =
         addContactNick.trim().slice(0, 24) || parsed.nick || `peer_${parsed.pkHex.slice(0, 5)}`;
 
       setContacts((prev) => ({
         ...prev,
         [parsed.pkHex]: {
+          id: parsed.pkHex,
+          kind: 'dm',
           pkHex: parsed.pkHex,
           npub: parsed.npub,
           nick: finalNick,
-          mode: readyRatchet ? 'ratchet' : 'nip17',
-          ratchet: readyRatchet,
+          mode: 'nip17',
+          ratchet: null,
           unread: 0,
         },
       }));
@@ -974,62 +1329,51 @@ export default function BitChatApp({ onNotify }) {
       setAddContactNick('');
       setAddContactOpen(false);
 
-      // If this was a Ratchet invite, immediately send encrypted silent handshake hello so peer auto-links us!
-      if (readyRatchet) {
-        const enc = await encryptRatchetPayload(readyRatchet, `${RATCHET_HELLO_PREFIX}${nickname}`);
-        setContacts((prev) =>
-          prev[parsed.pkHex] ? { ...prev, [parsed.pkHex]: { ...prev[parsed.pkHex], ratchet: enc.ratchet } } : prev
-        );
-        const wrap = createGiftWrappedDm(identity.skHex, parsed.pkHex, enc.payload);
-        transportRef.current?.publish(wrap);
-        appendDmMessage(parsed.pkHex, {
-          id: `sys-linked-${Date.now()}`,
-          system: true,
-          createdAt: Math.floor(Date.now() / 1000),
-          text: `🛡️ Chat cifrata con Daily HKDF Ratchet + NIP-17/59 (-48h) attivata con ${finalNick}.`,
-        });
-      } else {
-        appendDmMessage(parsed.pkHex, {
-          id: `sys-nip17-${Date.now()}`,
-          system: true,
-          createdAt: Math.floor(Date.now() / 1000),
-          text: `🔐 Chat NIP-17 / NIP-44 v2 / NIP-59 (-48h) compatibile BitChat avviata con ${finalNick}.`,
-        });
-      }
+      appendDmMessage(parsed.pkHex, {
+        id: `sys-nip17-${Date.now()}`,
+        system: true,
+        createdAt: Math.floor(Date.now() / 1000),
+        text: `🔐 Chat NIP-17 / NIP-44 v2 / NIP-59 (-48h) compatibile BitChat avviata con ${finalNick}.`,
+      });
       notify(`Contatto ${finalNick} aggiunto!`, 'success');
     } catch (err) {
       setAddContactError(err?.message || 'Formato non valido.');
     }
   };
 
-  // ---- Clear Private DM for BOTH peers (keeps contact, identity & Daily Ratchet intact!) ----
+  // ---- Clear Private Room / DM for ALL participants (keeps room, members & Daily Ratchet intact!) ----
   const handleClearDmForBoth = useCallback(
-    async (peerPk) => {
-      if (!peerPk) return;
-      const peer = contactsRef.current[peerPk];
+    async (chatKey) => {
+      if (!chatKey) return;
+      const entry = contactsRef.current[chatKey];
       const nowSec = Math.floor(Date.now() / 1000);
-      dmWipedAtRef.current[peerPk] = nowSec;
-      setDmMessages((prev) => ({ ...prev, [peerPk]: [] }));
+      dmWipedAtRef.current[chatKey] = nowSec;
+      setDmMessages((prev) => ({ ...prev, [chatKey]: [] }));
 
-      if (peer && transportRef.current && identityRef.current?.skHex) {
+      if (entry && transportRef.current && identityRef.current?.skHex) {
         try {
+          if ((entry.kind === 'room' || entry.roomId) && entry.ratchet) {
+            await fanOutRoomPacket(entry, { t: 'clear', r: entry.roomId, ts: nowSec }, { nowSec });
+            notify(`🧹 Stanza "${entry.nick}" pulita per tutti (membri e chiavi mantenuti).`, 'info');
+            return;
+          }
           let wireContent = `${DM_CLEAR_PREFIX}${Date.now()}`;
-          if (peer.ratchet) {
-            const enc = await encryptRatchetPayload(peer.ratchet, wireContent);
+          if (entry.ratchet) {
+            const enc = await encryptRatchetPayload(entry.ratchet, wireContent);
             wireContent = enc.payload;
             setContacts((prev) =>
-              prev[peerPk] ? { ...prev, [peerPk]: { ...prev[peerPk], ratchet: enc.ratchet } } : prev
+              prev[chatKey] ? { ...prev, [chatKey]: { ...prev[chatKey], ratchet: enc.ratchet } } : prev
             );
           }
-          const wrap = createGiftWrappedDm(identityRef.current.skHex, peer.pkHex, wireContent, {
+          const wrap = createGiftWrappedDm(identityRef.current.skHex, entry.pkHex, wireContent, {
             realTimestampSec: nowSec,
           });
           transportRef.current.publish(wrap);
         } catch {}
       }
-      notify('🧹 Chat pulita per entrambi (collegamento mantenuto).', 'info');
+      notify('🧹 Chat pulita per tutti (collegamento mantenuto).', 'info');
     },
-    [notify]
+    [fanOutRoomPacket, notify]
   );
 
   // ---- Clear active Geohash room for all Kombat Goals BitChat users (keeps identity & contacts!) ----
@@ -1076,17 +1420,51 @@ export default function BitChatApp({ onNotify }) {
       return;
     }
 
-    const peer = contacts[selectedPeerPk];
-    if (!peer) return;
+    const entry = contacts[selectedPeerPk];
+    if (!entry) return;
 
     setDmInput('');
     try {
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      // Case A: Private E2EE Room (2, 3, 4+ members sharing the same Daily HKDF Ratchet!)
+      if ((entry.kind === 'room' || entry.roomId) && entry.ratchet) {
+        const msgId = `rm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const otherPeers = getOtherRoomPeerPks(entry, identity.pkHex);
+        const res = await fanOutRoomPacket(
+          entry,
+          {
+            t: 'msg',
+            r: entry.roomId,
+            id: msgId,
+            n: nickname,
+            body: raw,
+            m: compactRoomMembers(entry.members),
+          },
+          { nowSec }
+        );
+
+        appendDmMessage(selectedPeerPk, {
+          id: res.firstWrapId || msgId,
+          mine: true,
+          senderNick: nickname,
+          createdAt: nowSec,
+          isRatchet: true,
+          ratchetDay: res.day,
+          text: raw,
+          offlineWarn: otherPeers.length > 0 && !res.ok,
+          waitingPeerHint: otherPeers.length === 0,
+        });
+        return;
+      }
+
+      // Case B: Standard 1:1 NIP-17 DM
       let wireContent = raw;
       let isRatchet = false;
       let ratchetDay = null;
 
-      if (peer.ratchet) {
-        const enc = await encryptRatchetPayload(peer.ratchet, raw);
+      if (entry.ratchet) {
+        const enc = await encryptRatchetPayload(entry.ratchet, raw);
         wireContent = enc.payload;
         isRatchet = true;
         ratchetDay = enc.day;
@@ -1097,13 +1475,13 @@ export default function BitChatApp({ onNotify }) {
         );
       }
 
-      const nowSec = Math.floor(Date.now() / 1000);
-      const wrap = createGiftWrappedDm(identity.skHex, peer.pkHex, wireContent, { realTimestampSec: nowSec });
+      const wrap = createGiftWrappedDm(identity.skHex, entry.pkHex, wireContent, { realTimestampSec: nowSec });
       const sent = transportRef.current?.publish(wrap);
 
-      appendDmMessage(peer.pkHex, {
+      appendDmMessage(selectedPeerPk, {
         id: wrap.id,
         mine: true,
+        senderNick: nickname,
         createdAt: nowSec,
         wrapCreatedAt: wrap.created_at,
         isRatchet,
@@ -1460,8 +1838,8 @@ export default function BitChatApp({ onNotify }) {
           <div className={`bc-dm-layout ${selectedPeer ? 'has-selection' : ''}`}>
             <aside className="bc-sidebar">
               <div className="bc-sidebar-actions">
-                <button type="button" className="bc-btn" onClick={handleGenerateInvite}>
-                  🛡️ + Invito
+                <button type="button" className="bc-btn" onClick={() => handleGenerateInvite()}>
+                  🛡️ + Stanza
                 </button>
                 <button
                   type="button"
@@ -1472,14 +1850,14 @@ export default function BitChatApp({ onNotify }) {
                     setAddContactError('');
                   }}
                 >
-                  ➕ Contatto
+                  ➕ Unisciti
                 </button>
               </div>
 
               {inviteModal && (
                 <div className="bc-panel-box">
                   <div className="bc-panel-title">
-                    <span>🛡️ Invito Daily Ratchet</span>
+                    <span>🛡️ Invito: {inviteModal.roomName}</span>
                     <button
                       type="button"
                       className="bc-contact-del"
@@ -1490,14 +1868,14 @@ export default function BitChatApp({ onNotify }) {
                     </button>
                   </div>
                   <div className="bc-help-text">
-                    Invia questo codice una sola volta all'altra persona: appena lo incolla in BitChat Lab, le vostre
-                    chiavi si sincronizzano automaticamente con rotazione giornaliera HKDF.
+                    Manda questo codice a <strong>1, 2 o più persone</strong>: se lo incollano 3 persone diventa
+                    automaticamente una <strong>stanza privata cifrata a 3</strong> con Daily HKDF Ratchet condiviso!
                   </div>
                   <div className="bc-code-box">{inviteModal.inviteCode}</div>
                   <button
                     type="button"
                     className="bc-btn"
-                    onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Ratchet')}
+                    onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Stanza Privata')}
                   >
                     📋 Copia Invito
                   </button>
@@ -1507,7 +1885,7 @@ export default function BitChatApp({ onNotify }) {
               {addContactOpen && (
                 <form className="bc-panel-box" onSubmit={handleAddContactSubmit}>
                   <div className="bc-panel-title">
-                    <span>➕ Nuovo Contatto</span>
+                    <span>➕ Unisciti / Nuovo Contatto</span>
                     <button
                       type="button"
                       className="bc-contact-del"
@@ -1519,86 +1897,97 @@ export default function BitChatApp({ onNotify }) {
                   </div>
                   <input
                     className="bc-input"
-                    placeholder="Nome contatto (opzionale)"
+                    placeholder="Nome stanza o contatto (opzionale)"
                     value={addContactNick}
                     onChange={(e) => setAddContactNick(e.target.value)}
-                    maxLength={24}
+                    maxLength={28}
                   />
                   <textarea
                     className="bc-textarea"
-                    placeholder="Incolla invito kgbc1:... (Daily Ratchet) oppure npub1... (BitChat nativo)"
+                    placeholder="Incolla invito kgbc1:... (chat privata 1:1 o gruppo 3+) oppure npub1... (BitChat nativo)"
                     value={addContactRaw}
                     onChange={(e) => setAddContactRaw(e.target.value)}
                     required
                   />
                   {addContactError && <div style={{ color: '#fda4af', fontSize: '0.66rem' }}>{addContactError}</div>}
                   <button type="submit" className="bc-btn">
-                    🔐 Collega Contatto
+                    🔐 Entra / Collega
                   </button>
                 </form>
               )}
 
               <div className="bc-contact-list">
-                {Object.values(contacts).length === 0 ? (
+                {Object.entries(contacts).length === 0 ? (
                   <div className="bc-help-text" style={{ padding: '14px 8px', textAlign: 'center' }}>
-                    Nessun contatto ancora.
+                    Nessuna chat ancora.
                     <br />
-                    Crea un <strong>🛡️ + Invito</strong> per una chat con Daily Ratchet oppure aggiungi un{' '}
-                    <code>npub1...</code> di BitChat!
+                    Crea una <strong>🛡️ + Stanza</strong> (per 2, 3 o più persone con lo stesso invito) oppure
+                    aggiungi un <code>npub1...</code> di BitChat!
                   </div>
                 ) : (
-                  Object.values(contacts).map((c) => (
-                    <div
-                      key={c.pkHex}
-                      role="button"
-                      tabIndex={0}
-                      className={`bc-contact-item ${selectedPeerPk === c.pkHex ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedPeerPk(c.pkHex);
-                        setContacts((prev) => ({
-                          ...prev,
-                          [c.pkHex]: { ...prev[c.pkHex], unread: 0 },
-                        }));
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedPeerPk(c.pkHex);
-                        }
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="bc-contact-name">
-                          {c.nick} {c.unread > 0 && <span className="bc-unread-dot">{c.unread}</span>}
-                        </div>
-                        <div className="bc-contact-meta">
-                          <span>{c.ratchet ? `🛡️ Ratchet D#${c.ratchet.day}` : '🔐 NIP-17'}</span>
-                          <span>• {shortFingerprint(c.pkHex)}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="bc-contact-del"
-                        title="Elimina contatto e chiave ratchet"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setContacts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[c.pkHex];
-                            return copy;
-                          });
-                          setDmMessages((prev) => {
-                            const copy = { ...prev };
-                            delete copy[c.pkHex];
-                            return copy;
-                          });
-                          if (selectedPeerPk === c.pkHex) setSelectedPeerPk(null);
+                  Object.entries(contacts).map(([chatKey, c]) => {
+                    const isRoom = Boolean(c.kind === 'room' || c.roomId);
+                    const memberCount = isRoom ? Object.keys(c.members || {}).length : 2;
+                    return (
+                      <div
+                        key={chatKey}
+                        role="button"
+                        tabIndex={0}
+                        className={`bc-contact-item ${selectedPeerPk === chatKey ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedPeerPk(chatKey);
+                          setContacts((prev) => ({
+                            ...prev,
+                            [chatKey]: { ...prev[chatKey], unread: 0 },
+                          }));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedPeerPk(chatKey);
+                          }
                         }}
                       >
-                        ✕
-                      </button>
-                    </div>
-                  ))
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div className="bc-contact-name">
+                            {isRoom && memberCount >= 3 ? '👥 ' : ''}
+                            {c.nick} {c.unread > 0 && <span className="bc-unread-dot">{c.unread}</span>}
+                          </div>
+                          <div className="bc-contact-meta">
+                            <span>
+                              {isRoom
+                                ? `👥 ${memberCount} • 🛡️ D#${c.ratchet?.day ?? ''}`
+                                : c.ratchet
+                                  ? `🛡️ Ratchet D#${c.ratchet.day}`
+                                  : '🔐 NIP-17'}
+                            </span>
+                            <span>• {isRoom ? `#${String(c.roomId).slice(0, 4)}` : shortFingerprint(c.pkHex)}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="bc-contact-del"
+                          title="Elimina chat e chiave ratchet locale"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            setContacts((prev) => {
+                              const copy = { ...prev };
+                              delete copy[chatKey];
+                              return copy;
+                            });
+                            setDmMessages((prev) => {
+                              const copy = { ...prev };
+                              delete copy[chatKey];
+                              return copy;
+                            });
+                            if (selectedPeerPk === chatKey) setSelectedPeerPk(null);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </aside>
@@ -1619,20 +2008,38 @@ export default function BitChatApp({ onNotify }) {
                         </button>
                         <span>{selectedPeer.nick}</span>
                         <span className="bc-badge tor-on" style={{ fontSize: '0.58rem' }}>
-                          {selectedPeer.ratchet ? `🛡️ RATCHET D#${selectedPeer.ratchet.day}` : '🔐 NIP-17/59'}
+                          {selectedPeer.kind === 'room' || selectedPeer.roomId
+                            ? `👥 ${Object.keys(selectedPeer.members || {}).length} • 🛡️ D#${selectedPeer.ratchet?.day ?? ''}`
+                            : selectedPeer.ratchet
+                              ? `🛡️ RATCHET D#${selectedPeer.ratchet.day}`
+                              : '🔐 NIP-17/59'}
                         </span>
                       </div>
                       <div className="bc-chat-sub">
-                        Gift Wrap NIP-59 • Orario fuzzed -48h • {shortFingerprint(selectedPeer.pkHex)}
+                        {selectedPeer.kind === 'room' || selectedPeer.roomId
+                          ? `Membri: ${Object.values(selectedPeer.members || {})
+                              .map((m) => `@${m.nick}`)
+                              .join(', ')}`
+                          : `Gift Wrap NIP-59 • Orario fuzzed -48h • ${shortFingerprint(selectedPeer.pkHex)}`}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 5 }}>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {(selectedPeer.kind === 'room' || selectedPeer.roomId) && (
+                        <button
+                          type="button"
+                          className="bc-btn"
+                          title="Copia un invito aggiornato per aggiungere un 2°, 3° o 4° membro alla stanza"
+                          onClick={() => handleInviteMoreToRoom(selectedPeer)}
+                        >
+                          ➕ Invita
+                        </button>
+                      )}
                       {selectedPeer.ratchet && (
                         <button
                           type="button"
                           className="bc-btn secondary"
                           title="Distruggi subito eventuale chiave di grazia del giorno precedente"
-                          onClick={() => handleForceRotatePeer(selectedPeer.pkHex)}
+                          onClick={() => handleForceRotatePeer(selectedPeerPk)}
                         >
                           🔄 Purge
                         </button>
@@ -1640,20 +2047,43 @@ export default function BitChatApp({ onNotify }) {
                       <button
                         type="button"
                         className="bc-btn secondary"
-                        title="Pulisci messaggi di questa chat per ENTRAMBI (mantiene il contatto collegato)"
-                        onClick={() => handleClearDmForBoth(selectedPeer.pkHex)}
+                        title="Pulisci messaggi di questa chat per TUTTI i membri (mantiene il collegamento)"
+                        onClick={() => handleClearDmForBoth(selectedPeerPk)}
                       >
                         🧹
                       </button>
                     </div>
                   </div>
 
+                  {inviteModal && (selectedPeer.kind === 'room' || selectedPeer.roomId) && (
+                    <div className="bc-panel-box" style={{ margin: '6px 8px 0' }}>
+                      <div className="bc-panel-title">
+                        <span>🛡️ Invito Stanza ({inviteModal.roomName}) — Valido per 2, 3+ persone</span>
+                        <button
+                          type="button"
+                          className="bc-contact-del"
+                          onClick={() => setInviteModal(null)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="bc-code-box">{inviteModal.inviteCode}</div>
+                      <button
+                        type="button"
+                        className="bc-btn"
+                        onClick={() => handleCopy(inviteModal.inviteCode, 'Codice invito Stanza')}
+                      >
+                        📋 Copia Invito
+                      </button>
+                    </div>
+                  )}
+
                   <div className="bc-messages" ref={dmScrollRef}>
                     {activeDmThread.length === 0 ? (
                       <div className="bc-empty-state">
                         <div style={{ fontSize: '1.5rem' }}>🔐</div>
                         <div style={{ fontSize: '0.74rem', color: '#ecfdf5' }}>
-                          Canale E2EE pronto con <strong>{selectedPeer.nick}</strong>
+                          Canale E2EE pronto: <strong>{selectedPeer.nick}</strong>
                         </div>
                         <div className="bc-help-text" style={{ maxWidth: 360 }}>
                           Ogni messaggio è cifrato nel tuo browser (NIP-44 v2 + NIP-59 Gift Wrap con timestamp
@@ -1670,7 +2100,9 @@ export default function BitChatApp({ onNotify }) {
                         >
                           {!m.system && (
                             <div className="bc-msg-head">
-                              <span>{m.mine ? `@${nickname}` : `@${selectedPeer.nick}`}</span>
+                              <span>
+                                {m.mine ? `@${nickname}` : `@${m.senderNick || selectedPeer.nick}`}
+                              </span>
                               <span>
                                 {m.isRatchet ? `🛡️ D#${m.ratchetDay ?? ''}` : '🔐 NIP-17'} • {formatShortTime(m.createdAt)}
                               </span>
@@ -1681,6 +2113,9 @@ export default function BitChatApp({ onNotify }) {
                             <div className="bc-msg-foot">
                               <span>wrap -48h fuzz</span>
                               {m.mine && ackCounts[m.id] > 0 && <span>✓ {ackCounts[m.id]} relay</span>}
+                              {m.waitingPeerHint && (
+                                <span style={{ color: '#fde047' }}>⏳ in attesa che un altro membro incolli l'invito</span>
+                              )}
                               {m.offlineWarn && <span style={{ color: '#fda4af' }}>⚠ proxy offline</span>}
                             </div>
                           )}
@@ -1713,8 +2148,16 @@ export default function BitChatApp({ onNotify }) {
                     rotazione automatica giornaliera delle chiavi (Forward Secrecy) e orari mascherati fino a 48 ore.
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <button type="button" className="bc-btn" onClick={handleGenerateInvite}>
-                      🛡️ Genera Invito Ratchet
+                    <input
+                      className="bc-input"
+                      style={{ maxWidth: 200 }}
+                      placeholder="Nome stanza (opzionale)"
+                      value={newRoomNameDraft}
+                      onChange={(e) => setNewRoomNameDraft(e.target.value)}
+                      maxLength={28}
+                    />
+                    <button type="button" className="bc-btn" onClick={() => handleGenerateInvite()}>
+                      🛡️ Crea Stanza / Invito
                     </button>
                     <button
                       type="button"
@@ -1724,7 +2167,7 @@ export default function BitChatApp({ onNotify }) {
                         setInviteModal(null);
                       }}
                     >
-                      ➕ Incolla Invito / npub
+                      ➕ Unisciti / npub
                     </button>
                   </div>
                 </div>
@@ -1965,18 +2408,16 @@ export default function BitChatApp({ onNotify }) {
 
             <div className="bc-card">
               <div className="bc-card-title">
-                <span>🔔 Notifiche Telegram per DM Privati (Zero-Knowledge)</span>
+                <span>🔔 Notifiche Stealth Telegram (@KombatGoalsArcadebot)</span>
                 <span className={`bc-badge ${tgAlertState.active ? 'tor-on' : 'offline'}`}>
-                  {tgAlertState.active
-                    ? `ATTIVE (${tgAlertState.botKind === 'kompai' ? 'Kompai' : 'Telegram'})`
-                    : 'DISATTIVE'}
+                  {tgAlertState.active ? 'ATTIVE (Bot Kombat Goals)' : 'DISATTIVE'}
                 </span>
               </div>
               <div className="bc-help-text">
-                Ricevi un avviso neutro su Telegram anche a <strong>browser chiuso</strong> quando arriva un nuovo DM
-                privato. Il server osserva solo la tua chiave pubblica <code>npub</code> per i pacchetti cifrati{' '}
-                <code>Kind 1059</code>: <strong>non conosce mai mittente né contenuto</strong>. Al 🔥 Panic Wipe
-                l'avviso viene rimosso automaticamente.
+                Ricevi l'avviso stealth <strong>"⚔️ Il suo villaggio è sotto attacco!"</strong> dal bot ufficiale di{' '}
+                <strong>Kombat Goals</strong> anche a browser chiuso quando arriva un messaggio in chat privata o nel
+                tuo gruppo privato. Il server osserva solo la tua chiave pubblica <code>npub</code>: mittente e
+                contenuto restano invisibili.
               </div>
 
               {tgAlertState.active ? (
@@ -2022,7 +2463,7 @@ export default function BitChatApp({ onNotify }) {
                         disabled={tgBusy}
                         onClick={handleStartAnonTgPair}
                       >
-                        ✈ Collega Telegram Anonimo
+                        ✈ Collega @KombatGoalsArcadebot
                       </button>
                     )}
                   </div>
